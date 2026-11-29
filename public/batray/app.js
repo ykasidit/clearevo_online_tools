@@ -402,7 +402,7 @@ function setActive(pack) {
   if (pack.info) renderDevice(pack.info); else els.device.hidden = true;
   if (pack.settings) renderSettings(pack.settings); else els.settingsCard.hidden = true;
   if (pack.data) render(pack.data, true); else clearReadouts();
-  $('oneApp').hidden = !(pack.bms && pack.connected); $('btNote').hidden = !(pack.bms && pack.connected);
+  $('oneApp').hidden = !(pack.bms && pack.connected); $('btNote').hidden = !(pack.bms && pack.connected); $('frontNote').hidden = !(pack.bms && pack.connected);
   if (pack.demo) setStatus(() => T.demoStatus, 'demo');
   else if (pack.remote) setRemoteStatus(pack);
   else if (pack.connected) setStatus(() => T.connectedTo(pack.label), 'good');
@@ -1641,10 +1641,10 @@ function onConnected(p, dev) {
   p.plog(`gatt connected: ${p.label} id=${String(dev.id || '').slice(0, 10)}…`);
   if (dev.id) intentNote('connected', { id: dev.id, name: p.label });
   p.loadThunk = () => T.loading(p.label);
-  if (p.isActive) { setStatus(() => T.connectedTo(p.label), 'good'); $('oneApp').hidden = false; $('btNote').hidden = false; }
+  if (p.isActive) { setStatus(() => T.connectedTo(p.label), 'good'); $('oneApp').hidden = false; $('btNote').hidden = false; $('frontNote').hidden = false; }
   // Auto-reconnect no longer waits for an adapter-state probe (which this
   // Chrome lacks): the user is told once to keep Bluetooth on instead.
-  if (!btWarned) { btWarned = true; toast(T.btKeepOn, 12000); }
+  if (!btWarned) { btWarned = true; toast(`${T.frontToast} ${T.btKeepOn}`, 15000); }
 }
 // Android's BLE stack often refuses the first GATT connect outright ("Connection attempt failed", status 133) and
 // accepts the next one a second later - seen live 2026-09-18: three taps, third one worked. The loop makes up to
@@ -1666,7 +1666,7 @@ function onLinkDown(p, stalled, ageS, how, rxAt) {
   if (ctx) p.plog(ctx);
   p.offlineThunk = () => T.offlineDrop(p.label);
   // a link that went quiet says so, instead of a bare "disconnected"
-  if (p.isActive) { setStatus(() => (stalled ? T.stalled(p.label, ageS) : T.disconnectedFrom(p.label)), 'bad'); $('oneApp').hidden = true; $('btNote').hidden = true; }
+  if (p.isActive) { setStatus(() => (stalled ? T.stalled(p.label, ageS) : T.disconnectedFrom(p.label)), 'bad'); $('oneApp').hidden = true; $('btNote').hidden = true; $('frontNote').hidden = true; }
 }
 function onStuck(p) {                                                // only closing Chrome completely clears it: say so
   p.countThunk = null; p.offlineThunk = () => T.btStuckShort;

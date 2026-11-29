@@ -156,6 +156,13 @@ sends `reader-frozen` synchronously and the words change to "the readings have s
 push-logic `awayDecision()`; log lines `away: ...`. Tests: batray_resume.test.js (decision), browser batray_push.mjs
 2b over the real service worker (fails with the page's message removed).
 
+Said where it is read (owner, 2026-11-30: "likely a lizard tapped the screen - make clear in the app, especially
+connected, and the how-to, that screen off or another tab / app stops the reader; it must stay; BatRay is read-only -
+to configure the BMS in the JK app press Disconnect or close this tab"): `#frontNote`, an amber box under the picture
+whenever a reader pack is connected (with `#btNote`), EN/TH, and the first-connect toast (`T.frontToast` + the
+Bluetooth line). How-to EN/TH: the reader-phone tip in bold, and a read-only line in Connect. Browser checks in
+batray_ui.mjs (shown on the connected reader, hidden on a viewer).
+
 ## 0.9.103 (2026-11-28): a return does not wait for the old socket's close
 
 Measured on the live room after 0.9.102: 5.0 s -> 0.97 s (median of 5). The app's own "back after" said 420-510 ms;
