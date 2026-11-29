@@ -177,3 +177,18 @@ test('resume plan without getDevices: one "needs a tap" per pack name, not one p
   assert.match(resumeLine(plan), /needs a tap: P \(Chrome does not remember[^)]*\), Q \(/);
   assert.equal(resumePlan({ intent, permittedIds: ['a', 'b'] }).connect.length, 2, 'with getDevices every permitted id is its own link');
 });
+
+test('awayDecision: the reader in the background is told about only while it reads or shares, with notifications allowed (owner\'s reader 2026-11-29: a search tab in front, frozen 60 s later, no readings all night)', async () => {
+  const { awayDecision, AWAY_WAIT_MS } = await import('../public/batray/push-logic.js');
+  const base = { viewer: false, reading: true, sharing: false, permission: 'granted', sw: true };
+  assert.equal(AWAY_WAIT_MS, 2000);
+  assert.deepEqual(awayDecision(base), { notify: true, why: 'reading' });
+  assert.deepEqual(awayDecision({ ...base, sharing: true }), { notify: true, why: 'reading and sharing' });
+  assert.deepEqual(awayDecision({ ...base, reading: false, sharing: true }), { notify: true, why: 'sharing' });
+  assert.deepEqual(awayDecision({ ...base, reading: false }), { notify: false, why: 'not reading or sharing' });
+  assert.deepEqual(awayDecision({ ...base, viewer: true }), { notify: false, why: 'a viewer' });
+  assert.deepEqual(awayDecision({ ...base, permission: 'denied' }), { notify: false, why: 'notifications denied' });
+  assert.deepEqual(awayDecision({ ...base, permission: 'default' }), { notify: false, why: 'notifications default' });
+  assert.deepEqual(awayDecision({ ...base, permission: undefined }), { notify: false, why: 'notifications not asked' });
+  assert.deepEqual(awayDecision({ ...base, sw: false }), { notify: false, why: 'no service worker' });
+});

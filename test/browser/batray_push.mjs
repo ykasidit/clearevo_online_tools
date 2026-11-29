@@ -75,6 +75,24 @@ if (reg) {
   check('the push shows "BatRay: seahut stopped", the body, stays until tapped, and carries the reader URL', shown.length === 1 && shown[0].title === 'BatRay: seahut stopped' && /Tap to reopen/.test(shown[0].body) && shown[0].url === '/batray/?from=push' && shown[0].push === true && shown[0].ri === true, shown);
 }
 
+// ---- 2b. 0.9.104: the reader in the background (owner's reader 2026-11-29: a search tab came to the front, Chrome
+// froze BatRay 60 s later, readings stopped all night). Hidden -> the worker shows "BatRay is in the background" after
+// 2 s; the freeze changes the words; back in front clears it. Headless pages are always visible, so the page's
+// visibility is overridden and the worker is told this is a test page (it skips its own visibility check) ----
+const awayN = () => evalJs(`(async () => { const r = await navigator.serviceWorker.getRegistration('/batray/'); const n = await r.getNotifications({ tag: 'batray-reader-away' }); return n.map((x) => ({ title: x.title, body: x.body, away: x.data && x.data.away, client: !!(x.data && x.data.client), ri: x.requireInteraction })); })()`);
+await evalJs(`(() => { window.__vis = 'visible'; Object.defineProperty(document, 'visibilityState', { get: () => window.__vis, configurable: true }); return 1; })()`);
+await evalJs(`(() => { window.__vis = 'hidden'; document.dispatchEvent(new Event('visibilitychange')); return 1; })()`);
+await sleep(500);
+check('not at once: a page closed on purpose within 2 s gets no notification', (await awayN()).length === 0, await awayN());
+await sleep(2300);
+let an = await awayN();
+check('2 s after the hide, a sharing reader gets "BatRay is in the background" that stays until tapped and names its tab', an.length === 1 && an[0].title === 'BatRay is in the background' && /Chrome pauses BatRay about a minute later/.test(an[0].body) && an[0].away === true && an[0].client && an[0].ri === true, an);
+await evalJs(`(() => { document.dispatchEvent(new Event('freeze')); return 1; })()`); await sleep(800);
+an = await awayN();
+check('at the freeze the notification says the readings have stopped (one notification, replaced)', an.length === 1 && /the readings have stopped/.test(an[0].body), an);
+await evalJs(`(() => { document.dispatchEvent(new Event('resume')); window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange')); return 1; })()`); await sleep(800);
+check('back in front: the notification is cleared and the log says how long it was away', (await awayN()).length === 0 && (await logs('/away: (in the background while|back after)/')).length >= 2, await logs('/away:/'));
+
 // ---- 3. a deliberate stop: the room forgets this phone (no "stopped" push for a stop on purpose) ----
 await evalJs(`document.getElementById('share').click(); 1`); await sleep(800);
 const after = await evalJs('window.__calls');

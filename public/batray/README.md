@@ -141,6 +141,21 @@ No store library or framework: the app has no build step beyond content
 hashing, and explicit `render…()` calls after each decision keep it obvious
 when the screen repaints.
 
+## 0.9.104 (2026-11-30): the reader in the background is told about
+
+The owner's reader (Sony XQ-CT54, Android 14, Chrome 158), read over adb: at 21:23 someone opened a search tab, the
+BatRay tab went hidden (wake lock released), Chrome froze it 60 s later (`freeze`: share socket 4004, both Bluetooth
+links dropped), the screen timed out a minute after that, and nothing ran until the phone was unlocked at 05:59 -
+the tab was still alive, frozen behind a New Tab. Nothing crashed and nothing killed it: a reader runs only while its
+tab is in front. Now, when a reader that is reading or sharing goes hidden with notifications allowed, the page asks
+the service worker (`reader-hidden`); 2 s later (`AWAY_WAIT_MS`: a page closed on purpose is gone from the worker's
+client list by then) the worker shows "BatRay is in the background - Chrome pauses BatRay about a minute later and
+the readings stop. Tap to bring BatRay back" (tag `batray-reader-away`, stays until tapped); at the `freeze` the page
+sends `reader-frozen` synchronously and the words change to "the readings have stopped"; back in front
+(`reader-visible`) clears it. A tap focuses that very tab (`data.client`), which reconnects by itself. Decision:
+push-logic `awayDecision()`; log lines `away: ...`. Tests: batray_resume.test.js (decision), browser batray_push.mjs
+2b over the real service worker (fails with the page's message removed).
+
 ## 0.9.103 (2026-11-28): a return does not wait for the old socket's close
 
 Measured on the live room after 0.9.102: 5.0 s -> 0.97 s (median of 5). The app's own "back after" said 420-510 ms;

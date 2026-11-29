@@ -39,3 +39,16 @@ export function b64uBytes(s) {
   const pad = b.length % 4 ? '='.repeat(4 - (b.length % 4)) : '';
   return Uint8Array.from(atob(b + pad), (c) => c.charCodeAt(0));
 }
+
+/** The reader page went into the background (owner's reader, 2026-11-29: a search tab came to the front, Chrome froze
+ *  BatRay 60 s later, the Bluetooth links dropped and the readings stopped for the night). A notification asks
+ *  whoever is at the phone to bring it back. Only for a reader that is reading or sharing, with notifications allowed
+ *  and a service worker to show them; a viewer in the background stops nothing. */
+export const AWAY_WAIT_MS = 2000;               // a page closed on purpose is gone by then: no notification for it
+export function awayDecision({ viewer, reading, sharing, permission, sw }) {
+  if (viewer) return { notify: false, why: 'a viewer' };
+  if (!reading && !sharing) return { notify: false, why: 'not reading or sharing' };
+  if (permission !== 'granted') return { notify: false, why: `notifications ${permission || 'not asked'}` };
+  if (!sw) return { notify: false, why: 'no service worker' };
+  return { notify: true, why: reading ? (sharing ? 'reading and sharing' : 'reading') : 'sharing' };
+}

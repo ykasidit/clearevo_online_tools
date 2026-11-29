@@ -31,8 +31,32 @@ async function showStopped() {
 }
 self.addEventListener('push', (e) => e.waitUntil(showStopped()));
 
-/** A tap: the push opens (or brings up) the READER page; any other notification brings up any BatRay page. */
+// The reader page in the background (0.9.104, owner's reader 2026-11-29: a search tab came to the front and Chrome
+// froze BatRay 60 s later). The page asks on its hide; this waits AWAY_WAIT_MS and shows the notification only if that
+// page is still there and still hidden (a page closed on purpose is gone from the client list). At the freeze the words
+// change to "the readings have stopped"; the page coming back clears it. A tap brings that very tab to the front.
+const AWAY_TAG = 'batray-reader-away';
+const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
+async function awayShow(id, m, waitMs) {
+  if (waitMs > 0) await pause(Math.min(5000, waitMs));
+  const c = id ? await self.clients.get(id) : null;
+  if (!c || (c.visibilityState !== 'hidden' && !(m.test && c.url.includes('test')))) return;   // closed, or back already
+  await self.registration.showNotification(String(m.title || 'BatRay'), { body: String(m.body || ''), tag: AWAY_TAG, renotify: true, requireInteraction: true, icon: '/batray/icon-192.png', data: { client: id, away: true } });
+}
+async function awayClear() {
+  for (const n of await self.registration.getNotifications({ tag: AWAY_TAG })) n.close();
+}
+self.addEventListener('message', (e) => {
+  const m = e.data || {}, id = e.source && e.source.id;
+  if (m.type === 'reader-hidden') e.waitUntil(awayShow(id, m, Number(m.waitMs) || 0));
+  else if (m.type === 'reader-frozen') e.waitUntil(awayShow(id, m, 0));
+  else if (m.type === 'reader-visible') e.waitUntil(awayClear());
+});
+
+/** A tap: the push opens (or brings up) the READER page; the background notice brings up its own tab; any other
+ *  notification brings up any BatRay page. */
 async function openFor(data) {
+  if (data && data.away && data.client) { const c = await self.clients.get(data.client); if (c) return c.focus(); }
   const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   const reader = list.find((c) => c.url.includes('/batray/') && !c.url.includes('view='));
   const any = list.find((c) => c.url.includes('/batray/'));

@@ -21,7 +21,7 @@ import { detectBrowser, compatCheck, updateHelp, compatLogLine, canTryAnyway, fm
 import { statusSnapshot, statusChanged, statusDue, statusLine, offlineModel, phonePowerState, phonePowerEvent, phoneWarn, dropContext } from './status-logic.js';
 import { parseIntent, intentEvent, resumePlan, resumeLine, RESUME_ON_KEY } from './resume-logic.js';
 import { checklist, checklistSummary, checklistLine, setupWarn, parseDone, toggleDone, SETUP_DONE_KEY } from './setup-logic.js';
-import { pushDecision, pushState, b64uBytes } from './push-logic.js';
+import { pushDecision, pushState, b64uBytes, awayDecision, AWAY_WAIT_MS } from './push-logic.js';
 import { connState, connCard, connButton, packChipState, wakeWantedByConn, knownDevice, cancelledError, CONNECT_TRIES } from './conn-logic.js';
 import { BleConn } from './conn.js';
 import { shareState, shareTapDecision, shareSetupModel, shareSetupCancelled, shareBegin, shareStarted, shareFailed, shareStopped, shareButton, viewersChange, liveText, reachState, reachEvent, reachSettle, viewState, viewerEvent, viewHello, viewerDataSeen, viewPacks, remotePackDecision, remoteLiveDecision, remotePackState, viewPackPick, dataPublishDue, reconnectProgress } from './share-logic.js';
@@ -44,7 +44,7 @@ import { makeChart, drawChart } from './history-chart.js';
 import { TvStream } from './tv.js';
 import { drawTvFrame } from './tv-draw.js';
 
-export const APP_VERSION = '0.9.103';
+export const APP_VERSION = '0.9.104';
 
 // The boot trail (0.9.71): the inline script in index.html wrote stage 'html' before any module loaded; each later
 // stage is added here, so the next start can tell a page load that never finished (the owner's two blank tabs of
@@ -1785,7 +1785,34 @@ function freezeLinks() {
   if (viewer) { log('freeze: leaving the room (4004 frozen); it comes back on resume'); viewer.suspend(); }
   for (const p of packs.values()) if (p.conn && p.bms && p.cs.phase === 'connected') p.bms.drop('the page is being frozen; it reconnects after the resume');
 }
-document.addEventListener('freeze', () => { statusTick('freeze'); freezeLinks(); });
+// ---- the reader in the background (owner's reader 2026-11-29: a search tab came to the front, Chrome froze BatRay
+// 60 s later and the readings stopped for the night). The service worker shows "BatRay is in the background - tap to
+// bring it back" 2 s after the hide unless the page came back or was closed; at the freeze it says the readings
+// stopped; a tap brings this very tab to the front, and it reconnects by itself. ----
+const awayS = { sw: null, since: null, test: new URLSearchParams(location.search).has('test') };   // the worker holding the notification; when this page went hidden; test pages skip the worker's visibility check
+async function awayHidden() {
+  const reading = [...packs.values()].some((p) => !p.remote && !p.demo && p.connected);
+  let sw = null;
+  try { const r = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration('/batray/') : null; sw = r && r.active ? r.active : null; } catch { /* none */ }
+  if (document.visibilityState !== 'hidden') return;                                  // back already
+  const d = awayDecision({ viewer: !!viewMode, reading, sharing: !!publisher, permission: typeof Notification === 'undefined' ? 'none' : Notification.permission, sw: !!sw });
+  if (!d.notify) { if (!viewMode && (reading || publisher)) log(`away: in the background (${d.why}) - no notification`); return; }
+  awayS.sw = sw; awayS.since = Date.now();
+  sw.postMessage({ type: 'reader-hidden', waitMs: AWAY_WAIT_MS, title: T.awayTitle, body: T.awayBody, test: awayS.test });
+  log(`away: in the background while ${d.why} - a notification in ${AWAY_WAIT_MS / 1000} s unless the page comes back`);
+}
+function awayFrozen() {                       // synchronous: the page stops right after this event
+  if (!awayS.sw || awayS.since === null) return;
+  awayS.sw.postMessage({ type: 'reader-frozen', title: T.awayTitle, body: T.awayFrozenBody, test: awayS.test });
+}
+function awayVisible() {
+  if (awayS.since === null) return;
+  log(`away: back after ${Math.round((Date.now() - awayS.since) / 1000)} s`);
+  if (awayS.sw) awayS.sw.postMessage({ type: 'reader-visible' });
+  awayS.since = null; awayS.sw = null;
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void awayHidden(); else awayVisible(); });
+document.addEventListener('freeze', () => { awayFrozen(); statusTick('freeze'); freezeLinks(); });
 document.addEventListener('resume', () => { statusTick('resume'); if (publisher) publisher.nudge(); if (viewer) viewer.nudge(); });
 window.addEventListener('pagehide', () => statusTick('pagehide'));
 
