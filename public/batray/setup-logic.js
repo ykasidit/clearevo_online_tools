@@ -18,6 +18,8 @@
 // with the Chrome version and flags". Only Chrome and the page itself: no developer options, no extra apps (owner).
 // Every item is checked by the page where it can be; MANUAL items are the person's word, said so in the log.
 
+import { toneCheck } from './tone-logic.js';
+
 export const SETUP_DONE_KEY = 'batray_setup_done';      // localStorage: JSON array of the manual items confirmed
 export const MANUAL = ['chromeUpdate', 'chromeBattery'];
 export const ITEMS = ['compat', 'bluetooth', 'remember', 'known', 'notify', 'push', 'persist', 'history', 'wake', 'tone', 'charging', 'resume', ...MANUAL];
@@ -33,7 +35,7 @@ const tri = (v) => (v === true ? 'ok' : v === false ? 'missing' : 'unknown');
  *  knownSaved: a BMS was remembered on this device; knownPermitted: Chrome still lists it (null without getDevices). */
 export function checklist({
   compatOk = null, bluetooth = null, getDevices = null, knownSaved = false, knownPermitted = null, notifications = 'none',
-  persisted = null, history = null, wakeLock = null, charging = null, resumeOn = true, done = [], push = null, toneOn = null,
+  persisted = null, history = null, wakeLock = null, charging = null, resumeOn = true, done = [], push = null, tone = null,
 } = {}) {
   const items = [
     { id: 'compat', state: tri(compatOk) },
@@ -45,7 +47,7 @@ export function checklist({
     { id: 'persist', state: tri(persisted) },
     { id: 'history', state: history === 'opfs' ? 'ok' : history === 'memory' ? 'missing' : 'unknown' },
     { id: 'wake', state: tri(wakeLock) },
-    { id: 'tone', state: tri(toneOn) },
+    { id: 'tone', state: toneCheck(tone) },          // the tone word: off / held / waiting for a tap = missing
     { id: 'charging', state: tri(charging) },
     { id: 'resume', state: resumeOn ? 'ok' : 'missing' },
     ...MANUAL.map((id) => ({ id, state: done.includes(id) ? 'done' : 'todo', manual: true })),

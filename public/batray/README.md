@@ -151,20 +151,33 @@ Locks do not count (the reader of 2026-11-29 held all three and was frozen 60 s 
 the keep-awake video's audio track is about -90 dB, not audible to Chrome either.
 
 - `tone-logic.js` (pure): `toneWav(TONE)` = 8 s of a 30 Hz sine at amplitude 0.0063 (-47 dBFS, 25 dB over the
-  threshold; peak under 1 % of full scale), 16-bit mono 8 kHz WAV, a whole number of cycles so `loop` has no seam;
-  over 5 s so Chrome treats it as persistent media (`media/base/media_content_type.cc`) with a media session.
-  `toneWanted` (a reader that reads, reconnects or shares, with the setting on), `toneDecision` / `toneEvent` /
-  `toneWord` (playing / off / tap / waiting / idle). `TONE_KEY` `batray_tone`: on unless '0'.
+  threshold; peak under 1 % of full scale), 16-bit mono 8 kHz WAV, a whole number of cycles (no click at the wrap);
+  over 5 s, so Chrome treats it as persistent media (`media/base/media_content_type.cc`): a media session that takes
+  the audio focus - another app's media pauses while it plays. `toneWanted` (a reader that reads, reconnects or
+  shares, with the setting on), `toneDecision(ts, {want, playing, retryLeftMs})`, `toneEvent` -> {line, retryMs},
+  `toneSet`, `toneWord` (playing / off / held / tap / waiting / idle), `toneCheck` (the checklist item: off / held /
+  tap = missing). `TONE_KEY` `batray_tone`: on unless '0'.
 - app.js `toneRun()`: one loop, the only writer of the `<audio>` (made by the loop: a static element stalled at its
-  metadata on its first `play()` in the browser tests), kicked by `syncTone()` (called from `syncWake()`, so the same
-  changes decide it) and by the element's pause. A pause by the browser (a call, audio focus) is retried after 5 s;
-  an autoplay refusal (`NotAllowedError`, a page reopened without a tap) waits for the next tap on the page, no retry
-  loop. The media notification's pause / stop = the person turning it off (stored, toast). Log lines `tone: ...`;
-  `tone=` in the heartbeat and in the reader status the viewers get; a checklist item `tone`.
-- Notes, right under the cut-off: the box (ticked by default) + what it is + the state. `#frontNote` now says Chrome
-  pauses a background page unless it plays sound. A hidden reader with the tone playing gets "BatRay is in the
-  background - its quiet tone should keep it reading"; if Chrome freezes it anyway, the freeze notice still comes:
-  that is the evidence to look for in a phone trial (the log has `away:` and `freeze` lines).
+  metadata on its first `play()` in our browser tests; Fable could not reproduce it), of `toneS` and of the setting.
+  The box, the media notification, `syncTone()` (called from `syncWake()`) and the element's `pause` / `playing`
+  events only push into `toneKick`. Each turn reads whether the element really plays (`!el.paused`), so Chrome
+  resuming the player itself, or a `play()` that answers after the 10 s give-up, is never missed. A pause by the
+  browser is retried after 5 s, 15 s, then every minute (a `deadline()`, armed only while the tone is wanted: no
+  spin); an autoplay refusal (`NotAllowedError`, a page reopened without a tap) waits for the next tap, says so under
+  the keep-in-front note (`#frontTone`) and in the checklist. The media notification's pause / stop HOLD the tone for
+  this page load (a headset key must not turn it off for good); its handlers and metadata are set only while the
+  tone plays, so the page's other media keep their own pause. Log lines `tone: ...`; `tone=` in the heartbeat and in
+  the reader status. Gate in `test/rules/batray.mjs`.
+- Notes, right under the cut-off: the box (ticked by default) + what it is + the state. `#frontNote` says Chrome
+  pauses a background page unless it plays sound and that the tone in Notes is for that; `#frontTone` says when it
+  is off, held or waiting for a tap. A hidden reader with the tone playing gets "BatRay is in the background - its
+  quiet tone should keep it reading"; if Chrome freezes it anyway, the freeze notice still comes: that is the
+  evidence to look for in a phone trial (the log has `away:` and `freeze` lines).
+- Fable review (same day), tests `test/review/fable_r106_loop.mjs` and the `Fable r106` cases in
+  `test/batray_tone.test.js`: a 0 ms spin after a browser pause once unwanted; a tone left playing while the state
+  said off; an unattended reopen reading "ok"; the pause handler left on the page's media session for good; a raw
+  `Date.now()` back-off; writes from outside the loop; text claiming the tone plays when it may not, and a hearing
+  claim stated as fact.
 - UNPROVEN on a phone: whether Chrome Android keeps an audible reader unfrozen behind another tab / app / a dark
   screen, and whether Android keeps Chrome itself running then. Tests: `test/batray_tone.test.js` (WAV, level, seam,
   wanted, a replay of pause / refusal / tap / off), `test/browser/batray_tone.mjs` (the real page over a stubbed

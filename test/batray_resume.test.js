@@ -67,7 +67,7 @@ test('the resume sheet: what will happen, the seconds left, Now and Cancel, in b
 
 test('the checklist: each item checked where the page can, manual steps by the person\'s word, a summary for the log', () => {
   // the h46 phone of 2026-10-05: Chrome 154, no getDevices, SQLite, notifications not asked, charging
-  const h46 = { compatOk: true, bluetooth: true, getDevices: false, knownSaved: true, knownPermitted: null, notifications: 'default', persisted: true, history: 'opfs', wakeLock: true, charging: true, resumeOn: true, done: [], toneOn: true };
+  const h46 = { compatOk: true, bluetooth: true, getDevices: false, knownSaved: true, knownPermitted: null, notifications: 'default', persisted: true, history: 'opfs', wakeLock: true, charging: true, resumeOn: true, done: [], tone: 'playing' };
   let items = checklist(h46);
   assert.deepEqual(items.map((i) => i.id), ITEMS);
   const st = Object.fromEntries(items.map((i) => [i.id, i.state]));
@@ -79,7 +79,9 @@ test('the checklist: each item checked where the page can, manual steps by the p
   sum = checklistSummary(items);
   assert.deepEqual([sum.ready, sum.ok], [14, true]);
   // 0.9.106: the quiet tone switched off in Notes is a missing item (Chrome freezes the reader a minute after a tab switch)
-  assert.equal(checklist({ ...h46, toneOn: false }).find((i) => i.id === 'tone').state, 'missing');
+  for (const w of ['off', 'held', 'tap']) assert.equal(checklist({ ...h46, tone: w }).find((i) => i.id === 'tone').state, 'missing', w);
+  for (const w of ['playing', 'waiting', 'idle']) assert.equal(checklist({ ...h46, tone: w }).find((i) => i.id === 'tone').state, 'ok', w);
+  assert.equal(checklist({ ...h46, tone: null }).find((i) => i.id === 'tone').state, 'unknown');
   assert.equal(checklist({ ...h46, push: false }).find((i) => i.id === 'push').state, 'missing', 'sharing, but the sign-up failed or notifications are off');
   assert.ok(checklistLine(items).endsWith('confirmed by the user: chromeUpdate, chromeBattery'), 'the log says which were the person\'s word');
   const bare = checklistSummary(checklist({}));

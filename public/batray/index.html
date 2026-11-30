@@ -99,7 +99,7 @@ body.offline #fDash{animation:none}
 #trend{width:100%;height:130px;display:block;background:#0a1626;border:1px solid #1c3550;border-radius:6px}
 .check{margin:10px 0 0;font:11px 'DejaVu Sans Mono',monospace;color:#6f8aa6;display:flex;gap:14px;flex-wrap:wrap;align-items:center}
 .check .ok{color:#5fd39a}.check .warn{color:#ffd24a}
-#frontNote,#frontNotif{display:block;margin:6px 0;padding:8px 10px;border:1px solid #8a6a1a;border-radius:8px;background:rgba(255,210,74,.08);color:#ffe4a0;line-height:1.5}#frontNote b,#frontNotif b{color:#ffd24a}   /* 0.9.104: the reader must stay in front - said where it is read */
+#frontNote,#frontNotif,#frontTone{display:block;margin:6px 0;padding:8px 10px;border:1px solid #8a6a1a;border-radius:8px;background:rgba(255,210,74,.08);color:#ffe4a0;line-height:1.5}#frontNote b,#frontNotif b{color:#ffd24a}   /* 0.9.104: the reader must stay in front - said where it is read */
 .card{background:#0a1626;border:1px solid #1c3550;border-radius:8px;margin-top:10px;padding:10px 12px}
 .card h2{margin:0 0 8px;font-size:10px;text-transform:uppercase;letter-spacing:1.2px;color:#7fb0d8;font-weight:600;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .card h2 .note{text-transform:none;letter-spacing:0;font-weight:400;color:#6f8aa6}
@@ -405,7 +405,8 @@ body.lowpower #fDash.chg,body.lowpower #fDash.dis,body.lowpower .chipbar .dot,bo
           </svg>
           <div class="chips" id="strip"></div>
         </div>
-        <div class="check warn" data-tab="now" id="frontNote" hidden data-i18n-html="frontNote"><b>Keep this tab in front and the screen on.</b> Another tab or app in front, or the screen going off (a tap on the screen can do it), can stop the readings: Chrome pauses a page in the background about a minute later unless it plays sound, so BatRay plays a quiet tone (Notes). BatRay only reads: to change BMS settings in the JK app, press <b>Disconnect</b> or close this tab first.</div>
+        <div class="check warn" data-tab="now" id="frontNote" hidden data-i18n-html="frontNote"><b>Keep this tab in front and the screen on.</b> Another tab or app in front, or the screen going off (a tap on the screen can do it), can stop the readings: Chrome pauses a page in the background about a minute later unless it plays sound - that is what the quiet tone in Notes is for. BatRay only reads: to change BMS settings in the JK app, press <b>Disconnect</b> or close this tab first.</div>
+        <div class="check warn" data-tab="now" id="frontTone" hidden></div>
         <div class="check warn" data-tab="now" id="frontNotif" hidden data-i18n-html="frontNotif">Notifications are not allowed for this page, so BatRay cannot tell you when it is in the background: tick <b>Chrome notifications</b> under Alerts.</div>
         <div class="check warn" data-tab="now" id="btNote" hidden data-i18n="btKeepOn">Keep Bluetooth on: with it off, a reconnect on this Chrome version can close the tab.</div>
         <div class="card" data-tab="now" id="cellsCard">
@@ -454,7 +455,7 @@ body.lowpower #fDash.chg,body.lowpower #fDash.dis,body.lowpower .chipbar .dot,bo
             <div class="cutnote" id="cutSrcRow"><span id="cutSrc" hidden></span> <button type="button" id="cutUseReader" class="linkbtn" data-i18n="cutUseReader" hidden>Use the reader's</button></div>
             <div class="cutnote" id="cutNote" hidden></div>
             <span id="cutoffPost" data-i18n="cutoffPost">Straight-line from the smoothed current; charging slows near full, so time to full is optimistic.</span></div>
-          <div class="check" id="toneRow"><label class="chk"><input type="checkbox" id="toneOn" checked> <span data-i18n="toneLabel">Keep reading while another tab or app is in front: play a quiet tone</span></label> <span id="toneState"></span><div class="cutnote" data-i18n="toneNote">Chrome pauses a page in the background unless it plays sound. This tone is 30 Hz at a very low level, too deep and too quiet to hear from a phone speaker. Android shows it as playing media and may pause other apps' sound. New: not yet proven on phones - keep the tab in front anyway.</div></div>
+          <div class="check" id="toneRow"><label class="chk"><input type="checkbox" id="toneOn" checked> <span data-i18n="toneLabel">Keep reading while another tab or app is in front: play a quiet tone</span></label> <span id="toneState"></span><div class="cutnote" data-i18n="toneNote">Chrome pauses a page in the background unless it plays sound. This is a 30 Hz note at a very low level, meant to be inaudible (through headphones you may hear a faint hum). Android shows it as playing media, and it takes the phone's sound: another app's audio pauses while it plays, and BatRay takes the sound back within a minute. After the page reopens by itself, Chrome waits for one tap on the page before it can play. New: not yet proven on phones - keep the tab in front anyway.</div></div>
           <div class="check"><span id="layout"></span></div>
           <div class="check" id="device" hidden></div>
           <div class="check" id="oneApp" hidden data-i18n-html="oneApp">A JK BMS accepts one app at a time - to use the JK app again, press <b>Disconnect</b> here first.</div>

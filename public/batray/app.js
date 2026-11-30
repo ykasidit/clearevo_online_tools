@@ -13,7 +13,7 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 
 import { castState, onCastStateEvent, castTapDecision, castAfterDiscovery, castRequestStarted, castRequestEnded, castErrorDecision, castFlowStart, castFlowPhase, castFlowEnd, castSettle, castProgress, castButtons, castStateUi, castTapAllowed, castTvUpdate, CAST_FLOW_TIMEOUT_MS, CAST_TV_WAIT_MS } from './cast-logic.js';
-import { TONE, TONE_KEY, toneOn, toneWav, toneWanted, toneState, toneDecision, toneEvent, toneWord } from './tone-logic.js';
+import { TONE, TONE_KEY, toneOn, toneWav, toneWanted, toneState, toneDecision, toneEvent, toneSet, toneWord } from './tone-logic.js';
 import { wakeState, wakeMode, wakeShouldRequest, wakeAcquired, wakeReleased, wakeRefused, wakeRetryDelayMs, wakeVideoWanted, wakeRequestStart } from './wake-logic.js';
 import { JkBms, decodeCellInfo, errorLabels, hex, FRAME_CELL_INFO } from './jkbms.js';
 import { fmtWhen, stampLines, offlineLines, trendProgress, fmt, fmtWh, fmtSpan as fmtSpanT, fmtRuntime as fmtRuntimeT, socLevel, flowModel, etaModel, chipList as chipListT, cellsStat, ageLabel, buildTvModel, cutNote } from './view-logic.js';
@@ -34,7 +34,7 @@ import { Publisher, Viewer } from './live.js';
 import { parseShare, envelope, suggestChannelName, parseSavedShare, FRESH_MS } from './live-logic.js';
 import { initAlerts } from './alerts.js';
 import { Ema } from './trend.js';
-import { Flag, Channel, select, sleep, every, isAbort, TIMEOUT } from './sync.js';
+import { Flag, Channel, select, sleep, every, isAbort, TIMEOUT, deadline } from './sync.js';
 import { TAB_SS, TAB_PREFIX, LEGACY, validTabId, LEGACY_DROP, tabLock, tabKey, metaKey, tabMeta, tabRecords, chooseTab, sameTabFits, orphanDrops, legacyMoves, storeRows } from './tab-logic.js';
 import { corruptDecision, historyState, dayKey, dayStartMs, rowFromReading, rowDue, rolloverDecision, nextRowId, replicaDecision, retentionDecision, quotaDecision, historySummary, transferPlan, histReqDecision, chunkB64, rxChunk, chartRange, bucketStep, seriesFromBuckets, daysInRange, parseParams, paramTap, paramChips, PARAMS, PARAM_KEYS, HISTORY_FLUSH_MS, HEADROOM_BYTES, XFER_BACKLOG, XFER_ROWS, RANGES, trendRefreshMs, queueMerge, askDelayMs, receivedContig, idMark, idReserve, parseRuns, pruneRuns, haveContig } from './history-logic.js';
 import { tarPack, tarParse, backupDays, backupName, BACKUP_DIR, BACKUP_MAX_BYTES } from './backup-logic.js';
@@ -590,8 +590,9 @@ async function keepAwakeStep() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wakeS.wanted) syncWake(); });
 
 // ---- the quiet tone (0.9.106, owner 2026-11-30: "if a quiet tone does not freeze, make it on by default"): Chrome
-// freezes a hidden page unless it is audible (tone-logic.js says why and how loud). One loop owns the <audio>, like
-// the wake loop: syncTone() and the element's pause only push into toneKick. ----
+// freezes a hidden page unless it is audible (tone-logic.js says why and how loud). One loop owns the <audio>, the
+// setting and toneS, like the wake loop: syncTone(), the box, the media notification and the element's events only
+// push into toneKick. Each turn reads whether the element really plays. ----
 const toneS = toneState();
 let toneOnNow = true, toneEl = null, toneTask = null;
 const toneKick = new Channel();
@@ -604,72 +605,94 @@ function ownPacks() {
 function toneWantNow() {
   return toneWanted({ on: toneOnNow, viewer: !!viewMode, ...ownPacks(), sharing: shareS.phase === 'on' || shareS.phase === 'starting' });
 }
-function toneNow() { return toneWord(toneS, { on: toneOnNow, want: toneWantNow().want }); }
+function tonePlaying() { return !!toneEl && !toneEl.paused; }
+function toneNow() { return toneWord(toneS, { on: toneOnNow, want: toneWantNow().want, playing: tonePlaying() }); }
 function syncTone() {
   toneKick.push({ kind: 'sync' });
   if (toneTask === null) toneTask = toneRun();
 }
-function setTone(on, why) {
-  toneOnNow = on;
-  try { localStorage.setItem(TONE_KEY, on ? '1' : '0'); } catch {}
-  $('toneOn').checked = on;
-  if (on) toneEvent(toneS, 'tap');                  // the box was just ticked: that tap lets it start
-  log(`tone: turned ${on ? 'on' : 'off'} (${why})`);
-  syncTone();
-}
 function renderTone() {
   const w = toneNow();
   $('toneState').textContent = T.toneWord[w];
-  $('toneState').className = w === 'tap' || (w === 'waiting' && toneS.retryAt) ? 'warn' : '';
+  $('toneState').className = w === 'tap' || w === 'held' ? 'warn' : '';
+  const say = { off: T.frontToneOff, held: T.frontToneHeld, tap: T.frontToneTap }[w];
+  $('frontTone').textContent = say || '';
+  $('frontTone').hidden = !say || $('frontNote').hidden;
 }
-function toneSession() {                            // what Android's media notification says; its pause = the person's off
+/** What Android's media notification shows while the tone plays; its pause / stop hold the tone for this page load.
+ *  Cleared when the tone stops, so the page's other media (the TV preview) keeps its own pause. */
+function toneSession(on) {
   if (!('mediaSession' in navigator)) return;
-  try { navigator.mediaSession.metadata = new MediaMetadata({ title: T.toneMediaTitle, artist: 'BatRay' }); } catch { /* old Chrome */ }
+  try { navigator.mediaSession.metadata = on ? new MediaMetadata({ title: T.toneMediaTitle, artist: 'BatRay' }) : null; } catch { /* old Chrome */ }
   for (const a of /** @type {MediaSessionAction[]} */ (['pause', 'stop'])) {
-    try {
-      navigator.mediaSession.setActionHandler(a, () => { setTone(false, `${a} in the media notification`); toast(T.toneNotifOff); });
-    } catch { /* action not supported */ }
+    try { navigator.mediaSession.setActionHandler(a, on ? () => toneKick.push({ kind: 'hold', why: a }) : null); } catch { /* action not supported */ }
   }
 }
+function toneLog(e) { if (e.line) log(e.line); return e; }
 async function toneRun() {
+  let retry = null;                                    // deadline() of the back-off, wall clock and monotonic
   for (;;) {
     try {
-      const w = toneWantNow();
-      const act = toneDecision(toneS, { want: w.want, now: Date.now() });
+      const w = toneWantNow(), playing = tonePlaying();
+      if (!w.want && retry) { retry = null; toneEvent(toneS, 'unwanted'); }
+      const act = toneDecision(toneS, { want: w.want, playing, retryLeftMs: retry ? retry.left() : 0 });
       if (act === 'play') {
+        retry = null;
         if (!toneEl) {
           // made here, not in the page: a static <audio> stalled at its metadata on its first play() in the browser tests
           toneEl = document.createElement('audio'); toneEl.id = 'toneAudio'; toneEl.setAttribute('aria-hidden', 'true'); document.body.appendChild(toneEl);
-          toneEl.src = URL.createObjectURL(new Blob([toneWav(TONE)], { type: 'audio/wav' }));
+          toneEl.src = URL.createObjectURL(new Blob([toneWav(TONE)], { type: 'audio/wav' }));   // kept for the page's life: one 128 KB clip
           toneEl.loop = true; toneEl.muted = false; toneEl.volume = 1;   // the level is in the samples: Chrome must hear it
-          toneEl.addEventListener('pause', () => toneKick.push({ kind: 'paused' }));   // a call, audio focus, the system
+          toneEl.addEventListener('pause', () => toneKick.push({ kind: 'paused' }));     // a call, another app's media, the system
+          toneEl.addEventListener('playing', () => toneKick.push({ kind: 'playing' }));  // ours, or the browser resuming it
         }
+        toneEvent(toneS, 'start');
         try {
           const r = await select(null, { play: () => toneEl.play(), late: (s) => sleep(WAKE_ASK_MS, s) });
           if (r.key === 'late') throw Object.assign(new Error(`play() gave no answer in ${WAKE_ASK_MS / 1000} s`), { name: 'TimeoutError' });
-          log(`${toneEvent(toneS, 'played')} - ${w.why}`);
-          toneSession();
-        } catch (err) { log(toneEvent(toneS, 'refused', { now: Date.now(), name: err && err.name, message: err && err.message })); }
+          log(`${toneEvent(toneS, 'played').line} - ${w.why}`);
+          toneSession(true);
+        } catch (err) {
+          const e = toneLog(toneEvent(toneS, 'refused', { name: err && err.name, message: err && err.message }));
+          if (e.retryMs) retry = deadline(e.retryMs);
+        }
       } else if (act === 'stop') {
-        log(`${toneEvent(toneS, 'stopped')} - ${w.why}`);   // not playing first, so its own pause event is not the browser's
-        toneEl.pause();
+        log(`${toneEvent(toneS, 'stopped').line} - ${toneS.held ? 'held from the media notification' : w.why}`);
+        toneEl.pause(); toneSession(false);
       }
       renderTone();                                   // the loop is the one writer of toneS: this paints it as it stands
     } catch (e) { log(`ERROR tone: ${e && e.message ? e.message : e}`); }
     const arms = { kick: (s) => toneKick.ready({ signal: s }) };
-    if (toneS.retryAt && toneS.refused !== 'NotAllowedError') arms.due = (s) => sleep(Math.max(0, toneS.retryAt - Date.now()), s);
+    if (retry && toneWantNow().want) arms.due = (s) => sleep(retry.left(), s);   // never armed while not wanted: no spin
     const r = await select(null, arms);
     if (r.key === 'due') continue;
     while (toneKick.size) {
       const k = toneKick.take();
-      const line = k.kind === 'paused' ? toneEvent(toneS, 'browser-paused', { now: Date.now() }) : k.kind === 'tap' ? toneEvent(toneS, 'tap') : '';
-      if (line) log(line);
+      if (k.kind === 'paused') {
+        const e = toneLog(toneEvent(toneS, 'browser-paused'));
+        if (e.retryMs) retry = deadline(e.retryMs);
+      } else if (k.kind === 'playing') {
+        if (toneLog(toneEvent(toneS, 'browser-played')).line) retry = null;
+      } else if (k.kind === 'tap') {
+        toneLog(toneEvent(toneS, 'tap'));
+      } else if (k.kind === 'hold') {
+        toneLog(toneEvent(toneS, 'hold')); $('toneOn').checked = false; toast(T.toneNotifOff);   // unticked on screen, not stored: a tick resumes it
+      } else if (k.kind === 'set') {
+        toneOnNow = k.on; toneSet(toneS, k.on); retry = null;
+        try { localStorage.setItem(TONE_KEY, k.on ? '1' : '0'); } catch {}
+        $('toneOn').checked = k.on;
+        log(`tone: turned ${k.on ? 'on' : 'off'} (${k.why})`);
+      }
     }
   }
 }
-document.addEventListener('pointerdown', () => { if (toneS.refused === 'NotAllowedError') toneKick.push({ kind: 'tap' }); }, { capture: true, passive: true });
+document.addEventListener('pointerdown', () => { if (toneS.refused === 'NotAllowedError') syncToneTap(); }, { capture: true, passive: true });
+function syncToneTap() { toneKick.push({ kind: 'tap' }); if (toneTask === null) toneTask = toneRun(); }
 $('toneOn').checked = toneOnNow;
-$('toneOn').addEventListener('change', (e) => { setTone(e.target.checked, 'Notes'); toast(e.target.checked ? T.toneOnToast : T.toneOffToast); });
+$('toneOn').addEventListener('change', (e) => {
+  toneKick.push({ kind: 'set', on: e.target.checked, why: 'Notes' }); syncTone();
+  toast(e.target.checked ? T.toneOnToast : T.toneOffToast);
+});
 
 
 // ---- flow picture layout: landscape on wide screens, portrait on phones and
@@ -1880,6 +1903,7 @@ const awayS = { sw: null, since: null, test: new URLSearchParams(location.search
 function showFrontNote(on) {                   // the in-front rule, plus why no notification would come when notifications are off
   $('frontNote').hidden = !on;
   $('frontNotif').hidden = !(on && typeof Notification !== 'undefined' && Notification.permission !== 'granted');
+  renderTone();                                     // and whether the quiet tone is off or waiting for a tap
 }
 async function awayHidden() {
   const { reading, reconnecting } = ownPacks();     // reconnecting: countdown / connecting / choosing - frozen mid-reconnect all the same
@@ -1889,7 +1913,7 @@ async function awayHidden() {
   const d = awayDecision({ viewer: !!viewMode, reading, reconnecting, sharing: !!publisher, permission: typeof Notification === 'undefined' ? 'none' : Notification.permission, sw: !!sw });
   if (!d.notify) { log(`away: in the background (${d.why}) - no notification`); return; }
   awayS.sw = sw; awayS.since = Date.now();
-  const quiet = toneS.playing;                       // the tone should keep it from being frozen: say so, and the freeze notice tells if not
+  const quiet = tonePlaying();                       // the tone should keep it from being frozen: say so, and the freeze notice tells if not
   sw.postMessage({ type: 'reader-hidden', waitMs: AWAY_WAIT_MS, title: quiet ? T.awayToneTitle : T.awayTitle, body: quiet ? T.awayToneBody : T.awayBody, test: awayS.test });
   log(`away: in the background while ${d.why} - a notification in ${AWAY_WAIT_MS / 1000} s unless the page comes back`);
 }
@@ -1993,7 +2017,7 @@ function setupCheck() {
     getDevices: !!(navigator.bluetooth && typeof navigator.bluetooth.getDevices === 'function'), knownSaved: !!saved,
     knownPermitted: saved && setupS.permitted !== null ? setupS.permitted.includes(saved.id) : null,
     notifications: typeof Notification === 'undefined' ? 'none' : Notification.permission, persisted: hist.persistent, history: histS.backend,
-    wakeLock: 'wakeLock' in navigator, charging: battNow ? !!battNow.charging : null, resumeOn: resumeOn(), done: setupS.done, toneOn: toneOnNow,
+    wakeLock: 'wakeLock' in navigator, charging: battNow ? !!battNow.charging : null, resumeOn: resumeOn(), done: setupS.done, tone: toneNow(),
     push: pushState({ sharing: !!publisher, permission: typeof Notification === 'undefined' ? 'none' : Notification.permission, subscribed: !!(publisher && pushS.room === publisher.room) }),
   });
   const line = checklistLine(items);

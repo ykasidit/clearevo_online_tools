@@ -13,7 +13,10 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TONE, TONE_KEY, SILENCE_DBFS, TONE_RETRY_MS, toneOn, toneDbfs, toneWav, toneWanted, toneState, toneDecision, toneEvent, toneWord } from '../public/batray/tone-logic.js';
+import { readFileSync } from 'node:fs';
+import { TONE, TONE_KEY, SILENCE_DBFS, TONE_RETRY_MS, toneOn, toneDbfs, toneWav, toneWanted, toneState, toneDecision, toneEvent, toneSet, toneWord, toneCheck } from '../public/batray/tone-logic.js';
+import { checklist, setupWarn } from '../public/batray/setup-logic.js';
+import { I18N } from '../public/batray/i18n.js';
 
 /** The samples of a 16-bit mono WAV, as -1..1. */
 function samples(wav) {
@@ -90,45 +93,118 @@ test('wanted only on a reader that reads, reconnects or shares, with the setting
 
 test('replay: connect, the browser pauses it (a call), back after the back-off, autoplay refused until a tap, off', () => {
   const ts = toneState();
-  const now = 1000;
-  assert.equal(toneDecision(ts, { want: false, now }), 'none');
-  assert.equal(toneWord(ts, { on: true, want: false }), 'idle');
-  assert.equal(toneDecision(ts, { want: true, now }), 'play');
-  assert.equal(toneWord(ts, { on: true, want: true }), 'waiting');
-  assert.equal(toneEvent(ts, 'played'), 'tone: playing (1)');
-  assert.equal(toneDecision(ts, { want: true, now }), 'none');
-  assert.equal(toneWord(ts, { on: true, want: true }), 'playing');
-  // a phone call takes the audio focus
-  assert.match(toneEvent(ts, 'browser-paused', { now }), /paused by the browser \(1\) - again in 5 s/);
-  assert.equal(toneDecision(ts, { want: true, now: now + TONE_RETRY_MS - 1 }), 'wait');
-  assert.equal(toneDecision(ts, { want: true, now: now + TONE_RETRY_MS }), 'play');
-  toneEvent(ts, 'played');
-  // the page was reopened by the resume flow without a tap: Chrome refuses audible autoplay
-  toneEvent(ts, 'stopped');
-  assert.equal(toneEvent(ts, 'refused', { now, name: 'NotAllowedError', message: 'play() failed' }), 'tone: Chrome wants a tap first - it starts at the next tap on the page');
-  assert.equal(toneDecision(ts, { want: true, now: now + 60000 }), 'wait', 'no retry loop against the autoplay rule');
-  assert.equal(toneWord(ts, { on: true, want: true }), 'tap');
-  assert.equal(toneEvent(ts, 'tap'), 'tone: a tap - starting');
-  assert.equal(toneDecision(ts, { want: true, now }), 'play');
-  toneEvent(ts, 'played');
-  assert.equal(ts.plays, 3);
+  let playing = false;
+  const word = (want, on = true) => toneWord(ts, { on, want, playing });
+  assert.equal(toneDecision(ts, { want: false, playing }), 'none');
+  assert.equal(word(false), 'idle');
+  assert.equal(toneDecision(ts, { want: true, playing }), 'play');
+  assert.equal(word(true), 'waiting');
+  toneEvent(ts, 'start');
+  assert.deepEqual(toneEvent(ts, 'played'), { line: 'tone: playing (1)', retryMs: 0 });
+  assert.equal(toneEvent(ts, 'browser-played').line, '', 'the playing event of our own play(), after it resolved');
+  playing = true;
+  assert.equal(toneDecision(ts, { want: true, playing }), 'none');
+  assert.equal(word(true), 'playing');
+  // a phone call takes the audio focus: 5 s, then 15 s, then every minute while it keeps happening
+  playing = false;
+  const e = toneEvent(ts, 'browser-paused');
+  assert.deepEqual(e, { line: 'tone: paused by the browser (1, 1 in a row) - again in 5 s', retryMs: 5000 });
+  assert.equal(toneDecision(ts, { want: true, playing, retryLeftMs: 1 }), 'wait');
+  assert.equal(toneDecision(ts, { want: true, playing, retryLeftMs: 0 }), 'play');
+  toneEvent(ts, 'start'); toneEvent(ts, 'played'); toneEvent(ts, 'browser-played'); playing = true;
+  assert.equal(toneEvent(ts, 'browser-paused').retryMs, 15000, 'played again, paused again: the back-off grows');
+  playing = false; toneEvent(ts, 'start'); toneEvent(ts, 'played'); toneEvent(ts, 'browser-played');
+  assert.equal(toneEvent(ts, 'browser-paused').retryMs, 60000);
+  assert.equal(toneEvent(ts, 'browser-paused').retryMs, 60000, 'capped at a minute');
+  // Chrome resumes the player itself when the transient loss ends (AudioFocusDelegate AUDIOFOCUS_GAIN): seen and said
+  assert.equal(toneEvent(ts, 'browser-played').line, 'tone: playing again - the browser resumed it');
+  assert.equal(ts.retrying, false);
+  playing = true;
+  // the page reopened without a tap: Chrome refuses audible autoplay
+  assert.equal(toneDecision(ts, { want: false, playing }), 'stop');
+  toneEvent(ts, 'stopped'); playing = false;
+  assert.equal(toneEvent(ts, 'browser-paused').line, '', 'our own pause is not the browser\'s');
+  toneEvent(ts, 'start');
+  assert.deepEqual(toneEvent(ts, 'refused', { name: 'NotAllowedError', message: 'play() failed' }), { line: 'tone: Chrome wants a tap first - it starts at the next tap on the page', retryMs: 0 });
+  assert.equal(toneDecision(ts, { want: true, playing }), 'wait', 'no retry loop against the autoplay rule');
+  assert.equal(word(true), 'tap');
+  assert.equal(toneEvent(ts, 'tap').line, 'tone: a tap - starting');
+  assert.equal(toneDecision(ts, { want: true, playing }), 'play');
+  toneEvent(ts, 'start'); toneEvent(ts, 'played'); toneEvent(ts, 'browser-played'); playing = true;
+  assert.equal(ts.plays, 4);
+  // the media notification's pause: held for this page load, the box ticked again lifts it
+  assert.match(toneEvent(ts, 'hold').line, /off until this page reloads/);
+  assert.equal(toneDecision(ts, { want: true, playing }), 'stop', 'held: stopped although wanted');
+  toneEvent(ts, 'stopped'); playing = false;
+  assert.equal(word(true), 'held');
+  assert.equal(toneDecision(ts, { want: true, playing }), 'none');
+  toneSet(ts, true);
+  assert.equal(toneDecision(ts, { want: true, playing }), 'play');
   // the person turns it off
-  assert.equal(toneDecision(ts, { want: false, now }), 'stop');
-  assert.equal(toneEvent(ts, 'stopped'), 'tone: stopped');
-  assert.equal(toneEvent(ts, 'browser-paused', { now }), '', 'our own pause is not the browser\'s');
-  assert.equal(ts.pauses, 1);
-  assert.equal(toneWord(ts, { on: false, want: false }), 'off');
+  assert.equal(word(true, false), 'off');
 });
 
-test('negative: other refusals retry after the back-off; a tap without a refusal and unknown events change nothing', () => {
+test('Fable r106 1: no back-off stays armed once the tone is not wanted (the loop slept 0 ms for ever: 695 repaints in 3 s)', () => {
   const ts = toneState();
-  assert.equal(toneEvent(ts, 'refused', { now: 0, name: 'TimeoutError', message: 'no answer' }), 'tone: refused TimeoutError no answer');
-  assert.equal(toneDecision(ts, { want: true, now: TONE_RETRY_MS - 1 }), 'wait');
-  assert.equal(toneDecision(ts, { want: true, now: TONE_RETRY_MS }), 'play');
-  assert.equal(toneEvent(ts, 'refused', { now: 0 }), 'tone: refused Error');
-  const before = JSON.stringify(ts);
-  assert.equal(toneEvent(ts, 'tap'), '');
-  assert.equal(toneEvent(ts, 'nonsense'), '');
-  assert.equal(toneEvent(ts, 'browser-paused'), '');
-  assert.equal(JSON.stringify(ts), before);
+  toneEvent(ts, 'start'); toneEvent(ts, 'played');
+  assert.equal(toneEvent(ts, 'browser-paused').retryMs, 5000);
+  assert.equal(toneDecision(ts, { want: false, playing: false }), 'none');
+  toneEvent(ts, 'unwanted');
+  assert.equal(ts.retrying, false);
+  assert.equal(ts.inRow, 0, 'the next pause starts from 5 s again');
+  const app = readFileSync(new URL('../public/batray/app.js', import.meta.url), 'utf8');
+  assert.match(app, /if \(retry && toneWantNow\(\)\.want\) arms\.due/, 'the shell arms the back-off only while wanted');
+});
+
+test('Fable r106 2: a tone left playing is stopped - the decision reads the element, not a flag', () => {
+  const ts = toneState();          // the loop never saw it start (Chrome resumed it, or play() answered after the 10 s give-up)
+  assert.equal(toneDecision(ts, { want: false, playing: true }), 'stop');
+  assert.equal(toneDecision(ts, { want: true, playing: true }), 'none');
+  assert.equal(toneWord(ts, { on: false, want: false, playing: true }), 'off');
+});
+
+test('Fable r106 3: a ticked tone that Chrome refuses to start is not "ok" in the reader checklist, and the ⚠ shows', () => {
+  const ts = toneState();
+  toneEvent(ts, 'refused', { name: 'NotAllowedError' });
+  const word = toneWord(ts, { on: true, want: true, playing: false });
+  assert.equal(word, 'tap');
+  assert.equal(toneCheck(word), 'missing');
+  const items = checklist({ compatOk: true, bluetooth: true, getDevices: true, notifications: 'granted', persisted: true, history: 'opfs', wakeLock: true, charging: true, push: true, tone: word });
+  assert.equal(items.find((i) => i.id === 'tone').state, 'missing');
+  assert.equal(setupWarn({ items, reader: true, running: true }), true);
+});
+
+test('Fable r106 6: the back-off is a deadline() in the shell, so a clock stepped back cannot stretch it', () => {
+  const ts = toneState();
+  toneEvent(ts, 'browser-paused');
+  assert.equal(toneDecision(ts, { want: true, playing: false, retryLeftMs: 0 }), 'play', 'only what is left of the deadline counts');
+  const src = readFileSync(new URL('../public/batray/tone-logic.js', import.meta.url), 'utf8');
+  assert.ok(!/Date\.now|retryAt/.test(src.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '')), 'no clock in the decisions');
+});
+
+test('Fable r106 text: nothing says the tone plays when it may not, and no untested hearing claim', () => {
+  for (const code of ['en', 'th']) {
+    const t = I18N[code];
+    assert.ok(!/so BatRay plays a quiet tone|BatRay จึงเล่นเสียงเบา/.test(t.frontNote), `${code}: frontNote says the tone plays`);
+    assert.ok(!/phone speaker|ลำโพงมือถือ/.test(t.toneNote), `${code}: a speaker claim`);
+    assert.ok(!/keeps reading|อ่านค่าต่อในเบื้องหลัง/.test(t.toneMediaTitle + t.setupItem.tone), `${code}: "keeps reading" asserted`);
+    for (const k of ['frontToneOff', 'frontToneHeld', 'frontToneTap']) assert.equal(typeof t[k], 'string', `${code}.${k}`);
+    for (const w of ['playing', 'off', 'held', 'tap', 'waiting', 'idle']) assert.equal(typeof t.toneWord[w], 'string', `${code}.toneWord.${w}`);
+  }
+  assert.match(I18N.en.toneNote, /another app's audio pauses while it plays/);
+  assert.match(I18N.en.toneNote, /waits for one tap/);
+});
+
+test('negative: other refusals retry after 5 s; a tap without a refusal, a stray unwanted and unknown events change nothing', () => {
+  const ts = toneState();
+  assert.deepEqual(toneEvent(ts, 'refused', { name: 'TimeoutError', message: 'no answer' }), { line: 'tone: refused TimeoutError no answer', retryMs: TONE_RETRY_MS[0] });
+  assert.equal(toneDecision(ts, { want: true, playing: false, retryLeftMs: 10 }), 'wait');
+  assert.equal(toneEvent(ts, 'refused').line, 'tone: refused Error');
+  const t2 = toneState(), before = JSON.stringify(t2);
+  assert.equal(toneEvent(t2, 'tap').line, '');
+  assert.equal(toneEvent(t2, 'unwanted').line, '');
+  assert.equal(toneEvent(t2, 'nonsense').line, '');
+  assert.equal(JSON.stringify(t2), before);
+  assert.equal(toneCheck(null), 'unknown');
+  assert.equal(toneCheck(''), 'unknown');
 });

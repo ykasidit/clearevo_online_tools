@@ -74,8 +74,8 @@ await share();
 check('sharing starts the tone', await waitFor(`window.__batrayTest.logLines().some((l) => /tone: playing/.test(l))`), await tone());
 t = await tone();
 check('the element plays a generated clip, looped, not muted, at full element volume (the level is in the samples)', t.src === 'blob:' && t.loop && !t.muted && t.vol === 1 && t.word === 'playing', t);
-check('Android\'s media notification says what it is', t.title === 'BatRay keeps reading in the background', t);
-check('the log says it started and why', (await logs('/tone: playing \\(1\\) - sharing/')).length === 1, await logs('/tone:/'));
+check('Android\'s media notification says what it is', t.title === 'BatRay: quiet tone for the reader', t);
+check('the log says it started and why, and its own playing event is not taken for the browser resuming it', (await logs('/tone: playing \\(1\\) - sharing/')).length === 1 && (await logs('/the browser resumed it/')).length === 0, await logs('/tone:/'));
 const lvl = await evalJs(`(async () => { const a = document.getElementById('toneAudio'); const buf = await (await fetch(a.src)).arrayBuffer();
   const ctx = new OfflineAudioContext(1, 8000, 8000); const d = (await ctx.decodeAudioData(buf)).getChannelData(0); let s = 0; for (const x of d) s += x * x;
   return { secs: d.length / 8000, db: 10 * Math.log10(s / d.length) }; })()`);
@@ -84,7 +84,7 @@ check('the reader status line carries the tone word', (await logs('/status: why=
 
 // ---- 3. the browser pauses it (a call, audio focus): back after the back-off ----
 await evalJs(`document.getElementById('toneAudio').pause(); 1`);
-check('a pause by the browser is logged', await waitFor(`window.__batrayTest.logLines().some((l) => /tone: paused by the browser \\(1\\)/.test(l))`, 3000), await logs('/tone:/'));
+check('a pause by the browser is logged', await waitFor(`window.__batrayTest.logLines().some((l) => /tone: paused by the browser \\(1, 1 in a row\\)/.test(l))`, 3000), await logs('/tone:/'));
 check('and the tone plays again after about 5 s', await waitFor(`!document.getElementById('toneAudio').paused`, 9000), await logs('/tone:/'));
 
 // ---- 4. the box in Notes: off, kept over a reload, on again ----
@@ -100,19 +100,22 @@ await evalJs(`document.getElementById('toneOn').click(); 1`);
 check('ticked again: it plays', await waitFor(`!document.getElementById('toneAudio').paused`), await tone());
 check('stored as on', (await tone()).stored === '1');
 
-// ---- 5. the pause button in Android's media notification = the person turning it off ----
+// ---- 5. the pause button in Android's media notification: held for this page load (a headset key must not turn it
+// off for good), the box unticked on screen, not stored; the handlers go when the tone stops ----
 check('the page answers the media notification\'s pause', await waitFor(`typeof window.__actions.pause === 'function'`), await evalJs('Object.keys(window.__actions)'));
 await evalJs(`window.__actions.pause(); 1`); await sleep(500);
 t = await tone();
-check('pause in the media notification: off, unticked, stored, said', t.paused && !t.box && t.stored === '0' && (await logs('/tone: turned off \\(pause in the media notification\\)/')).length === 1, t);
+check('pause in the media notification: the tone stops, the box shows unticked, the stored choice stays on, said', t.paused && !t.box && t.stored === '1' && /paused from the media notification/.test(t.word) && (await logs('/tone: paused from the media notification/')).length === 1, t);
+check('the handlers are cleared once it stopped (the page\'s other media keeps its own pause)', await evalJs(`window.__actions.pause === null && window.__actions.stop === null`), await evalJs(`Object.entries(window.__actions).map(([k, v]) => k + ':' + typeof v)`));
 await evalJs(`document.getElementById('toneOn').click(); 1`);
-await waitFor(`!document.getElementById('toneAudio').paused`);
+check('ticked again: it plays', await waitFor(`!document.getElementById('toneAudio').paused`), await logs('/tone:/'));
 
 // ---- 6. the page reopened without a tap (resume): Chrome refuses audible autoplay until a tap ----
 await evalJs(`sessionStorage.setItem('refuseTone', '1'); 1`);
 await send('Page.reload'); await sleep(2500);
 await share();
 check('an autoplay refusal says a tap is needed, and does not retry against the rule', await waitFor(`/tap the page once/.test(document.getElementById('toneState').textContent)`), await tone());
+check('the in-front warning line says Chrome waits for one tap (shown under the keep-in-front note while a BMS is connected)', /waiting for one tap on this page/.test(await evalJs(`document.getElementById('frontTone').textContent`)), await evalJs(`document.getElementById('frontTone').textContent`));
 await sleep(6000);
 check('still waiting for the tap after the back-off (no loop of refusals)', (await logs('/tone: Chrome wants a tap first/')).length === 1 && (await tone()).paused, await logs('/tone:/'));
 await evalJs(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 1`);

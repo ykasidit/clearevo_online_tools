@@ -56,6 +56,23 @@ export default {
     sync: 'sync.js',
     // BatRay-specific gates: the lifecycle loops in live.js, the boundary callbacks, the identity re-checks
     custom(test, h) {
+      test('the quiet tone is ONE loop (0.9.106, Fable review): only toneRun plays / pauses the element, writes toneS and the setting; callbacks only push', () => {
+        const app = h.strip(h.read('app.js'));
+        const a = app.indexOf('async function toneRun()'), b = app.indexOf("document.addEventListener('pointerdown'", a);
+        assert.ok(a > 0 && b > a, 'toneRun and the boundary after it');
+        const loop = app.slice(a, b), rest = app.slice(0, a) + app.slice(b);
+        assert.equal((app.match(/async function toneRun\(\)/g) || []).length, 1, 'one loop');
+        for (const [re, what] of [[/toneEl\.(play|pause)\(/, 'plays or pauses the element'], [/toneEvent\(|toneSet\(/, 'writes toneS'], [/toneOnNow\s*=[^=]/, 'writes the setting'], [/localStorage\.setItem\(TONE_KEY/, 'stores the setting']]) {
+          assert.ok(re.test(loop), `the loop ${what}`);
+          const outside = rest.replace(/let toneOnNow = true[^\n]*\n/, '').replace(/try \{ toneOnNow = toneOn\([^\n]*\n/, '');
+          assert.ok(!re.test(outside), `only the loop ${what}`);
+        }
+        assert.ok(!/toneS\.\w+\s*(=[^=]|\+\+|--)/.test(app), 'no direct write to toneS (toneEvent / toneSet do it, in the loop)');
+        assert.ok(/retry\.left\(\)/.test(loop) && /deadline\(/.test(loop) && !/retryAt/.test(app), 'the back-off is a deadline(), not a Date.now() sum');
+        assert.ok(/if \(retry && toneWantNow\(\)\.want\) arms\.due/.test(loop), 'the back-off is armed only while the tone is wanted (no spin)');
+        assert.ok(/const w = toneWantNow\(\), playing = tonePlaying\(\);/.test(loop), 'each turn reads whether the element really plays');
+        assert.ok(/setActionHandler\(a, on \?/.test(app), 'the media handlers are cleared when the tone stops');
+      });
       test('no location: no first-party BatRay file reads a position (owner 2026-10-06: "drop all location stuff"; the site also sends Permissions-Policy geolocation=())', () => {
         const dir = new URL('../../public/batray/', import.meta.url);
         const files = readdirSync(dir).filter((f) => /\.(js|html)$/.test(f) && !['mp4-muxer.js', 'uplot.js', 'sqlite3.js', 'qrcode.js'].includes(f));
