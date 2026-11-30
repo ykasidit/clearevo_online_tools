@@ -141,6 +141,14 @@ No store library or framework: the app has no build step beyond content
 hashing, and explicit `render…()` calls after each decision keep it obvious
 when the screen repaints.
 
+## 0.9.107 (2026-11-30): the tone's loop wrap is not a resume
+
+The owner's n11 reader (Android, Chrome 157) logged "tone: playing again - the browser resumed it" 3,176 times in its
+first hours on 0.9.106, one every 8.25 s: Chrome Android fires `playing` at each wrap of a looped `<audio>`. The
+tone played on; the lines pushed everything else out of the debug log. `toneEvent('browser-played')` now says
+something only after a real pause by the browser (`ts.retrying`); a replay of the 3,176 wraps is in
+`test/batray_tone.test.js`.
+
 ## 0.9.106 (2026-11-30): a quiet tone keeps a reader running in the background
 
 Owner: "if a quiet tone does not freeze, make it on by default, can turn off, near the cut-off setting". Chromium

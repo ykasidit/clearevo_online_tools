@@ -208,3 +208,16 @@ test('negative: other refusals retry after 5 s; a tap without a refusal, a stray
   assert.equal(toneCheck(null), 'unknown');
   assert.equal(toneCheck(''), 'unknown');
 });
+
+test('0.9.107, owner\'s reader 2026-11-30: a loop wrap fires "playing" every 8 s on Android - logged once at the start, never per wrap', () => {
+  const ts = toneState();
+  toneEvent(ts, 'start'); toneEvent(ts, 'played');
+  assert.equal(toneEvent(ts, 'browser-played').line, '', 'its own playing event');
+  for (let k = 0; k < 3176; k++) assert.equal(toneEvent(ts, 'browser-played').line, '', `wrap ${k}`);
+  assert.equal(ts.plays, 1);
+  // a real pause by the browser, then the browser resumes it: said once
+  assert.equal(toneEvent(ts, 'browser-paused').retryMs, 5000);
+  assert.equal(toneEvent(ts, 'browser-played').line, 'tone: playing again - the browser resumed it');
+  assert.equal(ts.retrying, false);
+  assert.equal(toneEvent(ts, 'browser-played').line, '', 'the next wrap is quiet again');
+});

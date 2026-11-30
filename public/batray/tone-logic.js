@@ -101,6 +101,7 @@ export function toneEvent(ts, ev, { name = '', message = '' } = {}) {
   }
   case 'browser-played':
     if (ts.starting) { ts.starting = false; return r(''); }  // the playing event of our own play()
+    if (!ts.retrying) return r('');                         // a loop wrap fires 'playing' every 8 s on Android (owner's reader 2026-11-30: 3176 lines)
     ts.retrying = false; ts.refused = '';
     return r('tone: playing again - the browser resumed it');
   case 'tap':
