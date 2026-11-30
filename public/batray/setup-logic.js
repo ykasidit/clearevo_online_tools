@@ -20,7 +20,7 @@
 
 export const SETUP_DONE_KEY = 'batray_setup_done';      // localStorage: JSON array of the manual items confirmed
 export const MANUAL = ['chromeUpdate', 'chromeBattery'];
-export const ITEMS = ['compat', 'bluetooth', 'remember', 'known', 'notify', 'push', 'persist', 'history', 'wake', 'charging', 'resume', ...MANUAL];
+export const ITEMS = ['compat', 'bluetooth', 'remember', 'known', 'notify', 'push', 'persist', 'history', 'wake', 'tone', 'charging', 'resume', ...MANUAL];
 
 export function parseDone(raw) {
   try { const a = JSON.parse(raw || '[]'); return Array.isArray(a) ? a.filter((x) => MANUAL.includes(x)) : []; } catch { return []; }
@@ -33,7 +33,7 @@ const tri = (v) => (v === true ? 'ok' : v === false ? 'missing' : 'unknown');
  *  knownSaved: a BMS was remembered on this device; knownPermitted: Chrome still lists it (null without getDevices). */
 export function checklist({
   compatOk = null, bluetooth = null, getDevices = null, knownSaved = false, knownPermitted = null, notifications = 'none',
-  persisted = null, history = null, wakeLock = null, charging = null, resumeOn = true, done = [], push = null,
+  persisted = null, history = null, wakeLock = null, charging = null, resumeOn = true, done = [], push = null, toneOn = null,
 } = {}) {
   const items = [
     { id: 'compat', state: tri(compatOk) },
@@ -45,6 +45,7 @@ export function checklist({
     { id: 'persist', state: tri(persisted) },
     { id: 'history', state: history === 'opfs' ? 'ok' : history === 'memory' ? 'missing' : 'unknown' },
     { id: 'wake', state: tri(wakeLock) },
+    { id: 'tone', state: tri(toneOn) },
     { id: 'charging', state: tri(charging) },
     { id: 'resume', state: resumeOn ? 'ok' : 'missing' },
     ...MANUAL.map((id) => ({ id, state: done.includes(id) ? 'done' : 'todo', manual: true })),

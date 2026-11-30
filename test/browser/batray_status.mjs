@@ -61,7 +61,7 @@ await send('Page.navigate', { url: `${BASE}/batray/?test&logon=1` }); await slee
 const st = await evalJs('window.__batrayTest.statusState()');
 check('the reader builds its status at start and logs it (no share yet: nothing sent)', st.last && st.last.why === 'start' && !st.sent, st);
 let lines = await logs('/^\\S+\\s+status: why=start/');
-check('the start status is in the log with the phone facts', lines.length === 1 && /hist=\S+ log=\S+ chrome \d+ \S+ missing=\S+ wake=\S+ share=off net=online/.test(lines[0]), lines);
+check('the start status is in the log with the phone facts', lines.length === 1 && /hist=\S+ log=\S+ chrome \d+ \S+ missing=\S+ wake=\S+ tone=\S+ share=off net=online/.test(lines[0]), lines);
 await evalJs(`localStorage.removeItem(window.__batrayTest.tabKey('share_last')); document.getElementById('share').click(); 1`); await sleep(300);
 await evalJs(`document.getElementById('shareGo').click(); 1`); await sleep(1500);
 const decryptAll = `(async () => {

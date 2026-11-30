@@ -32,7 +32,7 @@ const mb = (b) => (typeof b === 'number' && b > 0 ? Math.round(b / 1048576) : nu
  *  @param {any} [o] */
 export function statusSnapshot({
   why = 'tick', now, startedAt, ver = '', sid = '', visible = true, batt = null, mem = null, usage = null, quota = null,
-  hist = null, log = null, browser = null, missing = [], wake = false, net = null, packs = [], prev = null, sharing = false, setup = null,
+  hist = null, log = null, browser = null, missing = [], wake = false, net = null, packs = [], prev = null, sharing = false, setup = null, tone = '',
 } = {}) {
   return {
     why, t: now, up: startedAt ? Math.max(0, Math.round((now - startedAt) / 1000)) : null, ver, sid, vis: !!visible,
@@ -42,7 +42,7 @@ export function statusSnapshot({
     hist: hist ? { backend: hist.backend || '?', days: hist.days || 0, rows: hist.rows || 0, pend: hist.pend || 0, fails: hist.fails || 0 } : null,
     log: log ? { on: !!log.on, files: log.files || 0, kb: Math.round((log.bytes || 0) / 1024) } : null,
     br: browser ? `${browser.name} ${browser.version}` : '', os: browser ? browser.os || '' : '',
-    miss: [...missing], wake: !!wake, sharing: !!sharing,
+    miss: [...missing], wake: !!wake, sharing: !!sharing, tone: String(tone || ''),   // the quiet tone (0.9.106): playing / off / tap / waiting / idle
     net: net ? { on: net.online !== false, type: net.type || '' } : null,
     packs: packs.map((p) => ({ name: String(p.name || '').slice(0, 32), conn: !!p.connected, at: p.at || null, soc: p.soc ?? null, v: p.v ?? null, a: p.a ?? null })),
     prev: prev ? { clean: !!prev.clean, at: prev.at || null } : null,
@@ -55,7 +55,7 @@ export function statusSnapshot({
 export function statusChanged(a, b) {
   if (!a || !b) return true;
   const key = (s) => [s.vis, s.bat ? s.bat.chg : '-', s.bat ? Math.floor(s.bat.pct / 10) : '-', s.packs.map((p) => `${p.name}:${p.conn}`).join(','),
-    s.hist ? s.hist.backend : '-', s.net ? s.net.on : '-', s.wake, s.sharing].join('|');
+    s.hist ? s.hist.backend : '-', s.net ? s.net.on : '-', s.wake, s.sharing].join('|');   // the tone: its own log lines; the minute status carries it
   return key(a) !== key(b);
 }
 /** Send now? Always for last words and the first one; on a change; else once a minute. */
@@ -112,7 +112,7 @@ export function statusLine(s) {
     `hist=${s.hist ? `${s.hist.backend}/${s.hist.days}d/${s.hist.rows}r/${s.hist.pend}pend${s.hist.fails ? `/${s.hist.fails}fail` : ''}` : '?'}`,
     `log=${s.log ? (s.log.on ? `${s.log.files}f/${s.log.kb}KB` : 'off') : '?'}`,
     `${s.br || '?'}${s.os ? ` ${s.os}` : ''}`, `missing=${Array.isArray(s.miss) && s.miss.length ? s.miss.join(',') : 'none'}`,
-    `wake=${s.wake ? 'held' : 'no'}`, `share=${s.sharing ? 'on' : 'off'}`,
+    `wake=${s.wake ? 'held' : 'no'}`, `tone=${s.tone || '?'}`, `share=${s.sharing ? 'on' : 'off'}`,
     `net=${s.net ? `${s.net.on ? 'online' : 'OFFLINE'}${s.net.type ? ' ' + s.net.type : ''}` : '?'}`,
     `setup=${s.setup ? `${s.setup.ready}/${s.setup.total}${(s.setup.missing || []).length ? ` missing:${s.setup.missing.join(',')}` : ''}${(s.setup.todo || []).length ? ` todo:${s.setup.todo.join(',')}` : ''}` : '?'}`,
     `v${s.ver}`, `sid=${s.sid}`, `packs: ${packs}`,

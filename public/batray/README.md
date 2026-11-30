@@ -141,6 +141,35 @@ No store library or framework: the app has no build step beyond content
 hashing, and explicit `render…()` calls after each decision keep it obvious
 when the screen repaints.
 
+## 0.9.106 (2026-11-30): a quiet tone keeps a reader running in the background
+
+Owner: "if a quiet tone does not freeze, make it on by default, can turn off, near the cut-off setting". Chromium
+freezes a hidden page only while it is not audible: Blink `PageSchedulerImpl::IsBackgrounded()` is
+`!IsPageVisible() && !IsAudioPlaying()`; "audible" is an output level of at least -72.25 dBFS (`services/audio/
+output_stream.cc`, `kSilenceThresholdDBFS`; the power is `10 * log10(mean square)`). Bluetooth, WebSockets and Web
+Locks do not count (the reader of 2026-11-29 held all three and was frozen 60 s after a search tab came in front);
+the keep-awake video's audio track is about -90 dB, not audible to Chrome either.
+
+- `tone-logic.js` (pure): `toneWav(TONE)` = 8 s of a 30 Hz sine at amplitude 0.0063 (-47 dBFS, 25 dB over the
+  threshold; peak under 1 % of full scale), 16-bit mono 8 kHz WAV, a whole number of cycles so `loop` has no seam;
+  over 5 s so Chrome treats it as persistent media (`media/base/media_content_type.cc`) with a media session.
+  `toneWanted` (a reader that reads, reconnects or shares, with the setting on), `toneDecision` / `toneEvent` /
+  `toneWord` (playing / off / tap / waiting / idle). `TONE_KEY` `batray_tone`: on unless '0'.
+- app.js `toneRun()`: one loop, the only writer of the `<audio>` (made by the loop: a static element stalled at its
+  metadata on its first `play()` in the browser tests), kicked by `syncTone()` (called from `syncWake()`, so the same
+  changes decide it) and by the element's pause. A pause by the browser (a call, audio focus) is retried after 5 s;
+  an autoplay refusal (`NotAllowedError`, a page reopened without a tap) waits for the next tap on the page, no retry
+  loop. The media notification's pause / stop = the person turning it off (stored, toast). Log lines `tone: ...`;
+  `tone=` in the heartbeat and in the reader status the viewers get; a checklist item `tone`.
+- Notes, right under the cut-off: the box (ticked by default) + what it is + the state. `#frontNote` now says Chrome
+  pauses a background page unless it plays sound. A hidden reader with the tone playing gets "BatRay is in the
+  background - its quiet tone should keep it reading"; if Chrome freezes it anyway, the freeze notice still comes:
+  that is the evidence to look for in a phone trial (the log has `away:` and `freeze` lines).
+- UNPROVEN on a phone: whether Chrome Android keeps an audible reader unfrozen behind another tab / app / a dark
+  screen, and whether Android keeps Chrome itself running then. Tests: `test/batray_tone.test.js` (WAV, level, seam,
+  wanted, a replay of pause / refusal / tap / off), `test/browser/batray_tone.mjs` (the real page over a stubbed
+  relay; Chrome's own decoder measures the level).
+
 ## 0.9.105 (2026-11-30): the background notice says the consequence first
 
 Owner: "stress that the readings will stop soon, concise". Hidden: "BatRay: readings stop soon" / "BatRay is in the

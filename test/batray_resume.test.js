@@ -67,17 +67,19 @@ test('the resume sheet: what will happen, the seconds left, Now and Cancel, in b
 
 test('the checklist: each item checked where the page can, manual steps by the person\'s word, a summary for the log', () => {
   // the h46 phone of 2026-10-05: Chrome 154, no getDevices, SQLite, notifications not asked, charging
-  const h46 = { compatOk: true, bluetooth: true, getDevices: false, knownSaved: true, knownPermitted: null, notifications: 'default', persisted: true, history: 'opfs', wakeLock: true, charging: true, resumeOn: true, done: [] };
+  const h46 = { compatOk: true, bluetooth: true, getDevices: false, knownSaved: true, knownPermitted: null, notifications: 'default', persisted: true, history: 'opfs', wakeLock: true, charging: true, resumeOn: true, done: [], toneOn: true };
   let items = checklist(h46);
   assert.deepEqual(items.map((i) => i.id), ITEMS);
   const st = Object.fromEntries(items.map((i) => [i.id, i.state]));
-  assert.deepEqual(st, { compat: 'ok', bluetooth: 'ok', remember: 'missing', known: 'unknown', notify: 'missing', push: 'unknown', persist: 'ok', history: 'ok', wake: 'ok', charging: 'ok', resume: 'ok', chromeUpdate: 'todo', chromeBattery: 'todo' });
+  assert.deepEqual(st, { compat: 'ok', bluetooth: 'ok', remember: 'missing', known: 'unknown', notify: 'missing', push: 'unknown', persist: 'ok', history: 'ok', wake: 'ok', tone: 'ok', charging: 'ok', resume: 'ok', chromeUpdate: 'todo', chromeBattery: 'todo' });
   let sum = checklistSummary(items);
-  assert.deepEqual([sum.ready, sum.total, sum.missing, sum.todo, sum.ok], [7, 13, ['remember', 'notify'], ['chromeUpdate', 'chromeBattery'], false]);
-  assert.equal(checklistLine(items), 'setup: 7/13 ready - missing: remember, notify - not confirmed: chromeUpdate, chromeBattery - cannot tell: known, push');
+  assert.deepEqual([sum.ready, sum.total, sum.missing, sum.todo, sum.ok], [8, 14, ['remember', 'notify'], ['chromeUpdate', 'chromeBattery'], false]);
+  assert.equal(checklistLine(items), 'setup: 8/14 ready - missing: remember, notify - not confirmed: chromeUpdate, chromeBattery - cannot tell: known, push');
   items = checklist({ ...h46, getDevices: true, knownPermitted: true, notifications: 'granted', push: true, done: [...MANUAL] });
   sum = checklistSummary(items);
-  assert.deepEqual([sum.ready, sum.ok], [13, true]);
+  assert.deepEqual([sum.ready, sum.ok], [14, true]);
+  // 0.9.106: the quiet tone switched off in Notes is a missing item (Chrome freezes the reader a minute after a tab switch)
+  assert.equal(checklist({ ...h46, toneOn: false }).find((i) => i.id === 'tone').state, 'missing');
   assert.equal(checklist({ ...h46, push: false }).find((i) => i.id === 'push').state, 'missing', 'sharing, but the sign-up failed or notifications are off');
   assert.ok(checklistLine(items).endsWith('confirmed by the user: chromeUpdate, chromeBattery'), 'the log says which were the person\'s word');
   const bare = checklistSummary(checklist({}));
@@ -128,10 +130,10 @@ test('the checklist sheet: on Connect "Continue anyway" + Cancel, from the sign 
 test('the status carries the checklist summary to the viewers and the log', () => {
   const sum = checklistSummary(checklist({ compatOk: true, bluetooth: true, getDevices: false }));
   const s = statusSnapshot({ now: 1, setup: sum });
-  assert.deepEqual([s.setup.ready, s.setup.total], [sum.ready, 13]);
-  assert.match(statusLine(s), /setup=\d+\/13 missing:remember/);
+  assert.deepEqual([s.setup.ready, s.setup.total], [sum.ready, 14]);
+  assert.match(statusLine(s), /setup=\d+\/14 missing:remember/);
   const m = sheetModel('reader', { reader: { status: s, live: true, model: null } }, I18N.en);
-  assert.ok(m.rows.some(([k, v]) => k === 'Reader setup' && v.startsWith(`${sum.ready} of 13 ready · not ready: `) && v.includes('Chrome remembers the BMS')), JSON.stringify(m.rows));
+  assert.ok(m.rows.some(([k, v]) => k === 'Reader setup' && v.startsWith(`${sum.ready} of 14 ready · not ready: `) && v.includes('Chrome remembers the BMS')), JSON.stringify(m.rows));
 });
 
 test('the "reader stopped" push: sign up only while sharing with notifications allowed, once per room, paced after a failure', async () => {

@@ -13,6 +13,7 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 
 import { castState, onCastStateEvent, castTapDecision, castAfterDiscovery, castRequestStarted, castRequestEnded, castErrorDecision, castFlowStart, castFlowPhase, castFlowEnd, castSettle, castProgress, castButtons, castStateUi, castTapAllowed, castTvUpdate, CAST_FLOW_TIMEOUT_MS, CAST_TV_WAIT_MS } from './cast-logic.js';
+import { TONE, TONE_KEY, toneOn, toneWav, toneWanted, toneState, toneDecision, toneEvent, toneWord } from './tone-logic.js';
 import { wakeState, wakeMode, wakeShouldRequest, wakeAcquired, wakeReleased, wakeRefused, wakeRetryDelayMs, wakeVideoWanted, wakeRequestStart } from './wake-logic.js';
 import { JkBms, decodeCellInfo, errorLabels, hex, FRAME_CELL_INFO } from './jkbms.js';
 import { fmtWhen, stampLines, offlineLines, trendProgress, fmt, fmtWh, fmtSpan as fmtSpanT, fmtRuntime as fmtRuntimeT, socLevel, flowModel, etaModel, chipList as chipListT, cellsStat, ageLabel, buildTvModel, cutNote } from './view-logic.js';
@@ -44,7 +45,7 @@ import { makeChart, drawChart } from './history-chart.js';
 import { TvStream } from './tv.js';
 import { drawTvFrame } from './tv-draw.js';
 
-export const APP_VERSION = '0.9.105';
+export const APP_VERSION = '0.9.106';
 
 // The boot trail (0.9.71): the inline script in index.html wrote stage 'html' before any module loaded; each later
 // stage is added here, so the next start can tell a page load that never finished (the owner's two blank tabs of
@@ -467,6 +468,7 @@ function applyLang(code) {
   document.documentElement.lang = code;
   langCode = code; $('langLbl').textContent = code.toUpperCase();
   $('keepAwake').textContent = T[{ auto: 'keepAwakeAuto', always: 'keepAwakeAlways', never: 'keepAwakeNever' }[wakeS.mode]] || wakeS.mode;
+  renderTone();
   document.querySelectorAll('[data-i18n]').forEach((el) => { const v = T[el.dataset.i18n]; if (typeof v === 'string') el.textContent = v; });
   document.querySelectorAll('[data-i18n-html]').forEach((el) => { const v = T[el.dataset.i18nHtml]; if (typeof v === 'string') el.innerHTML = v; });
   if ($('histParams')) buildParamChips();
@@ -514,6 +516,7 @@ async function pickKeepAwake() { const m = await openSheet('keepAwake'); if (m) 
 function syncWake() {
   wakeKick.push({ kind: 'sync' });
   if (wakeTask === null) wakeTask = wakeRun();
+  syncTone();                                       // the same changes decide the quiet tone
 }
 async function wakeRun() {
   let lockRetryAt = 0, videoRetryAt = 0;
@@ -585,6 +588,89 @@ async function keepAwakeStep() {
   $('wakeVideo').hidden = !wakeS.videoOn;
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wakeS.wanted) syncWake(); });
+
+// ---- the quiet tone (0.9.106, owner 2026-11-30: "if a quiet tone does not freeze, make it on by default"): Chrome
+// freezes a hidden page unless it is audible (tone-logic.js says why and how loud). One loop owns the <audio>, like
+// the wake loop: syncTone() and the element's pause only push into toneKick. ----
+const toneS = toneState();
+let toneOnNow = true, toneEl = null, toneTask = null;
+const toneKick = new Channel();
+try { toneOnNow = toneOn(localStorage.getItem(TONE_KEY)); } catch {}
+/** The reader's own packs: one is read, or one's connection loop is busy getting it back. */
+function ownPacks() {
+  const own = [...packs.values()].filter((p) => !p.remote && !p.demo);
+  return { reading: own.some((p) => p.connected), reconnecting: own.some((p) => !p.connected && p.conn && p.cs.phase !== 'idle') };
+}
+function toneWantNow() {
+  return toneWanted({ on: toneOnNow, viewer: !!viewMode, ...ownPacks(), sharing: shareS.phase === 'on' || shareS.phase === 'starting' });
+}
+function toneNow() { return toneWord(toneS, { on: toneOnNow, want: toneWantNow().want }); }
+function syncTone() {
+  toneKick.push({ kind: 'sync' });
+  if (toneTask === null) toneTask = toneRun();
+}
+function setTone(on, why) {
+  toneOnNow = on;
+  try { localStorage.setItem(TONE_KEY, on ? '1' : '0'); } catch {}
+  $('toneOn').checked = on;
+  if (on) toneEvent(toneS, 'tap');                  // the box was just ticked: that tap lets it start
+  log(`tone: turned ${on ? 'on' : 'off'} (${why})`);
+  syncTone();
+}
+function renderTone() {
+  const w = toneNow();
+  $('toneState').textContent = T.toneWord[w];
+  $('toneState').className = w === 'tap' || (w === 'waiting' && toneS.retryAt) ? 'warn' : '';
+}
+function toneSession() {                            // what Android's media notification says; its pause = the person's off
+  if (!('mediaSession' in navigator)) return;
+  try { navigator.mediaSession.metadata = new MediaMetadata({ title: T.toneMediaTitle, artist: 'BatRay' }); } catch { /* old Chrome */ }
+  for (const a of /** @type {MediaSessionAction[]} */ (['pause', 'stop'])) {
+    try {
+      navigator.mediaSession.setActionHandler(a, () => { setTone(false, `${a} in the media notification`); toast(T.toneNotifOff); });
+    } catch { /* action not supported */ }
+  }
+}
+async function toneRun() {
+  for (;;) {
+    try {
+      const w = toneWantNow();
+      const act = toneDecision(toneS, { want: w.want, now: Date.now() });
+      if (act === 'play') {
+        if (!toneEl) {
+          // made here, not in the page: a static <audio> stalled at its metadata on its first play() in the browser tests
+          toneEl = document.createElement('audio'); toneEl.id = 'toneAudio'; toneEl.setAttribute('aria-hidden', 'true'); document.body.appendChild(toneEl);
+          toneEl.src = URL.createObjectURL(new Blob([toneWav(TONE)], { type: 'audio/wav' }));
+          toneEl.loop = true; toneEl.muted = false; toneEl.volume = 1;   // the level is in the samples: Chrome must hear it
+          toneEl.addEventListener('pause', () => toneKick.push({ kind: 'paused' }));   // a call, audio focus, the system
+        }
+        try {
+          const r = await select(null, { play: () => toneEl.play(), late: (s) => sleep(WAKE_ASK_MS, s) });
+          if (r.key === 'late') throw Object.assign(new Error(`play() gave no answer in ${WAKE_ASK_MS / 1000} s`), { name: 'TimeoutError' });
+          log(`${toneEvent(toneS, 'played')} - ${w.why}`);
+          toneSession();
+        } catch (err) { log(toneEvent(toneS, 'refused', { now: Date.now(), name: err && err.name, message: err && err.message })); }
+      } else if (act === 'stop') {
+        log(`${toneEvent(toneS, 'stopped')} - ${w.why}`);   // not playing first, so its own pause event is not the browser's
+        toneEl.pause();
+      }
+      renderTone();                                   // the loop is the one writer of toneS: this paints it as it stands
+    } catch (e) { log(`ERROR tone: ${e && e.message ? e.message : e}`); }
+    const arms = { kick: (s) => toneKick.ready({ signal: s }) };
+    if (toneS.retryAt && toneS.refused !== 'NotAllowedError') arms.due = (s) => sleep(Math.max(0, toneS.retryAt - Date.now()), s);
+    const r = await select(null, arms);
+    if (r.key === 'due') continue;
+    while (toneKick.size) {
+      const k = toneKick.take();
+      const line = k.kind === 'paused' ? toneEvent(toneS, 'browser-paused', { now: Date.now() }) : k.kind === 'tap' ? toneEvent(toneS, 'tap') : '';
+      if (line) log(line);
+    }
+  }
+}
+document.addEventListener('pointerdown', () => { if (toneS.refused === 'NotAllowedError') toneKick.push({ kind: 'tap' }); }, { capture: true, passive: true });
+$('toneOn').checked = toneOnNow;
+$('toneOn').addEventListener('change', (e) => { setTone(e.target.checked, 'Notes'); toast(e.target.checked ? T.toneOnToast : T.toneOffToast); });
+
 
 // ---- flow picture layout: landscape on wide screens, portrait on phones and
 // in full screen when the viewport is taller than wide (owner ask 2026-09-17:
@@ -1758,7 +1844,7 @@ function statusNow(why) {
     usage: histS.usage, quota: histS.quota, hist: { backend: histS.backend, days: histS.days.length, rows: histS.todayRows, pend: pendingRows(), fails: (hist.stats.fails || 0) + (hist.stats.timeouts || 0) },
     log: { on: logS.on, files: ls.files, bytes: ls.bytes }, browser: { name: browserInfo.name, version: fmtVersion(browserInfo.version), os: browserInfo.os },
     missing: compatCheck('reader', browserInfo, compatFeatures()).missing, wake: !!wakeS.held, net: { online: navigator.onLine, type: c.type || c.effectiveType || '' },
-    packs: readerPacks(), prev: statusS.prevRun, sharing: !!publisher, setup: checklistSummary(setupCheck()),
+    packs: readerPacks(), prev: statusS.prevRun, sharing: !!publisher, setup: checklistSummary(setupCheck()), tone: toneNow(),
   });
 }
 /** Build the status; log it when it changed (or as last words, or every 10 min); send it while sharing when due. */
@@ -1796,16 +1882,15 @@ function showFrontNote(on) {                   // the in-front rule, plus why no
   $('frontNotif').hidden = !(on && typeof Notification !== 'undefined' && Notification.permission !== 'granted');
 }
 async function awayHidden() {
-  const own = [...packs.values()].filter((p) => !p.remote && !p.demo);
-  const reading = own.some((p) => p.connected);
-  const reconnecting = own.some((p) => !p.connected && p.conn && p.cs.phase !== 'idle');   // countdown / connecting / choosing: Chrome freezes it mid-reconnect all the same
+  const { reading, reconnecting } = ownPacks();     // reconnecting: countdown / connecting / choosing - frozen mid-reconnect all the same
   let sw = null;
   try { const r = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration('/batray/') : null; sw = r && r.active ? r.active : null; } catch { /* none */ }
   if (document.visibilityState !== 'hidden') return;                                  // back already
   const d = awayDecision({ viewer: !!viewMode, reading, reconnecting, sharing: !!publisher, permission: typeof Notification === 'undefined' ? 'none' : Notification.permission, sw: !!sw });
   if (!d.notify) { log(`away: in the background (${d.why}) - no notification`); return; }
   awayS.sw = sw; awayS.since = Date.now();
-  sw.postMessage({ type: 'reader-hidden', waitMs: AWAY_WAIT_MS, title: T.awayTitle, body: T.awayBody, test: awayS.test });
+  const quiet = toneS.playing;                       // the tone should keep it from being frozen: say so, and the freeze notice tells if not
+  sw.postMessage({ type: 'reader-hidden', waitMs: AWAY_WAIT_MS, title: quiet ? T.awayToneTitle : T.awayTitle, body: quiet ? T.awayToneBody : T.awayBody, test: awayS.test });
   log(`away: in the background while ${d.why} - a notification in ${AWAY_WAIT_MS / 1000} s unless the page comes back`);
 }
 function awayFrozen() {                       // synchronous: the page stops right after this event
@@ -1908,7 +1993,7 @@ function setupCheck() {
     getDevices: !!(navigator.bluetooth && typeof navigator.bluetooth.getDevices === 'function'), knownSaved: !!saved,
     knownPermitted: saved && setupS.permitted !== null ? setupS.permitted.includes(saved.id) : null,
     notifications: typeof Notification === 'undefined' ? 'none' : Notification.permission, persisted: hist.persistent, history: histS.backend,
-    wakeLock: 'wakeLock' in navigator, charging: battNow ? !!battNow.charging : null, resumeOn: resumeOn(), done: setupS.done,
+    wakeLock: 'wakeLock' in navigator, charging: battNow ? !!battNow.charging : null, resumeOn: resumeOn(), done: setupS.done, toneOn: toneOnNow,
     push: pushState({ sharing: !!publisher, permission: typeof Notification === 'undefined' ? 'none' : Notification.permission, subscribed: !!(publisher && pushS.room === publisher.room) }),
   });
   const line = checklistLine(items);
@@ -2466,6 +2551,7 @@ $('readerPhone').addEventListener('click', () => { void openSheet('reader'); });
 async function startView() {
   document.body.classList.add('view'); syncTabBar();
   $('keepAwakeRow').hidden = true;                                   // a viewer never plays the keep-awake video
+  $('toneRow').hidden = true;                                        // nor the quiet tone
   $('titleText').textContent = `BatRay by ClearEvo.com v${APP_VERSION} · ${T.viewTitle}`;
   for (const el of [els.disconnect, $('autoRe').parentElement, els.share, $('tsep')]) el.hidden = true;
   els.empty.hidden = true;
@@ -3266,7 +3352,7 @@ void every(60000, () => {
   if (publisher && pushS.room !== publisher.room) void syncPush('minute');   // notifications allowed later, or a failed sign-up retried (push-logic paces it)
   log(hist.statsLine()); hist.statsReset(Date.now());
   showFrontNote(!$('frontNote').hidden);          // notifications may have been allowed since
-  log(`hb: vis=${document.visibilityState} online=${navigator.onLine} packs=${packs.size} active=${p ? p.label : '-'} connected=${p ? p.connected : '-'} phase=${p && p.cs ? p.cs.phase : '-'} share=${shareS.phase} tv=${tvS.phase} frameAge=${age === null ? '-' : age + 's'} wake=${wakeS.held} keep=${wakeS.videoOn ? wakeS.mode : 'off'} drops=${wakeS.drops}/${wakeS.refusals} hist=${histS.backend}/${histS.days.length}d/${histS.todayRows}r/${rate}/${histS.contig}c/${pendingRows()}pend${histS.gap ? '/' + histS.gap : ''}/${Math.round(histS.usage / 1048576)}of${Math.round(histS.quota / 1048576)}MB${histS.xfer ? '/xfer' : ''} ${pub} ${vw} ${tvs}${mem}`.replace(/\s+/g, ' '));
+  log(`hb: vis=${document.visibilityState} online=${navigator.onLine} packs=${packs.size} active=${p ? p.label : '-'} connected=${p ? p.connected : '-'} phase=${p && p.cs ? p.cs.phase : '-'} share=${shareS.phase} tv=${tvS.phase} frameAge=${age === null ? '-' : age + 's'} wake=${wakeS.held} keep=${wakeS.videoOn ? wakeS.mode : 'off'} drops=${wakeS.drops}/${wakeS.refusals} tone=${toneNow()} hist=${histS.backend}/${histS.days.length}d/${histS.todayRows}r/${rate}/${histS.contig}c/${pendingRows()}pend${histS.gap ? '/' + histS.gap : ''}/${Math.round(histS.usage / 1048576)}of${Math.round(histS.quota / 1048576)}MB${histS.xfer ? '/xfer' : ''} ${pub} ${vw} ${tvs}${mem}`.replace(/\s+/g, ' '));
 }, { onError: jobError('heartbeat') });
 onTap($('langBtn'), 'language', pickLang);
 async function pickLang() { const code = await openSheet('lang'); if (code && I18N[code]) { try { localStorage.setItem('batray_lang', code); } catch {} log(`language: ${code}`); applyLang(code); } }

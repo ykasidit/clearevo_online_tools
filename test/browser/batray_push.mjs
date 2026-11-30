@@ -34,6 +34,7 @@ const logs = (re) => evalJs(`window.__batrayTest.logLines().filter((l) => ${re}.
 
 await send('Browser.grantPermissions', { origin: BASE, permissions: ['notifications'] }).catch((e) => console.log('grant:', e.message));
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+  localStorage.setItem('batray_tone', '0');   // the notice without the quiet tone; with it: batray_tone.mjs
   window.__calls = [];
   const rf = window.fetch.bind(window);
   window.fetch = async (u, i = {}) => {

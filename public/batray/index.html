@@ -405,7 +405,7 @@ body.lowpower #fDash.chg,body.lowpower #fDash.dis,body.lowpower .chipbar .dot,bo
           </svg>
           <div class="chips" id="strip"></div>
         </div>
-        <div class="check warn" data-tab="now" id="frontNote" hidden data-i18n-html="frontNote"><b>Keep this tab in front and the screen on.</b> Another tab or app in front, or the screen going off (a tap on the screen can do it), stops the readings: Chrome pauses BatRay about a minute later. BatRay only reads: to change BMS settings in the JK app, press <b>Disconnect</b> or close this tab first.</div>
+        <div class="check warn" data-tab="now" id="frontNote" hidden data-i18n-html="frontNote"><b>Keep this tab in front and the screen on.</b> Another tab or app in front, or the screen going off (a tap on the screen can do it), can stop the readings: Chrome pauses a page in the background about a minute later unless it plays sound, so BatRay plays a quiet tone (Notes). BatRay only reads: to change BMS settings in the JK app, press <b>Disconnect</b> or close this tab first.</div>
         <div class="check warn" data-tab="now" id="frontNotif" hidden data-i18n-html="frontNotif">Notifications are not allowed for this page, so BatRay cannot tell you when it is in the background: tick <b>Chrome notifications</b> under Alerts.</div>
         <div class="check warn" data-tab="now" id="btNote" hidden data-i18n="btKeepOn">Keep Bluetooth on: with it off, a reconnect on this Chrome version can close the tab.</div>
         <div class="card" data-tab="now" id="cellsCard">
@@ -454,6 +454,7 @@ body.lowpower #fDash.chg,body.lowpower #fDash.dis,body.lowpower .chipbar .dot,bo
             <div class="cutnote" id="cutSrcRow"><span id="cutSrc" hidden></span> <button type="button" id="cutUseReader" class="linkbtn" data-i18n="cutUseReader" hidden>Use the reader's</button></div>
             <div class="cutnote" id="cutNote" hidden></div>
             <span id="cutoffPost" data-i18n="cutoffPost">Straight-line from the smoothed current; charging slows near full, so time to full is optimistic.</span></div>
+          <div class="check" id="toneRow"><label class="chk"><input type="checkbox" id="toneOn" checked> <span data-i18n="toneLabel">Keep reading while another tab or app is in front: play a quiet tone</span></label> <span id="toneState"></span><div class="cutnote" data-i18n="toneNote">Chrome pauses a page in the background unless it plays sound. This tone is 30 Hz at a very low level, too deep and too quiet to hear from a phone speaker. Android shows it as playing media and may pause other apps' sound. New: not yet proven on phones - keep the tab in front anyway.</div></div>
           <div class="check"><span id="layout"></span></div>
           <div class="check" id="device" hidden></div>
           <div class="check" id="oneApp" hidden data-i18n-html="oneApp">A JK BMS accepts one app at a time - to use the JK app again, press <b>Disconnect</b> here first.</div>

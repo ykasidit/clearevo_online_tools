@@ -11,6 +11,7 @@
 #   batray_compat.mjs - the browser gate (old Chrome / Firefox reader / old Firefox viewer) and the time lines under "updated"
 #   batray_status.mjs - the reader status and last words, the viewer's offline box and sheet, the boot trail, Browse upload
 #   batray_resume.mjs - a reopened reader resumes after the 30 s countdown (Now / Cancel / run out / no getDevices), the setup checklist and its sign
+#   batray_tone.mjs  - the quiet tone (0.9.106): plays while a reader reads or shares, audible to Chrome, browser pause retried, autoplay waits for a tap, off in Notes / the media notification
 #   batray_push.mjs  - the "reader stopped" push: sign-up while sharing (stubbed push service), the real service worker shows it, a stop forgets it
 #   batray_histoff.mjs - no location ever (header, zero calls, nothing sent) and the greyed History card when nothing can be kept
 #   batray_tabs.mjs - one store per tab: two tabs store at once, a reopened reader adopts its closed store, Browse lists and deletes every tab's
@@ -63,6 +64,7 @@ node batray_compat.mjs || rc=1
 node batray_status.mjs || rc=1
 fresh_chrome; node batray_resume.mjs || rc=1
 node batray_push.mjs || rc=1
+node batray_tone.mjs || rc=1
 node batray_histoff.mjs || rc=1
 fresh_chrome; node batray_tabs.mjs || rc=1
 fresh_chrome; node batray_log.mjs || rc=1      # last: it throws deliberate errors that Chrome replays to the next Runtime.enable
