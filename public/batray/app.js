@@ -44,7 +44,7 @@ import { makeChart, drawChart } from './history-chart.js';
 import { TvStream } from './tv.js';
 import { drawTvFrame } from './tv-draw.js';
 
-export const APP_VERSION = '0.9.104';
+export const APP_VERSION = '0.9.105';
 
 // The boot trail (0.9.71): the inline script in index.html wrote stage 'html' before any module loaded; each later
 // stage is added here, so the next start can tell a page load that never finished (the owner's two blank tabs of
@@ -1803,7 +1803,7 @@ async function awayHidden() {
 }
 function awayFrozen() {                       // synchronous: the page stops right after this event
   if (!awayS.sw || awayS.since === null) return;
-  awayS.sw.postMessage({ type: 'reader-frozen', title: T.awayTitle, body: T.awayFrozenBody, test: awayS.test });
+  awayS.sw.postMessage({ type: 'reader-frozen', title: T.awayFrozenTitle, body: T.awayFrozenBody, test: awayS.test });
 }
 function awayVisible() {
   if (awayS.since === null) return;

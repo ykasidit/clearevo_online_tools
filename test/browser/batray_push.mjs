@@ -86,10 +86,10 @@ await sleep(500);
 check('not at once: a page closed on purpose within 2 s gets no notification', (await awayN()).length === 0, await awayN());
 await sleep(2300);
 let an = await awayN();
-check('2 s after the hide, a sharing reader gets "BatRay is in the background" that stays until tapped and names its tab', an.length === 1 && an[0].title === 'BatRay is in the background' && /Chrome pauses BatRay about a minute later/.test(an[0].body) && an[0].away === true && an[0].client && an[0].ri === true, an);
+check('2 s after the hide, a sharing reader gets "BatRay: readings stop soon" that stays until tapped and names its tab', an.length === 1 && an[0].title === 'BatRay: readings stop soon' && /Chrome pauses it in about a minute\. Tap to return\./.test(an[0].body) && an[0].away === true && an[0].client && an[0].ri === true, an);
 await evalJs(`(() => { document.dispatchEvent(new Event('freeze')); return 1; })()`); await sleep(800);
 an = await awayN();
-check('at the freeze the notification says the readings have stopped (one notification, replaced)', an.length === 1 && /the readings have stopped/.test(an[0].body), an);
+check('at the freeze the notification says the readings have stopped (one notification, replaced)', an.length === 1 && an[0].title === 'BatRay: readings stopped' && /Chrome paused BatRay/.test(an[0].body), an);
 await evalJs(`(() => { document.dispatchEvent(new Event('resume')); window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange')); return 1; })()`); await sleep(800);
 check('back in front: the notification is cleared and the log says how long it was away', (await awayN()).length === 0 && (await logs('/away: (in the background while|back after)/')).length >= 2, await logs('/away:/'));
 

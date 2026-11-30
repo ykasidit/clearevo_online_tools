@@ -141,6 +141,12 @@ No store library or framework: the app has no build step beyond content
 hashing, and explicit `render…()` calls after each decision keep it obvious
 when the screen repaints.
 
+## 0.9.105 (2026-11-30): the background notice says the consequence first
+
+Owner: "stress that the readings will stop soon, concise". Hidden: "BatRay: readings stop soon" / "BatRay is in the
+background. Chrome pauses it in about a minute. Tap to return." Frozen: "BatRay: readings stopped" / "Chrome paused
+BatRay. Tap to return; it reconnects by itself." (EN/TH, `awayFrozenTitle` new.)
+
 ## 0.9.104 (2026-11-30): the reader in the background is told about
 
 The owner's reader (Sony XQ-CT54, Android 14, Chrome 158), read over adb: at 21:23 someone opened a search tab, the
