@@ -402,7 +402,7 @@ function setActive(pack) {
   if (pack.info) renderDevice(pack.info); else els.device.hidden = true;
   if (pack.settings) renderSettings(pack.settings); else els.settingsCard.hidden = true;
   if (pack.data) render(pack.data, true); else clearReadouts();
-  $('oneApp').hidden = !(pack.bms && pack.connected); $('btNote').hidden = !(pack.bms && pack.connected); $('frontNote').hidden = !(pack.bms && pack.connected);
+  $('oneApp').hidden = !(pack.bms && pack.connected); $('btNote').hidden = !(pack.bms && pack.connected); showFrontNote(!!(pack.bms && pack.connected));
   if (pack.demo) setStatus(() => T.demoStatus, 'demo');
   else if (pack.remote) setRemoteStatus(pack);
   else if (pack.connected) setStatus(() => T.connectedTo(pack.label), 'good');
@@ -1641,7 +1641,7 @@ function onConnected(p, dev) {
   p.plog(`gatt connected: ${p.label} id=${String(dev.id || '').slice(0, 10)}…`);
   if (dev.id) intentNote('connected', { id: dev.id, name: p.label });
   p.loadThunk = () => T.loading(p.label);
-  if (p.isActive) { setStatus(() => T.connectedTo(p.label), 'good'); $('oneApp').hidden = false; $('btNote').hidden = false; $('frontNote').hidden = false; }
+  if (p.isActive) { setStatus(() => T.connectedTo(p.label), 'good'); $('oneApp').hidden = false; $('btNote').hidden = false; showFrontNote(true); }
   // Auto-reconnect no longer waits for an adapter-state probe (which this
   // Chrome lacks): the user is told once to keep Bluetooth on instead.
   if (!btWarned) { btWarned = true; toast(`${T.frontToast} ${T.btKeepOn}`, 15000); }
@@ -1666,7 +1666,7 @@ function onLinkDown(p, stalled, ageS, how, rxAt) {
   if (ctx) p.plog(ctx);
   p.offlineThunk = () => T.offlineDrop(p.label);
   // a link that went quiet says so, instead of a bare "disconnected"
-  if (p.isActive) { setStatus(() => (stalled ? T.stalled(p.label, ageS) : T.disconnectedFrom(p.label)), 'bad'); $('oneApp').hidden = true; $('btNote').hidden = true; $('frontNote').hidden = true; }
+  if (p.isActive) { setStatus(() => (stalled ? T.stalled(p.label, ageS) : T.disconnectedFrom(p.label)), 'bad'); $('oneApp').hidden = true; $('btNote').hidden = true; showFrontNote(false); }
 }
 function onStuck(p) {                                                // only closing Chrome completely clears it: say so
   p.countThunk = null; p.offlineThunk = () => T.btStuckShort;
@@ -1788,15 +1788,22 @@ function freezeLinks() {
 // ---- the reader in the background (owner's reader 2026-11-29: a search tab came to the front, Chrome froze BatRay
 // 60 s later and the readings stopped for the night). The service worker shows "BatRay is in the background - tap to
 // bring it back" 2 s after the hide unless the page came back or was closed; at the freeze it says the readings
-// stopped; a tap brings this very tab to the front, and it reconnects by itself. ----
+// stopped; a tap brings this very tab to the front. A reader page that starts in front clears what an earlier
+// document left (a discarded tab, a reload). ----
 const awayS = { sw: null, since: null, test: new URLSearchParams(location.search).has('test') };   // the worker holding the notification; when this page went hidden; test pages skip the worker's visibility check
+function showFrontNote(on) {                   // the in-front rule, plus why no notification would come when notifications are off
+  $('frontNote').hidden = !on;
+  $('frontNotif').hidden = !(on && typeof Notification !== 'undefined' && Notification.permission !== 'granted');
+}
 async function awayHidden() {
-  const reading = [...packs.values()].some((p) => !p.remote && !p.demo && p.connected);
+  const own = [...packs.values()].filter((p) => !p.remote && !p.demo);
+  const reading = own.some((p) => p.connected);
+  const reconnecting = own.some((p) => !p.connected && p.conn && p.cs.phase !== 'idle');   // countdown / connecting / choosing: Chrome freezes it mid-reconnect all the same
   let sw = null;
   try { const r = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration('/batray/') : null; sw = r && r.active ? r.active : null; } catch { /* none */ }
   if (document.visibilityState !== 'hidden') return;                                  // back already
-  const d = awayDecision({ viewer: !!viewMode, reading, sharing: !!publisher, permission: typeof Notification === 'undefined' ? 'none' : Notification.permission, sw: !!sw });
-  if (!d.notify) { if (!viewMode && (reading || publisher)) log(`away: in the background (${d.why}) - no notification`); return; }
+  const d = awayDecision({ viewer: !!viewMode, reading, reconnecting, sharing: !!publisher, permission: typeof Notification === 'undefined' ? 'none' : Notification.permission, sw: !!sw });
+  if (!d.notify) { log(`away: in the background (${d.why}) - no notification`); return; }
   awayS.sw = sw; awayS.since = Date.now();
   sw.postMessage({ type: 'reader-hidden', waitMs: AWAY_WAIT_MS, title: T.awayTitle, body: T.awayBody, test: awayS.test });
   log(`away: in the background while ${d.why} - a notification in ${AWAY_WAIT_MS / 1000} s unless the page comes back`);
@@ -1810,6 +1817,12 @@ function awayVisible() {
   log(`away: back after ${Math.round((Date.now() - awayS.since) / 1000)} s`);
   if (awayS.sw) awayS.sw.postMessage({ type: 'reader-visible' });
   awayS.since = null; awayS.sw = null;
+}
+async function awayStartClear() {               // a reader opened in front: the notices of an earlier document are stale
+  if (viewMode || document.visibilityState !== 'visible' || !('serviceWorker' in navigator)) return;
+  let sw = null;
+  try { const r = await navigator.serviceWorker.getRegistration('/batray/'); sw = r && r.active ? r.active : null; } catch { /* none */ }
+  if (sw) sw.postMessage({ type: 'reader-visible' });
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void awayHidden(); else awayVisible(); });
 document.addEventListener('freeze', () => { awayFrozen(); statusTick('freeze'); freezeLinks(); });
@@ -3252,6 +3265,7 @@ void every(60000, () => {
   if (viewer && histReqDecision(histS, { live: viewer.state.live, now: Date.now() }).action === 'request') void requestHistory();
   if (publisher && pushS.room !== publisher.room) void syncPush('minute');   // notifications allowed later, or a failed sign-up retried (push-logic paces it)
   log(hist.statsLine()); hist.statsReset(Date.now());
+  showFrontNote(!$('frontNote').hidden);          // notifications may have been allowed since
   log(`hb: vis=${document.visibilityState} online=${navigator.onLine} packs=${packs.size} active=${p ? p.label : '-'} connected=${p ? p.connected : '-'} phase=${p && p.cs ? p.cs.phase : '-'} share=${shareS.phase} tv=${tvS.phase} frameAge=${age === null ? '-' : age + 's'} wake=${wakeS.held} keep=${wakeS.videoOn ? wakeS.mode : 'off'} drops=${wakeS.drops}/${wakeS.refusals} hist=${histS.backend}/${histS.days.length}d/${histS.todayRows}r/${rate}/${histS.contig}c/${pendingRows()}pend${histS.gap ? '/' + histS.gap : ''}/${Math.round(histS.usage / 1048576)}of${Math.round(histS.quota / 1048576)}MB${histS.xfer ? '/xfer' : ''} ${pub} ${vw} ${tvs}${mem}`.replace(/\s+/g, ' '));
 }, { onError: jobError('heartbeat') });
 onTap($('langBtn'), 'language', pickLang);
@@ -3263,6 +3277,7 @@ if (!navigator.bluetooth && !viewMode) setStatus(() => T.noWebBt, 'bad');
 applyLang(detectLang());
 // Alerts (thresholds -> Chrome notifications; ntfy and the relay watchdog stay off behind NTFY_ENABLED).
 // Started after the language is set so the first render has strings.
+void awayStartClear();
 alerts = initAlerts({
   log, T: () => T, getPacks: () => [...packs.values()], viewMode, toast,
   onStatus: (st) => {

@@ -185,7 +185,12 @@ test('awayDecision: the reader in the background is told about only while it rea
   assert.deepEqual(awayDecision(base), { notify: true, why: 'reading' });
   assert.deepEqual(awayDecision({ ...base, sharing: true }), { notify: true, why: 'reading and sharing' });
   assert.deepEqual(awayDecision({ ...base, reading: false, sharing: true }), { notify: true, why: 'sharing' });
-  assert.deepEqual(awayDecision({ ...base, reading: false }), { notify: false, why: 'not reading or sharing' });
+  assert.deepEqual(awayDecision({ ...base, reading: false }), { notify: false, why: 'not reading, reconnecting or sharing' });
+  // Fable r105 F3: a reader in its reconnect countdown (the 5-hourly drop, a status-133 night) freezes mid-reconnect too
+  assert.deepEqual(awayDecision({ ...base, reading: false, reconnecting: true }), { notify: true, why: 'reconnecting' });
+  assert.deepEqual(awayDecision({ ...base, reading: false, reconnecting: true, sharing: true }), { notify: true, why: 'reconnecting and sharing' });
+  assert.deepEqual(awayDecision({ ...base, reading: true, reconnecting: true }), { notify: true, why: 'reading' });
+  assert.deepEqual(awayDecision({ ...base, viewer: true, reconnecting: true }), { notify: false, why: 'a viewer' });
   assert.deepEqual(awayDecision({ ...base, viewer: true }), { notify: false, why: 'a viewer' });
   assert.deepEqual(awayDecision({ ...base, permission: 'denied' }), { notify: false, why: 'notifications denied' });
   assert.deepEqual(awayDecision({ ...base, permission: 'default' }), { notify: false, why: 'notifications default' });

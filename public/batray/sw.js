@@ -43,8 +43,9 @@ async function awayShow(id, m, waitMs) {
   if (!c || (c.visibilityState !== 'hidden' && !(m.test && c.url.includes('test')))) return;   // closed, or back already
   await self.registration.showNotification(String(m.title || 'BatRay'), { body: String(m.body || ''), tag: AWAY_TAG, renotify: true, requireInteraction: true, icon: '/batray/icon-192.png', data: { client: id, away: true } });
 }
-async function awayClear() {
+async function awayClear() {                    // the reader is in front: its background notice and the relay's "stopped" are both stale
   for (const n of await self.registration.getNotifications({ tag: AWAY_TAG })) n.close();
+  for (const n of await self.registration.getNotifications({ tag: 'batray-reader-stopped' })) n.close();
 }
 self.addEventListener('message', (e) => {
   const m = e.data || {}, id = e.source && e.source.id;
@@ -61,6 +62,7 @@ async function openFor(data) {
   const reader = list.find((c) => c.url.includes('/batray/') && !c.url.includes('view='));
   const any = list.find((c) => c.url.includes('/batray/'));
   if (data && data.push) return reader ? reader.focus() : self.clients.openWindow(data.url || FALLBACK.url);
+  if (data && data.away) return reader ? reader.focus() : self.clients.openWindow('/batray/');   // its tab is gone: the reader, never a viewer
   return any ? any.focus() : self.clients.openWindow('/batray/');
 }
 self.addEventListener('notificationclick', (e) => {

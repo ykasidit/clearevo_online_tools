@@ -45,10 +45,11 @@ export function b64uBytes(s) {
  *  whoever is at the phone to bring it back. Only for a reader that is reading or sharing, with notifications allowed
  *  and a service worker to show them; a viewer in the background stops nothing. */
 export const AWAY_WAIT_MS = 2000;               // a page closed on purpose is gone by then: no notification for it
-export function awayDecision({ viewer, reading, sharing, permission, sw }) {
+export function awayDecision({ viewer, reading, reconnecting = false, sharing, permission, sw }) {
   if (viewer) return { notify: false, why: 'a viewer' };
-  if (!reading && !sharing) return { notify: false, why: 'not reading or sharing' };
+  if (!reading && !reconnecting && !sharing) return { notify: false, why: 'not reading, reconnecting or sharing' };
   if (permission !== 'granted') return { notify: false, why: `notifications ${permission || 'not asked'}` };
   if (!sw) return { notify: false, why: 'no service worker' };
-  return { notify: true, why: reading ? (sharing ? 'reading and sharing' : 'reading') : 'sharing' };
+  const what = [reading ? 'reading' : reconnecting ? 'reconnecting' : '', sharing ? 'sharing' : ''].filter(Boolean);
+  return { notify: true, why: what.join(' and ') };
 }

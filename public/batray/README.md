@@ -145,7 +145,16 @@ when the screen repaints.
 
 Owner: "stress that the readings will stop soon, concise". Hidden: "BatRay: readings stop soon" / "BatRay is in the
 background. Chrome pauses it in about a minute. Tap to return." Frozen: "BatRay: readings stopped" / "Chrome paused
-BatRay. Tap to return; it reconnects by itself." (EN/TH, `awayFrozenTitle` new.)
+BatRay. Tap to bring it back." (EN/TH, `awayFrozenTitle` new; "it reconnects by itself" was not true with
+auto reconnect off.)
+
+Fable review of the same day, each with a test (`test/review/fable_r105_*`): (F1) back in front also closes the
+relay's "NAME stopped - tap to reopen" (tag `batray-reader-stopped`); (F2) a reader page that starts in front posts
+`reader-visible` once (`awayStartClear`), so a notice left by a discarded or reloaded tab goes, and a tap on a
+background notice whose tab is gone opens the reader, never a viewer; (F3) `awayDecision` takes `reconnecting` (a
+pack's loop not idle: countdown / connecting / choosing - it freezes mid-reconnect too) and every no-notify reason is
+logged; (F4) `#frontNotif` under `#frontNote` says no background notice can come while notifications are not allowed.
+Not done, owner's call: a full-screen touch lock, an audible tone (Chromium's freeze exemption is audible audio only).
 
 ## 0.9.104 (2026-11-30): the reader in the background is told about
 

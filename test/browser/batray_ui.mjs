@@ -59,6 +59,8 @@ const rt = await evalJs(`({ bar: !document.getElementById('tabs').hidden, tabbed
 check('the reader has the same two tabs as the viewer: Now shows the picture, cells and notes; History is its own tab', rt.bar && rt.tabbed && rt.btns.join(',') === 'now,history' && rt.cellsShown && rt.notesShown && rt.waitHiddenOnNow, rt);
 const fn = await evalJs(`(() => { const e = document.getElementById('frontNote'); return { shown: !e.hidden && getComputedStyle(e).display !== 'none', txt: e.textContent }; })()`);
 check('a connected reader says plainly: keep this tab in front with the screen on, BatRay only reads, Disconnect or close the tab before using the JK app (owner, 2026-11-30)', fn.shown && /Keep this tab in front and the screen on\./.test(fn.txt) && /stops the readings/.test(fn.txt) && /only reads/.test(fn.txt) && /Disconnect or close this tab/.test(fn.txt), fn);
+const nf = await evalJs(`(() => { const e = document.getElementById('frontNotif'); return { perm: Notification.permission, shown: !e.hidden && getComputedStyle(e).display !== 'none', txt: e.textContent }; })()`);
+check('notifications not allowed: the reader is told no background notice can come and where to allow it (Fable r105 F4)', nf.perm !== 'granted' && nf.shown && /cannot tell you when it is in the background/.test(nf.txt) && /Chrome notifications/.test(nf.txt), nf);
 await evalJs(`document.querySelector('[data-tab-btn=history]').click(); 1`); await sleep(200);
 const tw = await evalJs(`({ shown: getComputedStyle(document.getElementById('trendWait')).display !== 'none', txt: document.getElementById('trendWaitTxt').textContent, w: document.getElementById('trendWaitBar').style.width })`);
 check('the trend placeholder counts the seconds collected with a bar', tw.shown && /\d+ s of 30 s/.test(tw.txt) && parseInt(tw.w, 10) > 0, tw);
@@ -127,6 +129,7 @@ const kv = await evalJs(`({ row: document.getElementById('keepAwakeRow').hidden,
 check('a viewer has no keep-awake video control (it never plays the video)', kv.row === true, kv);
 let vw = await evalJs(`({ tabs: !document.getElementById('tabs').hidden, tab: document.body.dataset.tab, role: window.__batrayTest.uiState().role, view: document.body.classList.contains('view'), small: [...document.querySelectorAll('[data-tab-btn]')].filter((b) => b.getBoundingClientRect().height < 48).length })`);
 check('a viewer does not get the reader\'s keep-in-front note', await evalJs(`document.getElementById('frontNote').hidden`), 'shown on a viewer');
+check('a viewer does not get the notifications line either', await evalJs(`document.getElementById('frontNotif').hidden`), 'shown on a viewer');
 check('the viewer shows the bottom tab bar on Now, with 48 px tabs', vw.tabs && vw.tab === 'now' && vw.role === 'viewer' && vw.view && vw.small === 0, vw);
 const top = await evalJs(`({ btNote: getComputedStyle(document.getElementById('btNote')).display, rows: document.querySelector('.toolbar').getBoundingClientRect().height, packBar: document.getElementById('packBar').hidden, tbrowScrolls: getComputedStyle(document.querySelector('.tbrow')).overflowX })`);
 check('the viewer top is compact: no Bluetooth note, one scrolling icon row, no pack bar for a lone pack', top.btNote === 'none' && top.rows < 90 && top.packBar && top.tbrowScrolls === 'auto', top);
