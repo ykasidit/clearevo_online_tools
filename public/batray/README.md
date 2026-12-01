@@ -141,6 +141,14 @@ No store library or framework: the app has no build step beyond content
 hashing, and explicit `render…()` calls after each decision keep it obvious
 when the screen repaints.
 
+## 0.9.108 (2026-12-01): the time-to-go line fits the picture
+
+The owner set a 44 V cut-off on the n11 viewer; on his phone the line under the current read "go: learning where 44.0 V
+is on t", cut off on both sides. The learning text is now as short as the other time-to-go lines ("learning the 44.0 V
+cut-off"), and the line follows the rule of the corner stamps: wider than its room (250 in the landscape picture,
+320 in portrait) it is squeezed with `textLength`, never cut off. A line measured while the card is hidden (length 0)
+is measured again. Browser check in `batray_compat.mjs` (a forced wide font must stay inside the picture).
+
 ## 0.9.107 (2026-11-30): the tone's loop wrap is not a resume
 
 The owner's n11 reader (Android, Chrome 157) logged "tone: playing again - the browser resumed it" 3,176 times in its

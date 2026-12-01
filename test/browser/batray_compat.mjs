@@ -133,6 +133,20 @@ check('a wider phone font: the reader line is squeezed (textLength) and ends bef
 await evalJs(`document.getElementById('wide').remove(); 1`); await sleep(1500);
 const norm = await evalJs(`document.getElementById('updR').getAttribute('textLength')`);
 check('...and with the room it needs, no squeeze', norm === null, norm);
+// the time-to-go line (owner's screenshot 2026-12-01: "learning where 44.0 V is on this pack" ran off both sides of a phone):
+// a line wider than the picture is squeezed to fit, never cut off
+const etaBox = async () => evalJs(`(() => { const e = document.getElementById('fEta'), b = e.getBBox(), vb = document.getElementById('flow').viewBox.baseVal; return { x: b.x, w: b.width, vbw: vb.width, tl: e.getAttribute('textLength'), text: e.textContent }; })()`);
+const relayout = async () => {
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(700);
+  await send('Emulation.setDeviceMetricsOverride', { width: 500, height: 900, deviceScaleFactor: 1, mobile: true }); await sleep(1500);
+};
+await evalJs(`(() => { const st = document.createElement('style'); st.id = 'wideEta'; st.textContent = '#flow.portrait #fEta { font-size: 34px !important; }'; document.head.appendChild(st); return 1; })()`);
+await relayout();
+let eb = await etaBox();
+check('a time-to-go line wider than the portrait picture is squeezed and stays inside it', eb.text !== '' && eb.tl === '320' && eb.x >= 0 && eb.x + eb.w <= eb.vbw + 0.5, eb);
+await evalJs(`document.getElementById('wideEta').remove(); 1`); await relayout();
+eb = await etaBox();
+check('...and the normal line needs no squeeze', eb.tl === null && eb.x >= 0 && eb.x + eb.w <= eb.vbw + 0.5, eb);
 await send('Emulation.clearDeviceMetricsOverride');
 
 const thrown = events.filter((e) => e.method === 'Runtime.exceptionThrown').map((e) => e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text);

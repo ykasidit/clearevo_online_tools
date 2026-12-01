@@ -93,7 +93,7 @@ test('not ready: no number, the picture says "learning" while discharging, charg
   assert.equal(cut.pct, null);
   assert.equal(timeToGo({ remainAh: 120, nominalAh: 230, currentA: -3.5, cutoffPct: cut.pct }).kind, 'unknown');
   const e = etaModel({ remainAh: 120, nominalAh: 230, currentA: -3.5, cutoffPct: cut.pct, cutoffV: CUT }, T);
-  assert.equal(e.kind, 'learning'); assert.equal(e.hidden, false); assert.match(e.text, /learning where 46\.0 V is/);
+  assert.equal(e.kind, 'learning'); assert.equal(e.hidden, false); assert.match(e.text, /learning the 46\.0 V cut-off/); assert.ok(e.text.length <= 28, e.text);   // owner's screenshot 2026-12-01: the long line ran off the picture
   assert.equal(etaModel({ remainAh: 120, nominalAh: 230, currentA: 8, cutoffPct: null, cutoffV: CUT }, T).kind, 'full');
 });
 
