@@ -138,6 +138,13 @@ export default {
         assert.ok(/frameStep\(this\.fc, this\.now\(\)/.test(src) && /timestamp: f\.timestampUs/.test(src), 'frames stamped by the frame clock');
         assert.ok(/held \? 1000 \/ this\.fps : Math\.max\(MIN_SLEEP_MS, frameDelayMs\(this\.fc/.test(src), 'the loop sleeps until the next slot (a frame period only while the encoder is held), not a fixed period');
       });
+      test('0.9.110: the phones\' own preview never counts as a TV, a viewer request is budgeted before its decrypt, an ask is owned by identity (Fable review round 2)', () => {
+        const app = h.strip(h.read('app.js')), live = h.strip(h.read('live.js'));
+        assert.ok(/startPreview\(v, tvPreviewLink\(s\.url\)\)/.test(app) && !/startPreview\(v, s\.url\)/.test(app), 'the preview asks the playlist with ?preview=1 (the relay leaves pullAgeS alone for it, F1)');
+        assert.ok(/reqAdmit\(this\.reqGate[\s\S]{0,200}decrypt\(/.test(live) && !/this\.log\('live: a viewer request could not be decrypted/.test(live), 'requests are budgeted per viewer before the decrypt and drops are summarised (F4)');
+        assert.ok(/if \(w\.cancelled \|\| tvS\.phase !== 'starting'\) return null/.test(app) && /function endAsk\(/.test(app), 'an ask that ended (Cancel, Stop, a newer ask) never runs on (F13)');
+        assert.ok(!/now: Date\.now\(\) \}\) === 'stop'/.test(app) && /tvReqDecision\(tvReqS, \{[^}]*now \}/.test(app), 'the request and idle clocks are monotonic (F12)');
+      });
       test('alerts.js: settings strings from storage are escaped in the form (a restored settings file must not script the page - Fable review 2026-11-01)', () => {
         const src = h.strip(h.read('alerts.js'));
         assert.ok(!/value="\$\{(n|w|settings)\./.test(src), 'a settings value into markup without esc()');

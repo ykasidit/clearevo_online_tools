@@ -221,31 +221,49 @@ export const TV_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export function tvReqValid(v) {
   return !!v && typeof v === 'object' && (v.act === 'start' || v.act === 'stop') && typeof v.nonce === 'string' && /^[A-Za-z0-9]{1,32}$/.test(v.nonce);
 }
-/** The reader's own facts about its TV stream: who started it, when, when a TV was last on it. */
-export function tvReqState() { return { lastAt: 0, by: null, startedAt: 0, tvSeenAt: 0 }; }
-/** What the reader does with a viewer's request. act: ignore | answer (with the stream as it is) | start | stop | refuse.
- *  inp: { v, allowed, running, canEncode, now } */
-export function tvReqDecision(rs, { v, allowed, running, canEncode, now }) {
+/** The reader's own facts about its TV stream: who started it, when, when a TV was last on it. Times are a monotonic
+ *  clock (performance.now) in the app; a difference below 0 (a clock that went back) counts as elapsed. */
+export function tvReqState() { return { lastAt: 0, lastAct: '', by: null, startedAt: 0, tvSeenAt: 0 }; }
+/** What the reader does with a viewer's request. act: ignore | answer (with the stream as it is) | wait (the stream is
+ *  starting: answer when the start settles) | start | stop | refuse. Only a repeat of the same act within
+ *  TV_REQ_MIN_MS is ignored: a stop right after a start is real (0.9.110 review F6), and the relay-side budget per
+ *  viewer (live.js) caps a flood. inp: { v, allowed, running, starting, canEncode, now } */
+export function tvReqDecision(rs, { v, allowed, running, starting = false, canEncode, now }) {
   if (!tvReqValid(v)) return { act: 'ignore', why: 'malformed' };
-  if (now - rs.lastAt < TV_REQ_MIN_MS) return { act: 'ignore', why: 'too soon' };
-  rs.lastAt = now;
+  const el = now - rs.lastAt;
+  if (v.act === rs.lastAct && el >= 0 && el < TV_REQ_MIN_MS) return { act: 'ignore', why: 'too soon' };
+  rs.lastAt = now; rs.lastAct = v.act;
   if (v.act === 'start') {
     if (running) return { act: 'answer' };
+    if (starting) return { act: 'wait' };
     if (!allowed) return { act: 'refuse', why: 'off' };
     if (!canEncode) return { act: 'refuse', why: 'nocodec' };
     return { act: 'start' };
   }
-  if (!running) return { act: 'answer' };
+  if (!running && !starting) return { act: 'answer' };
   if (rs.by !== 'viewer') return { act: 'refuse', why: 'reader' };   // a stream started on the reader is stopped there
   return { act: 'stop' };
 }
 /** A stream started for a viewer ends when no TV has been on it for TV_IDLE_MS (since its start, or since a TV last
- *  was). 'stop' | 'keep'. A stream started on the reader runs until the reader stops it, as before. */
+ *  was). 'stop' | 'keep'. A stream started on the reader runs until the reader stops it, as before. The phones'
+ *  own previews do not count: they ask the playlist with ?preview=1 and the relay leaves pullAgeS alone (F1). */
 export function tvIdleDecision(rs, { running, subs, pullAgeS, now }) {
   if (!running || rs.by !== 'viewer') return 'keep';
   const watched = subs > 0 || (typeof pullAgeS === 'number' && pullAgeS <= TV_PULL_FRESH_S);
-  if (watched) { rs.tvSeenAt = now; return 'keep'; }
-  return now - Math.max(rs.startedAt, rs.tvSeenAt) >= TV_IDLE_MS ? 'stop' : 'keep';
+  const el = now - Math.max(rs.startedAt, rs.tvSeenAt);
+  if (watched || el < 0) { rs.tvSeenAt = now; return 'keep'; }
+  return el >= TV_IDLE_MS ? 'stop' : 'keep';
+}
+/** The playlist address the phones' own preview player asks for (not counted as a TV by the relay). */
+export function tvPreviewLink(url) { return url + (url.includes('?') ? '&' : '?') + 'preview=1'; }
+/** A viewer: the reader's last TV message is older than this (relay age at arrival + time since) = the stream is gone. */
+export function tvRemoteGone(ageAtArrivalMs, sinceMs) { return ageAtArrivalMs + Math.max(0, sinceMs) > TV_INFO_STALE_MS; }
+/** A viewer: does the reader's message settle the ask waiting here? An answer under its nonce does; so does the
+ *  broadcast that the stream is on, for a start (the reader broadcasts before it answers, F7), or off, for a stop. */
+export function tvAskSettled(ask, info) {
+  if (!ask) return false;
+  if (info.nonce && info.nonce === ask.nonce) return true;
+  return ask.act === 'start' ? info.on : !info.on;
 }
 /** The reader's message about its TV stream (retained slot 'tv'). Only the stream id goes: a viewer builds the links
  *  on its own origin from it, so a message can never point a TV anywhere else. */
@@ -264,7 +282,8 @@ export function tvInfoValid(v) {
 export function tvInfoDue(last, info, now) {
   if (!last) return true;
   const key = (i) => `${i.on}|${i.id}|${i.episodes}|${i.error}|${i.queue >= 2}|${i.dropped}|${i.by}`;
-  return key(last.info) !== key(info) || now - last.at >= TV_INFO_EVERY_MS;
+  const el = now - last.at;
+  return key(last.info) !== key(info) || el < 0 || el >= TV_INFO_EVERY_MS;
 }
 /** The slow-uplink line under the stream (owner: "warn slow upload, how many waiting, drop the old ones"). '' when fine. */
 export function tvUplinkNote({ queue, dropped }, T) { return queue >= 2 || dropped > 0 ? T.tvSlow(queue, dropped) : ''; }

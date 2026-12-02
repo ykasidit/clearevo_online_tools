@@ -25,7 +25,7 @@
 // Each side is ONE loop (house rule): open the socket, serve it until it dies
 // (messages, a ping every SIG_PING_MS, dead after SIG_DEAD_MS of silence),
 // count down, again. The socket callbacks only set a flag or push a channel.
-import { makeKeyB64, shareLink, importKey, encrypt, decrypt, validEnvelope, staleEnvelope, sigDecision, readerPresent, FRESH_MS, SIG_PING_MS, SIG_DEAD_MS } from './live-logic.js';
+import { makeKeyB64, shareLink, importKey, encrypt, decrypt, validEnvelope, staleEnvelope, sigDecision, readerPresent, reqGateState, reqAdmit, reqDropLog, FRESH_MS, SIG_PING_MS, SIG_DEAD_MS } from './live-logic.js';
 import { Flag, Channel, sleep, select, isAbort, abortError, deadline } from './sync.js';
 
 const API = '/batray/api';
@@ -146,7 +146,7 @@ export class Publisher {
    *  onRequest gets a viewer's `hist-req` ({ from, have }) */
   constructor(opts) {
     this.log = opts.log || (() => {}); this.onState = opts.onState || (() => {}); this.onRequest = opts.onRequest || (() => {}); this.onLogRequest = opts.onLogRequest || (() => {});
-    this.onTvRequest = opts.onTvRequest || (() => {});                      // a viewer's encrypted "make the TV stream" (0.9.110)
+    this.onTvRequest = opts.onTvRequest || (() => {}); this.reqGate = reqGateState();                      // a viewer's encrypted "make the TV stream" (0.9.110)
     this.room = null; this.pubToken = null; this.keyB64 = null; this.key = null; this.link = null;
     this.sock = null; this.opening = null; this.lastWords = null; this.slots = new Map();   // pack id -> a short slot index: the relay retains per slot and never learns a pack id
     // live: our socket is up (the room fans out from it); sig: the same thing, kept for the chip; net: this device has internet
@@ -243,9 +243,11 @@ export class Publisher {
   /** A viewer's encrypted request: only someone holding the room key can make one. */
   async onReq(m) {
     if (!this.key || typeof m.b !== 'string' || typeof m.from !== 'string') return;
+    const now = performance.now(), drop = (what) => { const l = reqDropLog(this.reqGate, what, now); if (l) this.log(l); };
+    if (!reqAdmit(this.reqGate, m.from, now)) { drop('came too soon after others from the same viewer'); return; }   // before the decrypt: a flood costs a counter
     let env;
-    try { env = await decrypt(this.key, unb64(m.b)); } catch { this.log('live: a viewer request could not be decrypted - ignored'); return; }
-    if (!env || env.k !== 'tv-req') return;
+    try { env = await decrypt(this.key, unb64(m.b)); } catch { drop('could not be decrypted'); return; }
+    if (!env || env.k !== 'tv-req') { drop('was of an unknown kind'); return; }
     try { this.onTvRequest(env.v, m.from); } catch (e) { this.log(`live: the TV request hook failed: ${e && e.message ? e.message : e}`); }
   }
 

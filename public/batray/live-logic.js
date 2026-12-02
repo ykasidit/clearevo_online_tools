@@ -137,3 +137,28 @@ export function parseSavedShare(raw) {
   } catch { /* */ }
   return null;
 }
+
+// ---- viewer requests to the reader (0.9.110 review F4): a socket in the room needs only the room id, not the key,
+// so the reader takes at most REQ_BURST requests per sender per REQ_WINDOW_MS (before any decrypt) and logs the
+// first REQ_LOG_FIRST refusals, then one count a minute. ----
+export const REQ_BURST = 5, REQ_WINDOW_MS = 10000, REQ_LOG_FIRST = 3, REQ_LOG_EVERY_MS = 60000, REQ_SENDERS_MAX = 64;
+export function reqGateState() { return { from: new Map(), logged: 0, held: 0, heldAt: 0 }; }
+/** May this sender's request be read? now = a monotonic clock. */
+export function reqAdmit(g, from, now) {
+  let w = g.from.get(from);
+  if (!w || now - w.at >= REQ_WINDOW_MS || now < w.at) {
+    if (!w && g.from.size >= REQ_SENDERS_MAX) for (const [k, x] of g.from) if (now - x.at >= REQ_WINDOW_MS || now < x.at) g.from.delete(k);
+    if (!w && g.from.size >= REQ_SENDERS_MAX) return false;                 // too many senders at once: none of them is the one owner
+    w = { at: now, n: 0 }; g.from.set(from, w);
+  }
+  return ++w.n <= REQ_BURST;
+}
+/** A refused or unreadable request; returns the line to log or ''. what = why it was dropped. */
+export function reqDropLog(g, what, now, tag = 'live') {
+  if (g.logged < REQ_LOG_FIRST) { g.logged++; g.heldAt = now; return `${tag}: a viewer request ${what} - ignored`; }
+  g.held++;
+  if (now - g.heldAt < REQ_LOG_EVERY_MS && now >= g.heldAt) return '';
+  const line = `${tag}: ${g.held} more viewer requests ignored in the last ${Math.max(1, Math.round((now - g.heldAt) / 60000))} min (too many, or not readable with the room key)`;
+  g.held = 0; g.heldAt = now;
+  return line;
+}

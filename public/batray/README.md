@@ -169,6 +169,21 @@ on it; a throw while rebuilding the encoder ended the frame loop with the stream
 muxer did not cut shifted every later duration (now one fragment per key frame); the card named two delays; a slow
 cast library was asked for again every 500 ms and blamed on the Wi-Fi.
 
+**Fable's review of the reader-made stream** (round 2, tests in test/review/fable_r110_*): the phones' own preview
+pulled the plain playlist, so the relay always saw "a TV" and a viewer-started stream never stopped - the preview now
+asks `index.m3u8?preview=1` and the relay leaves `pullAgeS` alone for it; a viewer that tapped nothing downloaded the
+reader's video - the reader's stream on a viewer shows the picture drawn on that phone (no video) until the person
+starts it there, opens the card or taps the picture; a viewer kept a stream "on" after the reader went silent - it
+ends 75 s after the reader's last word; a card closed on a viewer opened again at the reader's next repeat - the
+closed stream's id is remembered; one log line per junk request - at most 5 requests per viewer per 10 s are read
+(before the decrypt), the rest counted once a minute; a request while the reader's stream was starting was answered
+"off" and the viewer made a second stream - it now waits for the start, and a start is never answered "off" without
+a reason; a Stop within 2 s of the Start was ignored, Cancel told the reader nothing, and "stopped" was said without an
+answer - only a repeat of the same act is spaced, Cancel sends a stop, "stopped" waits for the reader's answer; the
+reader's broadcast arrived before its answer and the viewer's success toast never ran - the broadcast settles the ask;
+"keep this tab in front" showed for a stream this phone does not make; the stream ending while the TV list was open
+threw a TypeError; the request clocks were wall-clock sums; an old ask woke inside a newer one.
+
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 
 - **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the
