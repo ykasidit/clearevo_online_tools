@@ -27,7 +27,7 @@ import { connState, connCard, connButton, packChipState, wakeWantedByConn, known
 import { BleConn } from './conn.js';
 import { shareState, shareTapDecision, shareSetupModel, shareSetupCancelled, shareBegin, shareStarted, shareFailed, shareStopped, shareButton, viewersChange, liveText, reachState, reachEvent, reachSettle, viewState, viewerEvent, viewHello, viewerDataSeen, viewPacks, remotePackDecision, remoteLiveDecision, remotePackState, viewPackPick, dataPublishDue, reconnectProgress } from './share-logic.js';
 import { uiState, tabTap, sheetOpen, sheetClose, backDecision, lowPowerSet, sheetModel, backdropDecision } from './ui-logic.js';
-import { tvUiState, tvTapDecision, tvCloseDecision, tvStartDecision, tvStarted, tvStartFailed, tvStopped, tvButtons, tvPreviewWanted, tvPreviewToggle, previewState, previewEvent, previewSource } from './tv-logic.js';
+import { tvUiState, tvTapDecision, tvCloseDecision, tvStartDecision, tvStarted, tvStartFailed, tvStopped, tvButtons, tvPreviewWanted, tvPreviewToggle, previewState, previewEvent, previewSource, tvLink, tvMp4Link, tvReqState, tvReqDecision, tvIdleDecision, tvInfo, tvInfoValid, tvInfoDue, tvUplinkNote, TV_ANSWER_MS, TV_INFO_EVERY_MS, TV_INFO_STALE_MS } from './tv-logic.js';
 import { startDemo } from './demo.js';
 import { I18N, detectLang } from './i18n.js';
 import { Publisher, Viewer } from './live.js';
@@ -45,7 +45,7 @@ import { makeChart, drawChart } from './history-chart.js';
 import { TvStream } from './tv.js';
 import { drawTvFrame } from './tv-draw.js';
 
-export const APP_VERSION = '0.9.109';
+export const APP_VERSION = '0.9.110';
 
 // The boot trail (0.9.71): the inline script in index.html wrote stage 'html' before any module loaded; each later
 // stage is added here, so the next start can tell a page load that never finished (the owner's two blank tabs of
@@ -267,7 +267,7 @@ window.addEventListener('online', () => log('network: online')); window.addEvent
 function netType() { const c = navigator.connection; return c && typeof c.type === 'string' ? c.type : ''; }
 if (navigator.connection && typeof navigator.connection.addEventListener === 'function') {
   let lastNet = netType();                                                   // a type change is logged (the 2026-12-02 log said "cellular" only once, at the start)
-  navigator.connection.addEventListener('change', () => { const t = netType(); if (t === lastNet) return; log(`network: ${lastNet || '?'} -> ${t || '?'}`); lastNet = t; if (tv) renderTv(tv.state); });
+  navigator.connection.addEventListener('change', () => { const t = netType(); if (t === lastNet) return; log(`network: ${lastNet || '?'} -> ${t || '?'}`); lastNet = t; if (tvNow()) renderTv(); });
 }
 window.addEventListener('pagehide', () => log('page hidden/unloading'));
 let lastStatusKey = '';
@@ -2266,11 +2266,11 @@ async function beginShare() {
   let wasLive = false;
   publisher = new Publisher({ log, onState: (s) => {
     renderLiveChip(); syncWake(); watchReach(s);
-    if (s.live && !wasLive) { statusS.sent = null; statusTick('online'); void syncPush('share'); }   // each time the socket comes up (first open, every reopen): the room gets a fresh status, and the push endpoint
+    if (s.live && !wasLive) { statusS.sent = null; statusTick('online'); void syncPush('share'); tvInfoLast = null; void publishTv(); }   // a TV stream already running is announced on every socket up   // each time the socket comes up (first open, every reopen): the room gets a fresh status, and the push endpoint
     wasLive = s.live;
     const v = viewersChange(shareS, s.viewers);
     if (v && alerts) alerts.notify('viewers', v.joined ? T.evViewerJoined : T.evViewerLeft, T.evWatching(v.viewers));
-  }, onRequest: (m) => histAsk(m), onLogRequest: (m) => { void readerLogRequest(m); } });
+  }, onRequest: (m) => histAsk(m), onLogRequest: (m) => { void readerLogRequest(m); }, onTvRequest: (v, from) => { void tvRequest(v, from); } });
   const pub = publisher;
   try {
     await pub.start(b.reuse);
@@ -2587,7 +2587,8 @@ $('readerPhone').addEventListener('click', () => { void openSheet('reader'); });
 async function startView() {
   document.body.classList.add('view'); syncTabBar();
   $('keepAwakeRow').hidden = true;                                   // a viewer never plays the keep-awake video
-  $('toneRow').hidden = true;                                        // nor the quiet tone
+  $('toneRow').hidden = true;
+  $('tvViewersRow').hidden = true;                                           // only the reader decides whether viewers may start its TV stream                                        // nor the quiet tone
   $('titleText').textContent = `BatRay by ClearEvo.com v${APP_VERSION} · ${T.viewTitle}`;
   for (const el of [els.disconnect, $('autoRe').parentElement, els.share, $('tsep')]) el.hidden = true;
   els.empty.hidden = true;
@@ -2611,6 +2612,7 @@ async function startView() {
     },
     onEnvelope: (env) => {
       if (env.k === 'log-id') { readerLogReply(env.v); return; }
+      if (env.k === 'tv') { tvInfoSeen(env); return; }
       if (env.k === 'hello') {
         helloCutSeen(env.v && env.v.cut);
         const h = viewHello(viewS, env);
@@ -2675,8 +2677,15 @@ function renderPreview() {
 // ten more listeners to the same <video>, and an old retry could put a stopped stream's URL back).
 let previewAc = null;
 function unloadPreview(v) { if (previewAc) { previewAc.abort(); previewAc = null; } try { v.pause(); } catch { /* not playing */ } v.removeAttribute('src'); v.load(); previewEvent(previewS, 'unload'); renderPreview(); }
-function renderTv(s) {
-  if (!tv || !s.live) return;
+/** The stream the TV card shows and Cast sends: this page's own, or - on a viewer - the one the reader makes. */
+function tvNow() {
+  if (tv) return { ...tv.state, remote: false, by: tvReqS.by };
+  if (tvRemote && tvRemote.on) return { live: true, id: tvRemote.id, url: tvLink(location.origin, tvRemote.id), mp4Url: tvMp4Link(location.origin, tvRemote.id), segs: tvRemote.segs, bytes: 0, uploading: tvRemote.queue, dropped: tvRemote.dropped, episodes: tvRemote.episodes, error: tvRemote.error || null, pullAgeS: null, remote: true, by: tvRemote.by };
+  return null;
+}
+function renderTv() {
+  const s = tvNow();
+  if (!s || !s.live) return;
   $('tvLink').textContent = s.url;
   const v = $('tvVideo');
   // Chrome on Android plays HLS itself; desktop Chrome does not: there the box shows the locally drawn frame
@@ -2687,7 +2696,8 @@ function renderTv(s) {
   if (tvPreviewWanted(s, canHls, !!v.getAttribute('src'))) startPreview(v, s.url);
   renderPreview();
   const pull = s.pullAgeS === null || s.pullAgeS === undefined ? T.tvNotPulled : T.tvPulled(s.pullAgeS);
-  $('tvStat').textContent = (s.error ? T.tvErr(s.error) + ' · ' : '') + T.tvStat(s.segs, Math.round(s.bytes / 1024), pull) + (s.segs < 3 ? ' · ' + T.tvWarming : '');
+  const slow = tvUplinkNote({ queue: s.uploading || 0, dropped: s.dropped || 0 }, T);
+  $('tvStat').textContent = (s.error ? T.tvErr(s.error) + ' · ' : '') + (s.remote ? T.tvStatReader(s.segs) : T.tvStat(s.segs, Math.round(s.bytes / 1024), pull)) + (s.segs < 3 ? ' · ' + T.tvWarming : '') + (slow ? ' · ' + slow : '');
   $('tvNet').hidden = netType() !== 'cellular';                          // Cast needs the TV to be found from here (owner 2026-12-02: on 5G)
 }
 function startPreview(v, url) {
@@ -2860,7 +2870,7 @@ let castRun = null;
 async function settled(p) { try { return { ok: true, value: await p }; } catch (error) { return { ok: false, error }; } }
 function castToTv(opts = {}) {
   const testVideo = !!opts.test;
-  if (!testVideo && (!tv || !tv.state.url)) return;
+  if (!testVideo && !(tvNow() && tvNow().url)) return;
   if (castRun !== null) {
     if (castRun.stage !== 'settled') { log(`cast: tap -> ${castRun.stage === 'active' ? 'busy' : 'pending (the last request is still open in the cast library)'}`); if (castRun.stage === 'detached') castHint(T.tvCastPending); return; }
     castRun.ac.abort();                                                     // a result on show: the new tap takes over
@@ -2944,7 +2954,7 @@ async function castFlow(run, testVideo, signal) {
     listenCastMedia(sess);
     // The TV gets the stream as one growing MP4 (video/mp4, live), the same path its player took for the test
     // pattern; the HLS playlist stays for TV browsers and VLC (the receiver's HLS player refused it, 2026-09-27/28).
-    const info = testVideo ? new chrome.cast.media.MediaInfo(CAST_TEST_URL, 'video/mp4') : new chrome.cast.media.MediaInfo(tv.state.mp4Url, 'video/mp4');
+    const info = testVideo ? new chrome.cast.media.MediaInfo(CAST_TEST_URL, 'video/mp4') : new chrome.cast.media.MediaInfo(tvNow().mp4Url, 'video/mp4');
     info.streamType = testVideo ? chrome.cast.media.StreamType.BUFFERED : chrome.cast.media.StreamType.LIVE;
     info.metadata = new chrome.cast.media.GenericMediaMetadata(); info.metadata.title = testVideo ? 'BatRay TV test pattern (6 s)' : `BatRay · ${shareS.name || (active ? active.label : '')}`;
     const lreq = new chrome.cast.media.LoadRequest(info); lreq.autoplay = true;
@@ -2953,7 +2963,7 @@ async function castFlow(run, testVideo, signal) {
     if (!r.value.ok) throw r.value.error;
     const rc = r.value.value;                                                // CAF resolves with an error code on some failures instead of rejecting
     const dev = sess.getCastDevice ? sess.getCastDevice().friendlyName : '';
-    log(`cast: loadMedia(${testVideo ? 'test video' : 'stream mp4'}) resolved with ${rc === undefined || rc === null ? 'no error' : JSON.stringify(rc)} on "${dev}"${testVideo ? '' : ` (${tv ? tv.state.segs : 0} segments on the relay)`} - watching its player state`);
+    log(`cast: loadMedia(${testVideo ? 'test video' : 'stream mp4'}) resolved with ${rc === undefined || rc === null ? 'no error' : JSON.stringify(rc)} on "${dev}"${testVideo ? '' : ` (${tvNow() ? tvNow().segs : 0} segments on the relay${tvNow() && tvNow().remote ? ', made by the reader' : ''})`} - watching its player state`);
     if (rc) throw new Error(`load refused: ${JSON.stringify(rc)}`);
     castS.dev = dev;
     castTv.clear();                                                          // what the TV said while the load was in flight was about the OLD media (F7); the watcher pushes the current state next
@@ -2989,7 +2999,7 @@ async function castFlow(run, testVideo, signal) {
   } finally { if (!signal.aborted && castS.busy) end('done', T.tvCastReady); }
 }
 // every button and note of the TV card and the toolbar follow tvS (tv-logic.js)
-void every(1000, () => { if (tv && tv.state.live) renderPreview(); }, { onError: jobError('tv preview') });   // the stall grace expires without a player event
+void every(1000, () => { if (tvNow()) renderPreview(); }, { onError: jobError('tv preview') });   // the stall grace expires without a player event
 function renderTvButtons() {
   const b = tvButtons(tvS);
   $('tv').classList.toggle('on', b.on); $('tv').classList.toggle('busy', b.busy); $('tv').setAttribute('aria-pressed', b.on); $('tv').title = b.on ? T.tvOnTitle : b.busy ? T.tvBusyTitle : ($('tv').dataset.title || '');
@@ -3001,24 +3011,31 @@ function renderTvButtons() {
  *  whose encoder kept failing has stopped itself, and the card follows. */
 function tvStateSeen(t, st) {
   if (tv !== t) return;
-  renderTv(st);
-  if (t.died) void stopTv('encoder failed');
+  renderTv();
+  if (t.died) { void stopTv('encoder failed'); return; }
+  void publishTv();                                                         // viewers follow the reader's stream (throttled: tvInfoDue)
+  if (tvIdleDecision(tvReqS, { running: !!st.live, subs: st.subs, pullAgeS: st.pullAgeS, now: Date.now() }) === 'stop') { log('tv: no TV has been on the stream a viewer asked for in 3 min - stopping it'); void stopTv('no TV watching'); }
 }
 async function startTv(opts = {}) {
   if (tv) return tv.state.url;
+  if (viewMode && !opts.local && !opts.test) return startTvViaReader();      // a viewer asks the reader first (0.9.110)
+  if (!opts.byViewer) tvReqS.by = viewMode ? 'self' : 'reader';
   const d = tvStartDecision(tvS);
   log(`tv: start -> ${d.action}${d.why ? ' (' + d.why + ')' : ''}`);
   if (d.action !== 'start') return null;
   renderTvButtons();
   const [w, h] = (opts.res || $('tvRes').dataset.value).split('x').map(Number);
   const local = $('tvLocal'), lctx = local.getContext('2d', { alpha: false });
-  const t = new TvStream({ width: w, height: h, model: tvModel, log, onState: (st) => tvStateSeen(t, st), onFrame: (c) => { if (!local.hidden) lctx.drawImage(c, 0, 0, local.width, local.height); }, ...opts });
-  tv = t;
+  const onReader = !viewMode;                                                // the reader shares its uplink with the live readings: they go first, and at most 3 segments wait
+  const t = new TvStream({ width: w, height: h, model: tvModel, log, onState: (st) => tvStateSeen(t, st), onFrame: (c) => { if (!local.hidden) lctx.drawImage(c, 0, 0, local.width, local.height); },
+    ...(onReader ? { queueMax: 3, yieldTo: () => (publisher ? publisher.backlog() : 0) } : {}), ...opts });
+  tv = t; tvReqS.startedAt = Date.now(); tvReqS.tvSeenAt = 0;            // before start(): its first state already goes through the idle check
   try {
     const url = await t.start();
     if (tv !== t) return null;                                          // cancelled from the toolbar meanwhile
-    tvStarted(tvS); renderTvButtons(); castHint(T.tvCastLoads); renderTv(t.state); syncWake();
-    toast(T.tvStarting, 9000);
+    tvStarted(tvS); renderTvButtons(); castHint(T.tvCastLoads); renderTv(); syncWake();
+    if (!opts.byViewer) toast(opts.fallback ? T.tvMadeHere(opts.fallback) : T.tvStarting, 9000);
+    tvInfoLast = null; void publishTv();
     return url;
   } catch (e) {
     if (tv !== t) return null;                                          // cancelled: its own toast already said so
@@ -3028,19 +3045,96 @@ async function startTv(opts = {}) {
   }
 }
 function cancelTv() {
-  if (!tv) return;
+  if (!tv) {
+    if (tvAsk) { const w = tvAsk; tvAsk = null; tvStartFailed(tvS); renderTvButtons(); w.got.set(true); log('tv: cancelled while asking the reader'); toast(T.cancelled, 4000); }   // the ask ends at once; its late answer only updates the card
+    return;
+  }
   const t = tv; tv = null; renderTvButtons();
   log('tv: cancelled while starting');
   t.stop().catch(() => {});
   syncWake(); toast(T.cancelled, 4000);
 }
 async function stopTv(why = 'card') {
-  if (!tv) return;
+  if (!tv) { if (tvRemote && tvRemote.on) void stopTvViaReader(); return; }   // a viewer: the reader's stream
   const t = tv; tv = null; tvStopped(tvS); renderTvButtons();
   log(`tv: stop (${why})`);
+  tvInfoLast = null; void publishTv();                                      // viewers learn at once that the stream is gone
   await t.stop();
   if (!tv) { unloadPreview($('tvVideo')); $('tvQr').hidden = true; }    // unless a newer stream owns the card by now
   syncWake(); toast(T.tvStopped, 5000);
+}
+// ---- The reader makes the TV stream (0.9.110; decisions in tv-logic.js). The reader: a viewer's request (decrypted
+// by the Publisher) starts, answers or stops its stream; its `tv` message (retained) tells every viewer where the
+// stream is. A viewer: asks, waits TV_ANSWER_MS for the answer, and makes the stream itself when the reader cannot. ----
+const tvReqS = tvReqState();
+let tvInfoLast = null;                                                      // the reader: what it last told the viewers, and when
+let tvRemote = null;                                                        // a viewer: the reader's stream as the reader last described it
+let tvAsk = null;                                                           // a viewer: the request waiting for its answer { nonce, got: Flag, info }
+const TV_ANSWER = (() => { const q = new URLSearchParams(location.search), ms = Number(q.get('tvanswerms')); return q.has('test') && ms > 0 ? ms : TV_ANSWER_MS; })();
+const tvViewersOn = () => { try { return localStorage.getItem('batray_tv_viewers') !== '0'; } catch { return true; } };
+/** The reader tells the room about its stream (throttled; extra = the answer to one request). */
+async function publishTv(extra = {}) {
+  if (viewMode || !publisher) return;
+  const info = tvInfo(tv ? tv.state : null, { by: tvReqS.by, ...extra }), now = Date.now();
+  if (!extra.nonce && !tvInfoDue(tvInfoLast, info, now)) return;
+  tvInfoLast = { info, at: now };
+  await publisher.publish({ k: 'tv', p: { id: '*', name: '*' }, t: now, v: info });
+}
+void every(TV_INFO_EVERY_MS, () => { if (tv) return publishTv(); return undefined; }, { onError: jobError('tv info') });   // repeated while it runs: a viewer takes a silent one for gone
+async function tvRequest(v, from) {
+  const d = tvReqDecision(tvReqS, { v, allowed: tvViewersOn(), running: !!tv, canEncode: typeof VideoEncoder !== 'undefined', now: Date.now() });
+  log(`tv: a viewer asked to ${v && v.act ? v.act : '?'} the TV stream -> ${d.act}${d.why ? ` (${d.why})` : ''}${from ? '' : ''}`);
+  if (d.act === 'ignore') return;
+  let why = d.why || '';
+  if (d.act === 'start') {
+    tvReqS.by = 'viewer';
+    try { await startTv({ byViewer: true }); toast(T.tvStartedForViewer, 9000); } catch (e) { why = e && e.code === 'nocodec' ? 'nocodec' : 'failed'; }
+  } else if (d.act === 'stop') await stopTv('a viewer');
+  await publishTv({ nonce: v.nonce, why });
+}
+/** A viewer: the reader's `tv` message. */
+function tvInfoSeen(env) {
+  const v = env.v;
+  if (!tvInfoValid(v)) { log('tv: a malformed TV message from the reader - ignored'); return; }
+  const stale = (env.ageS || 0) * 1000 > TV_INFO_STALE_MS;
+  const info = stale ? { ...v, on: false } : v;
+  if (tvAsk && v.nonce && v.nonce === tvAsk.nonce) { tvAsk.info = info; tvAsk.got.set(true); }
+  if (tv) return;                                                           // this phone makes its own stream: the reader's does not take over the card
+  const was = !!(tvRemote && tvRemote.on);
+  tvRemote = info.on ? info : null;
+  if (info.on && !was) { log(`tv: the reader's TV stream is on (${info.by || '?'}${stale ? '' : ''})`); if (tvS.phase !== 'on') { tvStarted(tvS); } renderTvButtons(); renderTv(); castHint(T.tvCastLoads); }
+  else if (!info.on && was) { log(`tv: the reader's TV stream ended${stale ? ' (no word from the reader for over a minute)' : ''}`); tvStopped(tvS); renderTvButtons(); unloadPreview($('tvVideo')); $('tvQr').hidden = true; }
+  else if (info.on) renderTv();
+}
+/** A viewer's Step 1: ask the reader; when it cannot, make the stream on this phone. */
+async function startTvViaReader() {
+  const d = tvStartDecision(tvS);
+  log(`tv: start -> ${d.action}${d.why ? ' (' + d.why + ')' : ''}`);
+  if (d.action !== 'start') return null;
+  if (tvRemote && tvRemote.on) { tvStarted(tvS); renderTvButtons(); renderTv(); return tvNow().url; }   // already running: nothing to ask
+  if (!viewer || !viewer.state.live) { log('tv: the reader is not online - this phone makes the TV stream'); tvStartFailed(tvS); return startTv({ local: true, fallback: 'offline' }); }
+  renderTvButtons(); $('tvStat').textContent = T.tvAskingReader; $('tvLive').hidden = true;
+  const nonce = Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+  const w = { nonce, got: new Flag(false), info: null };
+  tvAsk = w;
+  let sent = false;
+  try { sent = await viewer.askTv({ act: 'start', nonce }); } catch (e) { log(`tv: the request could not be sent (${e.message})`); }
+  if (sent) { log(`tv: asked the reader to make the TV stream (waiting up to ${Math.round(TV_ANSWER / 1000)} s)`); await w.got.wait(true, { ms: TV_ANSWER }); }
+  if (tvAsk === w) tvAsk = null;
+  if (tvS.phase !== 'starting') return null;                                 // cancelled meanwhile (Close, the toolbar)
+  const a = w.info;
+  if (a && a.on) { log(`tv: the reader makes the TV stream (${a.id})`); tvRemote = a; tvStarted(tvS); renderTvButtons(); renderTv(); castHint(T.tvCastLoads); toast(T.tvStartingReader, 9000); return tvNow().url; }
+  const why = !sent ? 'offline' : !a ? 'timeout' : a.why || 'failed';
+  log(`tv: the reader cannot make the TV stream (${why}) - this phone makes it`);
+  tvStartFailed(tvS);
+  return startTv({ local: true, fallback: why });
+}
+/** A viewer stops the reader's stream: the reader stops one a viewer started; one started on the reader stays. */
+async function stopTvViaReader() {
+  const was = tvRemote; tvRemote = null; tvStopped(tvS); renderTvButtons(); unloadPreview($('tvVideo')); $('tvQr').hidden = true;
+  if (was && was.by !== 'viewer') { log('tv: this stream was started on the reader - only the card here closes'); toast(T.tvReaderOwned, 8000); return; }
+  if (viewer) { try { await viewer.askTv({ act: 'stop', nonce: Math.random().toString(36).slice(2, 12) }); log('tv: asked the reader to stop the TV stream'); } catch (e) { log(`tv: the stop request could not be sent (${e.message})`); } }
+  toast(T.tvStopped, 5000);
 }
 (function () {
   const RES_LABEL = { '1280x720': '720p', '1920x1080': '1080p' };
@@ -3060,10 +3154,10 @@ async function stopTv(why = 'card') {
   });
   $('tvPanel').addEventListener('toggle', () => {
     const v = $('tvVideo'), open = $('tvPanel').open;
-    const d = tvPreviewToggle(open, !!(tv && tv.state.live), !!v.getAttribute('src'));
+    const d = tvPreviewToggle(open, !!tvNow(), !!v.getAttribute('src'));
     log(`tv: card ${open ? 'expanded' : 'collapsed'} -> ${d}`);
     if (d === 'unload') unloadPreview(v);
-    else if (d === 'load') renderTv(tv.state);
+    else if (d === 'load') renderTv();
   });
   $('tvClose').addEventListener('click', (e) => {
     e.preventDefault(); e.stopPropagation();
@@ -3072,19 +3166,21 @@ async function stopTv(why = 'card') {
     if (d.action === 'stop') void stopTv('close'); else renderTvButtons();
   });
   $('tvStart').addEventListener('click', () => startTv().catch(() => {}));
+  try { $('tvViewers').checked = tvViewersOn(); } catch { /* */ }
+  $('tvViewers').addEventListener('change', () => { const on = $('tvViewers').checked; try { localStorage.setItem('batray_tv_viewers', on ? '1' : '0'); } catch { /* */ } log(`tv: viewers may ${on ? '' : 'not '}start the TV stream on this phone`); });
   $('tvStop').addEventListener('click', () => stopTv('card'));
   $('tvCast').addEventListener('click', () => castToTv());
   $('tvCastOverlay').addEventListener('click', () => castToTv());          // the same icon on the preview itself
   $('tvCastTest').addEventListener('click', () => castToTv({ test: true }));
   onTap($('tvCopy'), 'tv copy link', copyTvLink);
-  async function copyTvLink() { if (!tv) return; try { await navigator.clipboard.writeText(tv.state.url); toast(T.linkCopied, 6000); } catch { toast(T.linkCopyManual, 8000); } }
-  $('tvQrBtn').addEventListener('click', () => { const c = $('tvQr'); if (!tv) return; if (c.hidden) { renderQr(tv.state.url, c); c.hidden = false; } else c.hidden = true; });
+  async function copyTvLink() { const n = tvNow(); if (!n) return; try { await navigator.clipboard.writeText(n.url); toast(T.linkCopied, 6000); } catch { toast(T.linkCopyManual, 8000); } }
+  $('tvQrBtn').addEventListener('click', () => { const c = $('tvQr'), n = tvNow(); if (!n) return; if (c.hidden) { renderQr(n.url, c); c.hidden = false; } else c.hidden = true; });
   window.addEventListener('pagehide', () => { if (tv) { const t = tv; tv = null; tvStopped(tvS); t.stop(); } });
 })();
 if (window.__batrayTest) Object.assign(window.__batrayTest, {
   openSharePanel, beginShare, startTv, stopTv, castToTv, tvState: () => (tv ? tv.state : null), logLines: () => logLines.slice(), logHeaderLines, autoUpload, autoUpState: () => ({ ...autoUp }), logSeq: () => logSeq,
   wakeState: () => ({ lock: wakeS.held, drops: wakeS.drops, refusals: wakeS.refusals, video: wakeS.videoOn, mode: wakeS.mode }), castState: () => ({ ...castS }),
-  shareState: () => ({ ...shareS }), tvUiState: () => ({ ...tvS }), histState: () => ({ ...histS, pending: pendingRows(), plot: !!histMem.plot, series: histMem.series ? histMem.series.s.t.length : 0 }), logState: () => ({ ...logS, pending: logS.pending.length }), logSet: (k, v) => { logS[k] = v; }, logLine: (m) => log(m), flushLog, setLogKeep, logList: () => hist.logList(), logRead: (n) => hist.logRead(n), downloadLogs, clearLogs, backupSettings, restoreSettings, resetSettings, renderStorage, memTick, appState, openBrowse, browseDelete, browseState: () => ({ ...browseS }), histSeed: async (rows) => { const byDay = new Map(); for (const r of rows) { const d = dayKey(r.t); byDay.set(d, (byDay.get(d) || []).concat([r])); } let n = 0; for (const [d, rs] of byDay) { const info = await hist.info(d); let id = info.maxId; const r = await hist.insert(d, rs.map((x) => ({ ...x, id: x.id || ++id }))); n += r.inserted; if (d === histS.day) { histS.nextId = Math.max(histS.nextId, id + 1); histS.todayRows = Math.max(histS.todayRows, id); histS.contig = (await hist.info(d)).contig; } } histS.days = await hist.days(); histMem.series = null; return n; }, remoteTake: (name, d, t, row) => { const p = packs.get(`r-${name}`) || addPack(new Pack(`r-${name}`, name, { remote: true })); p.remoteLive = true; return p.take(d, t, row); }, flushHistory, backupHistory, restoreHistory, histRequest, requestHistory, storeReceived, renderKnown, tarParse, clearHistory: freshHistory, maintainHistory, histList: () => hist.days(), histInfo: (d) => hist.info(d), histRows: (d, after, limit) => hist.rows(d, after, limit), histQuery: (q) => hist.query(q), histSlow: (ms) => hist.slow(ms), castTimeouts: (ms, tvMs) => { if (ms) castFlowMs = ms; if (tvMs) castTvMs = tvMs; }, castFlow: () => ({ busy: castS.busy, phase: castS.phase, requestAt: castS.requestAt }), renderTv: () => { if (tv) renderTv(tv.state); }, histSpin: (ms) => hist.spin(ms), histCorrupt: (day) => hist.corrupt(day), histRestart: () => hist.b.restart(), histStats: () => hist.statsLine(), histInsert: (d, rows) => hist.insert(d, rows), histTimeouts: (t) => Object.assign(hist.timeouts, t), histStuckSilent: (ms) => { hist.stuckSilentMs = ms; }, histStatsRaw: () => JSON.parse(JSON.stringify(hist.stats)), histExport: (d) => hist.exportDay(d), gzipBytes, packIds: () => [...packs.keys()], cutState: () => { const c = cutFor(active); return { pct: c.pct, mode: c.mode, v: c.v, learn: c.learn, from: cutSet().from, loading: active ? active.learnLoading : false }; }, helloCut: (v) => helloCutSeen(v), tab: () => ({ id: TAB.id, how: TAB.how, why: TAB.why, role: TAB.role }), tabKey: (name) => tk(name), hasStores: async () => hist.stores(), connState: () => (active && active.cs ? { ...active.cs } : null),
+  shareState: () => ({ ...shareS }), tvUiState: () => ({ ...tvS }), histState: () => ({ ...histS, pending: pendingRows(), plot: !!histMem.plot, series: histMem.series ? histMem.series.s.t.length : 0 }), logState: () => ({ ...logS, pending: logS.pending.length }), logSet: (k, v) => { logS[k] = v; }, logLine: (m) => log(m), flushLog, setLogKeep, logList: () => hist.logList(), logRead: (n) => hist.logRead(n), downloadLogs, clearLogs, backupSettings, restoreSettings, resetSettings, renderStorage, memTick, appState, openBrowse, browseDelete, browseState: () => ({ ...browseS }), histSeed: async (rows) => { const byDay = new Map(); for (const r of rows) { const d = dayKey(r.t); byDay.set(d, (byDay.get(d) || []).concat([r])); } let n = 0; for (const [d, rs] of byDay) { const info = await hist.info(d); let id = info.maxId; const r = await hist.insert(d, rs.map((x) => ({ ...x, id: x.id || ++id }))); n += r.inserted; if (d === histS.day) { histS.nextId = Math.max(histS.nextId, id + 1); histS.todayRows = Math.max(histS.todayRows, id); histS.contig = (await hist.info(d)).contig; } } histS.days = await hist.days(); histMem.series = null; return n; }, remoteTake: (name, d, t, row) => { const p = packs.get(`r-${name}`) || addPack(new Pack(`r-${name}`, name, { remote: true })); p.remoteLive = true; return p.take(d, t, row); }, flushHistory, backupHistory, restoreHistory, histRequest, requestHistory, storeReceived, renderKnown, tarParse, clearHistory: freshHistory, maintainHistory, histList: () => hist.days(), histInfo: (d) => hist.info(d), histRows: (d, after, limit) => hist.rows(d, after, limit), histQuery: (q) => hist.query(q), histSlow: (ms) => hist.slow(ms), castTimeouts: (ms, tvMs) => { if (ms) castFlowMs = ms; if (tvMs) castTvMs = tvMs; }, castFlow: () => ({ busy: castS.busy, phase: castS.phase, requestAt: castS.requestAt }), renderTv: () => renderTv(), tvInfoSeen, tvRequest, tvNow, tvReq: () => ({ ...tvReqS }), histSpin: (ms) => hist.spin(ms), histCorrupt: (day) => hist.corrupt(day), histRestart: () => hist.b.restart(), histStats: () => hist.statsLine(), histInsert: (d, rows) => hist.insert(d, rows), histTimeouts: (t) => Object.assign(hist.timeouts, t), histStuckSilent: (ms) => { hist.stuckSilentMs = ms; }, histStatsRaw: () => JSON.parse(JSON.stringify(hist.stats)), histExport: (d) => hist.exportDay(d), gzipBytes, packIds: () => [...packs.keys()], cutState: () => { const c = cutFor(active); return { pct: c.pct, mode: c.mode, v: c.v, learn: c.learn, from: cutSet().from, loading: active ? active.learnLoading : false }; }, helloCut: (v) => helloCutSeen(v), tab: () => ({ id: TAB.id, how: TAB.how, why: TAB.why, role: TAB.role }), tabKey: (name) => tk(name), hasStores: async () => hist.stores(), connState: () => (active && active.cs ? { ...active.cs } : null),
   uiState: () => ({ ...uiS }), openSheet, closeSheet, setKeepAwake, rxHistFile, compatState: () => compatS, browserInfo: () => browserInfo, histLockOut: () => hist.lockOut(1000, new Error('test')), histOffState: () => ({ off: histOff(), text: $('histOff').textContent, grey: $('trendCard').classList.contains('histoff'), cardShown: !$('trendCard').hidden }), statusState: () => ({ ...statusS }), statusTick, pubLink: () => (publisher ? publisher.link : null), readerState: () => ({ ...readerS, gone: viewer ? viewer.state.gone : null, reader: viewer ? viewer.state.reader : null }), packData: () => (active ? active.data : null),
   tvFrame: (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; drawTvFrame(c.getContext('2d'), w, h, { tick: 3, ...tvModel() }); return c.toDataURL('image/png'); },
 });

@@ -362,3 +362,33 @@ test('2026-11-28 (after the live measurement): a resumed tab does not wait for i
     assert.equal(v.state.sig, true, 'the new socket is the one served');
   } finally { v.stop(); await settle(); }
 });
+
+// 0.9.110 (owner 2026-12-02): a viewer asks the reader for the TV stream, encrypted with the room key; the relay passes
+// only the ciphertext and the sender. The reader's hook gets the decrypted request; junk, a wrong key or another kind
+// never reaches it. The reader's answer is a `tv` envelope in the retained slot 'tv' (a late viewer sees the stream).
+test('TV requests: a viewer\'s encrypted ask reaches the reader\'s hook decrypted; a wrong key, junk or another kind does not; the answer is retained as slot tv', async () => {
+  const p = new Publisher({ log: () => {}, onState: () => {}, onTvRequest: (v, from) => got.push({ v, from }), retryS: 1 });
+  const got = [];
+  await p.start(); await settle();
+  const pws = last(); pws.open(); await settle();
+  const v = new Viewer({ room: p.room, keyB64: p.keyB64, log: () => {}, onState: () => {}, onEnvelope: () => {}, retryS: 1 });
+  await v.start(); await settle();
+  const vws = last(); vws.open(); await settle();
+  assert.equal(await v.askTv({ act: 'start', nonce: 'abc12' }), true);
+  const sent = vws.sent.filter((m) => m.type === 'req');
+  assert.equal(sent.length, 1); assert.deepEqual(Object.keys(sent[0]).sort(), ['b', 'type'], 'only the ciphertext goes'); assert.ok(!/abc12|start/.test(sent[0].b), 'not readable on the way');
+  pws.push({ type: 'req', from: 'viewer3', b: sent[0].b }); await settle();
+  assert.deepEqual(got, [{ v: { act: 'start', nonce: 'abc12' }, from: 'viewer3' }]);
+  const other = await importKey(makeKeyB64());
+  pws.push({ type: 'req', from: 'viewer4', b: await cipher(other, envelope('tv-req', { id: '*', name: '*' }, { act: 'stop', nonce: 'x' })) });
+  pws.push({ type: 'req', from: 'viewer4', b: 'bm90IGEgY2lwaGVy' });
+  pws.push({ type: 'req', from: 'viewer4', b: await cipher(await importKey(p.keyB64), envelope('data', { id: 'p', name: 'p' }, { soc: 1 })) });
+  pws.push({ type: 'req', b: sent[0].b });                                  // no sender
+  await settle(40);
+  assert.equal(got.length, 1, 'only the real request reached the hook');
+  await p.publish(envelope('tv', { id: '*', name: '*' }, { on: true, id: 'tvid', nonce: 'abc12' }));
+  const out = pws.sent.filter((m) => m.type === 'd').pop();
+  assert.equal(out.slot, 'tv'); assert.equal(out.to, undefined);
+  v.stop(); await p.stop();
+  assert.equal(await v.askTv({ act: 'stop', nonce: 'z1' }), false, 'no socket: the ask says so');
+});

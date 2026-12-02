@@ -13,7 +13,7 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 
 import { Muxer, StreamTarget } from './mp4-muxer.js';
-import { BoxSplitter, takeSegments, tvLink, tvMp4Link, frameClock, frameClockRebuilt, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog } from './tv-logic.js';
+import { BoxSplitter, takeSegments, tvLink, tvMp4Link, frameClock, frameClockRebuilt, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog, tvYieldDecision } from './tv-logic.js';
 import { drawTvFrame } from './tv-draw.js';
 import { Channel, select, sleep, every, isAbort, abortError } from './sync.js';
 
@@ -57,7 +57,7 @@ export class TvStream {
     this.bitrate = o.bitrate || Math.round(this.width * this.height * 0.25);   // ~500 kbps at 1080p: a near-static picture needs far less
     this.model = o.model || (() => ({ waiting: true })); this.log = o.log || (() => {}); this.onState = o.onState || (() => {});
     this.codecs = o.codecs || TV_CODECS;
-    this.state = { live: false, url: null, mp4Url: null, id: null, codec: null, segs: 0, bytes: 0, hits: 0, pullAgeS: null, error: null, uploading: 0 };
+    this.state = { live: false, url: null, mp4Url: null, id: null, codec: null, segs: 0, bytes: 0, hits: 0, pullAgeS: null, subs: 0, error: null, uploading: 0, dropped: 0 };
     this.onFrame = o.onFrame || (() => {});
     this.state = { ...this.state, episodes: 0 };
     this.frame = 0; this.n = 0; this.tick = 0; this.fc = frameClock(); this.pendingDurs = []; this.segLog = segLogState();
@@ -65,6 +65,7 @@ export class TvStream {
     this.initSent = false; this.initBytes = null; this.reviving = false;
     this.lastErr = null; this.errRepeat = 0;
     this.uploadMs = o.uploadMs || UPLOAD_MS; this.queueMax = o.queueMax || QUEUE_MAX;
+    this.yieldTo = o.yieldTo || null;                                    // the reader: bytes still queued on the share socket - the live readings go first (0.9.110)
     this.q = new Channel(); this.ac = new AbortController(); this.task = null; this.startTask = null; this.sendTask = null; this.stopped = false; this.dropped = 0;
     this.encErr = null; this.busySince = null; this.rebuilds = []; this.died = false;
   }
@@ -192,7 +193,7 @@ export class TvStream {
       while (this.q.size >= this.queueMax) {
         const old = this.q.remove((x) => x !== END && x.path.startsWith('seg'));
         if (!old) break;
-        this.state.uploading--; this.dropped++;
+        this.state.uploading--; this.dropped++; this.state.dropped = this.dropped;
         if (this.dropped === 1 || this.dropped % 50 === 0) this.log(`tv: the uplink is behind - dropped ${this.dropped} old segment${this.dropped > 1 ? 's' : ''} so far (queue ${this.queueMax})`);
       }
     }
@@ -208,6 +209,7 @@ export class TvStream {
     }
   }
   async put({ path: queued, bytes, extra }) {
+    if (queued === 'seg' && this.yieldTo && !(await this.yielded())) return;   // before it is numbered: a dropped one leaves no gap
     const path = queued === 'seg' ? `seg/${this.n++}` : queued;
     if (this.stopped && !path.startsWith('seg')) return;
     if (this.reviving && path.startsWith('seg')) return;                    // queued before the init goes again: the relay would refuse them
@@ -227,6 +229,22 @@ export class TvStream {
       const line = path.startsWith('seg') ? segLog(this.segLog, path, bytes.length, Date.now() - t0) : `tv: ${path} ${Math.round(bytes.length / 1024)} KB in ${Date.now() - t0} ms`;
       if (line) this.log(line);
     } catch (e) { this.uploadFailed(e.message); }
+  }
+  /** The live readings first (owner 2026-12-02: the TV must never stall the data stream): while the share socket has
+   *  more than TV_YIELD_BYTES queued, a segment waits (up to TV_YIELD_MS), then it is dropped - a live picture never
+   *  needs an old one. Returns whether to send. */
+  async yielded() {
+    const t0 = this.now();
+    for (;;) {
+      const d = tvYieldDecision(this.yieldTo(), this.now() - t0);
+      if (d === 'send') return true;
+      if (d === 'drop') {
+        this.dropped++; this.state.dropped = this.dropped;
+        if (this.dropped === 1 || this.dropped % 50 === 0) this.log(`tv: the live readings are using the uplink - dropped ${this.dropped} segment${this.dropped > 1 ? 's' : ''} so far`);
+        return false;
+      }
+      try { await sleep(200, this.ac.signal); } catch { return false; }       // stopped meanwhile
+    }
   }
   /** The relay forgot the segments (no upload for 2 min: a Wi-Fi gap) but kept the token, so the init segment
    *  sent again revives the same stream and the link stays valid. The reader used to PUT into a deleted stream
@@ -251,7 +269,7 @@ export class TvStream {
       const r = await select(this.ac.signal, { s: (sg) => j(`tv/${this.id}/status?token=${this.token}`, { signal: sg }), late: (sg) => sleep(RELAY_MS, sg) });
       if (r.key === 'late') throw new Error(`no answer in ${RELAY_MS / 1000} s`);
       const s = r.value;
-      this.state.hits = s.hits; this.state.pullAgeS = s.pullAgeS === null || s.pullAgeS === undefined ? null : Math.round(s.pullAgeS);
+      this.state.hits = s.hits; this.state.subs = typeof s.subs === 'number' ? s.subs : 0; this.state.pullAgeS = s.pullAgeS === null || s.pullAgeS === undefined ? null : Math.round(s.pullAgeS);
       this.emit();
     } catch (e) { if (!isAbort(e)) this.uploadFailed(`status: ${e.message}`); }
   }

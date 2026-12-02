@@ -13,7 +13,7 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tvUiState, tvTapDecision, tvCloseDecision, tvStartDecision, tvStarted, tvStartFailed, tvStopped, tvButtons, tvPreviewWanted, BoxSplitter, takeSegments, tvLink, isSegmentStart , tvPreviewToggle , tvMp4Link, previewState, previewEvent, previewSource, PREVIEW_GRACE_MS, frameClock, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog, SEG_LOG_FIRST, maxStepSlots } from '../public/batray/tv-logic.js';
+import { tvUiState, tvTapDecision, tvCloseDecision, tvStartDecision, tvStarted, tvStartFailed, tvStopped, tvButtons, tvPreviewWanted, BoxSplitter, takeSegments, tvLink, isSegmentStart , tvPreviewToggle , tvMp4Link, previewState, previewEvent, previewSource, PREVIEW_GRACE_MS, frameClock, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog, SEG_LOG_FIRST, maxStepSlots, tvReqValid, tvReqState, tvReqDecision, tvIdleDecision, tvInfo, tvInfoValid, tvInfoDue, tvUplinkNote, tvYieldDecision, TV_IDLE_MS, TV_INFO_EVERY_MS, TV_YIELD_BYTES, TV_YIELD_MS } from '../public/batray/tv-logic.js';
 import { TvStream, REBUILD_MAX } from '../public/batray/tv.js';
 import { sleep } from '../public/batray/sync.js';
 import { Muxer, StreamTarget } from '../public/batray/mp4-muxer.js';
@@ -269,4 +269,61 @@ test('upload lines: the first five in full, then one summary per 60 segments - t
   assert.ok(lines.length > 100 && lines.length < 130, String(lines.length));
   assert.match(lines[5], /60 segments since the last line, 45 KB and \d+ ms each on average, slowest 313 ms/);
   assert.match(lines[6], /slowest 90 ms/);
+});
+
+// ---- 0.9.110: the reader makes the TV stream (owner 2026-12-02) ----
+test('a viewer request: start / stop with a short alphanumeric nonce, nothing else', () => {
+  assert.ok(tvReqValid({ act: 'start', nonce: 'abc123' }) && tvReqValid({ act: 'stop', nonce: 'Z9' }));
+  for (const bad of [null, 'start', {}, { act: 'go', nonce: 'a' }, { act: 'start' }, { act: 'start', nonce: '' }, { act: 'start', nonce: 'a b' }, { act: 'start', nonce: 'x'.repeat(33) }, { act: 'start', nonce: 5 }]) assert.equal(tvReqValid(bad), false, JSON.stringify(bad));
+});
+test('the reader decides: start when allowed and able, answer when it runs, refuse when off or without an encoder, stop only a stream a viewer started, ignore floods and junk', () => {
+  const rs = tvReqState(), v = (act) => ({ act, nonce: 'n1' });
+  assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: true, running: false, canEncode: true, now: 10000 }), { act: 'start' });
+  assert.equal(tvReqDecision(rs, { v: v('start'), allowed: true, running: true, canEncode: true, now: 11000 }).why, 'too soon', 'one request per 2 s');
+  assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: true, running: true, canEncode: true, now: 13000 }), { act: 'answer' });
+  assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: false, running: false, canEncode: true, now: 16000 }), { act: 'refuse', why: 'off' });
+  assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: true, running: false, canEncode: false, now: 19000 }), { act: 'refuse', why: 'nocodec' });
+  rs.by = 'reader';
+  assert.deepEqual(tvReqDecision(rs, { v: v('stop'), allowed: true, running: true, canEncode: true, now: 22000 }), { act: 'refuse', why: 'reader' }, 'a stream started on the reader is stopped there');
+  rs.by = 'viewer';
+  assert.deepEqual(tvReqDecision(rs, { v: v('stop'), allowed: true, running: true, canEncode: true, now: 25000 }), { act: 'stop' });
+  assert.deepEqual(tvReqDecision(rs, { v: v('stop'), allowed: true, running: false, canEncode: true, now: 28000 }), { act: 'answer' });
+  assert.equal(tvReqDecision(rs, { v: { act: 'rm' }, allowed: true, running: false, canEncode: true, now: 40000 }).act, 'ignore');
+});
+test('a stream a viewer started ends 3 min after the last TV left it (or its start); one started on the reader runs on', () => {
+  const rs = tvReqState(); rs.by = 'viewer'; rs.startedAt = 0;
+  assert.equal(tvIdleDecision(rs, { running: true, subs: 0, pullAgeS: null, now: TV_IDLE_MS - 1 }), 'keep');
+  assert.equal(tvIdleDecision(rs, { running: true, subs: 1, pullAgeS: null, now: TV_IDLE_MS + 5 }), 'keep', 'a TV on the stream');
+  assert.equal(tvIdleDecision(rs, { running: true, subs: 0, pullAgeS: 300, now: TV_IDLE_MS * 2 }), 'keep', 'the TV left 1 TV_IDLE_MS ago... not yet');
+  assert.equal(tvIdleDecision(rs, { running: true, subs: 0, pullAgeS: 300, now: TV_IDLE_MS * 2 + TV_IDLE_MS }), 'stop');
+  assert.equal(tvIdleDecision(rs, { running: true, subs: 0, pullAgeS: 30, now: TV_IDLE_MS * 9 }), 'keep', 'a playlist pull 30 s ago counts');
+  const r2 = tvReqState(); r2.by = 'reader';
+  assert.equal(tvIdleDecision(r2, { running: true, subs: 0, pullAgeS: null, now: TV_IDLE_MS * 9 }), 'keep');
+  assert.equal(tvIdleDecision(rs, { running: false, subs: 0, pullAgeS: null, now: TV_IDLE_MS * 99 }), 'keep');
+});
+test('the reader\'s TV message carries the stream id only (a viewer builds the links on its own origin), and a viewer refuses anything else', () => {
+  const st = { live: true, id: 'fakeTvId0000000000000', url: 'https://evil.example/x.m3u8', segs: 7, uploading: 3, dropped: 2, episodes: 1, error: null };
+  const i = tvInfo(st, { by: 'viewer', nonce: 'n1' });
+  assert.deepEqual(i, { on: true, id: 'fakeTvId0000000000000', by: 'viewer', segs: 7, queue: 3, dropped: 2, episodes: 1, error: '', nonce: 'n1', why: '' });
+  assert.ok(!('url' in i) && tvInfoValid(i));
+  assert.deepEqual(tvInfo(null, { why: 'off', nonce: 'n2' }).on, false);
+  assert.ok(tvInfoValid(tvInfo(null, { why: 'off' })));
+  for (const bad of [null, {}, { on: 'yes' }, { on: true }, { on: true, id: '../x' }, { on: true, id: 'a/b' }, { on: false, why: 5 }]) assert.equal(tvInfoValid(bad), false, JSON.stringify(bad));
+  assert.equal(tvLink('https://www.clearevo.com', i.id), 'https://www.clearevo.com/batray/api/tv/fakeTvId0000000000000/index.m3u8');
+});
+test('the reader repeats its TV message on a change a viewer shows, or every 30 s - not on every segment', () => {
+  const a = tvInfo({ live: true, id: 'x1', segs: 5, uploading: 0, dropped: 0 }, { by: 'reader' });
+  assert.ok(tvInfoDue(null, a, 0));
+  const last = { info: a, at: 0 };
+  assert.equal(tvInfoDue(last, { ...a, segs: 6 }, 1000), false, 'a new segment alone is not news');
+  assert.ok(tvInfoDue(last, { ...a, dropped: 1 }, 1000) && tvInfoDue(last, { ...a, queue: 2 }, 1000) && tvInfoDue(last, { ...a, on: false }, 1000));
+  assert.equal(tvInfoDue(last, { ...a, queue: 1 }, 1000), false);
+  assert.ok(tvInfoDue(last, a, TV_INFO_EVERY_MS));
+});
+test('the slow-upload note and the yield rule: the live readings first, a segment waits up to 3 s then goes', () => {
+  const T = { tvSlow: (q, d) => `slow ${q}/${d}` };
+  assert.equal(tvUplinkNote({ queue: 0, dropped: 0 }, T), ''); assert.equal(tvUplinkNote({ queue: 1, dropped: 0 }, T), '');
+  assert.equal(tvUplinkNote({ queue: 2, dropped: 0 }, T), 'slow 2/0'); assert.equal(tvUplinkNote({ queue: 0, dropped: 4 }, T), 'slow 0/4');
+  assert.equal(tvYieldDecision(0, 0), 'send'); assert.equal(tvYieldDecision(TV_YIELD_BYTES, 0), 'send');
+  assert.equal(tvYieldDecision(TV_YIELD_BYTES + 1, 0), 'wait'); assert.equal(tvYieldDecision(TV_YIELD_BYTES + 1, TV_YIELD_MS), 'drop');
 });

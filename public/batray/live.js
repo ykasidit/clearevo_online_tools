@@ -146,6 +146,7 @@ export class Publisher {
    *  onRequest gets a viewer's `hist-req` ({ from, have }) */
   constructor(opts) {
     this.log = opts.log || (() => {}); this.onState = opts.onState || (() => {}); this.onRequest = opts.onRequest || (() => {}); this.onLogRequest = opts.onLogRequest || (() => {});
+    this.onTvRequest = opts.onTvRequest || (() => {});                      // a viewer's encrypted "make the TV stream" (0.9.110)
     this.room = null; this.pubToken = null; this.keyB64 = null; this.key = null; this.link = null;
     this.sock = null; this.opening = null; this.lastWords = null; this.slots = new Map();   // pack id -> a short slot index: the relay retains per slot and never learns a pack id
     // live: our socket is up (the room fans out from it); sig: the same thing, kept for the chip; net: this device has internet
@@ -237,6 +238,15 @@ export class Publisher {
       this.state.viewers = m.viewers; this.emit();
     } else if (m.type === 'log-req') { try { this.onLogRequest(m); } catch (e) { this.log(`live: the log request hook failed: ${e && e.message ? e.message : e}`); } }   // a viewer uploading its log asks for ours (0.9.89)
     else if (m.type === 'hist-req') { try { this.onRequest(m); } catch (e) { this.log(`live: the history request hook failed: ${e && e.message ? e.message : e}`); } }           // a viewer lists the day files it has; the app answers over publish(env, m.from)
+    else if (m.type === 'req') void this.onReq(m);                          // a viewer's request, encrypted with the room key (0.9.110)
+  }
+  /** A viewer's encrypted request: only someone holding the room key can make one. */
+  async onReq(m) {
+    if (!this.key || typeof m.b !== 'string' || typeof m.from !== 'string') return;
+    let env;
+    try { env = await decrypt(this.key, unb64(m.b)); } catch { this.log('live: a viewer request could not be decrypted - ignored'); return; }
+    if (!env || env.k !== 'tv-req') return;
+    try { this.onTvRequest(env.v, m.from); } catch (e) { this.log(`live: the TV request hook failed: ${e && e.message ? e.message : e}`); }
   }
 
   get credentials() { return { room: this.room, pub: this.pubToken, key: this.keyB64, at: Date.now() }; }
@@ -410,6 +420,15 @@ export class Viewer {
   }
   /** Ask the reader for the history this device lacks (0.9.30); `have` = this device's day listing. */
   request(have) { if (!this.sock) return false; this.sock.send({ type: 'hist-req', have }); return true; }
+  /** Ask the reader for its TV stream (0.9.110): { act: 'start' | 'stop', nonce }, encrypted with the room key; the
+   *  answer is the reader's `tv` message carrying the nonce. */
+  async askTv(v) {
+    if (!this.sock || !this.key) return false;
+    const bytes = await encrypt(this.key, { k: 'tv-req', p: { id: '*', name: '*' }, t: Date.now(), v });
+    const sock = this.sock;                                                 // the socket may have gone while encrypting
+    if (!sock) return false;
+    sock.send({ type: 'req', b: b64(bytes) }); return true;
+  }
   /** Ask the reader to upload its debug log now (0.9.89); its answer is a `log-id` envelope with this nonce. */
   askLog(nonce) { if (!this.sock) return false; this.sock.send({ type: 'log-req', nonce }); return true; }
   /** The tab just came back: end a countdown now, ping a serving socket now. */

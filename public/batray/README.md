@@ -141,7 +141,33 @@ No store library or framework: the app has no build step beyond content
 hashing, and explicit `render…()` calls after each decision keep it obvious
 when the screen repaints.
 
-## 0.9.109 (2026-12-02): Show on TV from a viewer - the TV no longer stops, the first Cast tap works
+## 0.9.110 (2026-12-02): Show on TV - the reader makes the stream, the TV keeps real time, the first Cast tap works
+
+**The reader makes the TV stream** (owner 2026-12-02: the viewer's phone got warm drawing, encoding and uploading
+1080p over 5G, and its TV stopped whenever that phone left the tab; "even if I press it on a viewer, the reader does
+the job"). A viewer's Step 1 sends the reader an encrypted request (relay kind `req`: the ciphertext and the sender
+only); the reader starts its stream and tells every viewer where it is in a retained `tv` message (`tvInfo`: the stream
+id only - a viewer builds the links on its own origin). After Cast the viewer's phone can leave the tab or lock: the
+TV keeps going as long as the reader runs. On the reader the live readings go first: a TV segment waits while the
+share socket has over 32 KB queued, at most 3 s, then it is dropped (`tvYieldDecision`), at most 3 segments queue, and
+"slow upload: N waiting, M dropped" shows on the reader and the viewers. A stream a viewer started stops after 3 min
+with no TV on it (`tvIdleDecision`, the relay's `subs` / `pullAgeS`); one started on the reader runs until the reader
+stops it, and a viewer cannot stop it. The reader can switch viewer requests off (`batray_tv_viewers`, TV card); a
+reader that is switched off, has no encoder, is offline or does not answer in 20 s lets the viewer make the stream
+itself, as before, and says why. Supported: Chromecast and Google TV only (the link stays for TV browsers / VLC,
+unsupported). Tests: unit (decisions, the encrypted request over fake sockets, the yield on the real TvStream),
+browser `batray_tv_reader.mjs` (both sides over a fake relay).
+
+**Fable's review of 0.9.109** (round 1, tests in test/review/fable_r109_*): a long gap (a frozen page, one wake a
+minute) made a segment the relay refuses (over 30 s) and longer than the playlist's target - the frame clock's
+origin now moves instead (`maxStepSlots`); a rebuilt encoder started the TV's timeline at 0 again - the muxer takes a
+first timestamp as given (a marked BatRay patch, "permissive") and the frame clock goes on; a busy encoder made the
+frame loop poll every 5 ms and judged a wedge by the wall clock; three constructor fields had fallen into a comment;
+the 4 s discovery wait counted from the library's arrival, not the tap (the picker needs the tap's 5 s activation);
+the TV's states about the OLD media were taken as the answer to a new load; the Cast icon sat beside the preview, not
+on it; a throw while rebuilding the encoder ended the frame loop with the stream still "live"; a short segment the
+muxer did not cut shifted every later duration (now one fragment per key frame); the card named two delays; a slow
+cast library was asked for again every 500 ms and blamed on the Wi-Fi.
 
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 

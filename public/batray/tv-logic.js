@@ -203,3 +203,71 @@ export function previewSource(ps, canHls, now = 0, graceMs = PREVIEW_GRACE_MS) {
   if (ps.stalledAt && now - ps.stalledAt >= graceMs) return 'local';
   return 'video';
 }
+
+// ---- The reader makes the TV stream (0.9.110, owner 2026-12-02: "even if I press Show on TV on the reader or on a
+// viewer, the reader does the job" - a viewer's phone got warm drawing, encoding and uploading the video over 5G, and
+// the TV stopped whenever that phone left the tab). A viewer asks the reader over the room (encrypted like the data);
+// the reader, on power and usually on Wi-Fi, makes the one stream and tells every viewer where it is (retained, so a
+// viewer that opens later sees it). The reader can switch the asking off; a reader that cannot (no encoder, offline,
+// switched off) lets the viewer make the stream itself, as before. ----
+export const TV_REQ_MIN_MS = 2000;      // a request handled at most every 2 s (a flood from a viewer is ignored)
+export const TV_IDLE_MS = 180000;       // a stream a viewer started stops after 3 min without a TV on it
+export const TV_PULL_FRESH_S = 120;     // a TV that pulled within this counts as watching
+export const TV_ANSWER_MS = 20000;      // a viewer waits this long for the reader's answer, then makes the stream itself
+export const TV_INFO_EVERY_MS = 30000;  // the reader repeats its TV message this often while the stream runs
+export const TV_INFO_STALE_MS = 75000;  // a viewer takes an older TV message for a stream that is gone (the reader closed)
+export const TV_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** A viewer's request, after decryption: { act: 'start' | 'stop', nonce }. */
+export function tvReqValid(v) {
+  return !!v && typeof v === 'object' && (v.act === 'start' || v.act === 'stop') && typeof v.nonce === 'string' && /^[A-Za-z0-9]{1,32}$/.test(v.nonce);
+}
+/** The reader's own facts about its TV stream: who started it, when, when a TV was last on it. */
+export function tvReqState() { return { lastAt: 0, by: null, startedAt: 0, tvSeenAt: 0 }; }
+/** What the reader does with a viewer's request. act: ignore | answer (with the stream as it is) | start | stop | refuse.
+ *  inp: { v, allowed, running, canEncode, now } */
+export function tvReqDecision(rs, { v, allowed, running, canEncode, now }) {
+  if (!tvReqValid(v)) return { act: 'ignore', why: 'malformed' };
+  if (now - rs.lastAt < TV_REQ_MIN_MS) return { act: 'ignore', why: 'too soon' };
+  rs.lastAt = now;
+  if (v.act === 'start') {
+    if (running) return { act: 'answer' };
+    if (!allowed) return { act: 'refuse', why: 'off' };
+    if (!canEncode) return { act: 'refuse', why: 'nocodec' };
+    return { act: 'start' };
+  }
+  if (!running) return { act: 'answer' };
+  if (rs.by !== 'viewer') return { act: 'refuse', why: 'reader' };   // a stream started on the reader is stopped there
+  return { act: 'stop' };
+}
+/** A stream started for a viewer ends when no TV has been on it for TV_IDLE_MS (since its start, or since a TV last
+ *  was). 'stop' | 'keep'. A stream started on the reader runs until the reader stops it, as before. */
+export function tvIdleDecision(rs, { running, subs, pullAgeS, now }) {
+  if (!running || rs.by !== 'viewer') return 'keep';
+  const watched = subs > 0 || (typeof pullAgeS === 'number' && pullAgeS <= TV_PULL_FRESH_S);
+  if (watched) { rs.tvSeenAt = now; return 'keep'; }
+  return now - Math.max(rs.startedAt, rs.tvSeenAt) >= TV_IDLE_MS ? 'stop' : 'keep';
+}
+/** The reader's message about its TV stream (retained slot 'tv'). Only the stream id goes: a viewer builds the links
+ *  on its own origin from it, so a message can never point a TV anywhere else. */
+export function tvInfo(st, { by = null, nonce = '', why = '' } = {}) {
+  const on = !!(st && st.live && st.id);
+  return { on, id: on ? st.id : null, by: on ? by : null, segs: on ? st.segs : 0, queue: on ? Math.max(0, st.uploading || 0) : 0, dropped: on ? st.dropped || 0 : 0,
+    episodes: on ? st.episodes || 0 : 0, error: on && st.error ? String(st.error).slice(0, 120) : '', nonce, why };
+}
+/** A viewer's check of the reader's message: the shape, and an id that is only an id. */
+export function tvInfoValid(v) {
+  if (!v || typeof v !== 'object' || typeof v.on !== 'boolean') return false;
+  if (v.on && !(typeof v.id === 'string' && TV_ID_RE.test(v.id))) return false;
+  return ['nonce', 'why', 'error'].every((k) => v[k] === undefined || typeof v[k] === 'string');
+}
+/** The reader repeats the message when something a viewer shows changed, or every TV_INFO_EVERY_MS. */
+export function tvInfoDue(last, info, now) {
+  if (!last) return true;
+  const key = (i) => `${i.on}|${i.id}|${i.episodes}|${i.error}|${i.queue >= 2}|${i.dropped}|${i.by}`;
+  return key(last.info) !== key(info) || now - last.at >= TV_INFO_EVERY_MS;
+}
+/** The slow-uplink line under the stream (owner: "warn slow upload, how many waiting, drop the old ones"). '' when fine. */
+export function tvUplinkNote({ queue, dropped }, T) { return queue >= 2 || dropped > 0 ? T.tvSlow(queue, dropped) : ''; }
+/** Before a segment goes out on the reader: the live readings go first. 'send' | 'wait' | 'drop'. */
+export const TV_YIELD_BYTES = 32768, TV_YIELD_MS = 3000;
+export function tvYieldDecision(backlog, waitedMs) { return backlog <= TV_YIELD_BYTES ? 'send' : waitedMs >= TV_YIELD_MS ? 'drop' : 'wait'; }
