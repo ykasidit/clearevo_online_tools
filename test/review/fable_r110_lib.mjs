@@ -24,6 +24,7 @@ export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 export async function connect() {
   const targets = await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json();
   const page = targets.find((t) => t.type === 'page') || await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: 'PUT' })).json();   // an earlier test in the same Chrome may have closed the last tab
+  for (const t of targets) if (t.type === 'page' && t.id !== page.id) await fetch(`http://127.0.0.1:${CDP}/json/close/${t.id}`);   // an earlier two-tab test may have left a reader tab holding the one-reader lock
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   let id = 0; const pending = new Map(); const events = [];
   ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { const { ok, err } = pending.get(d.id); pending.delete(d.id); if (d.error) err(new Error(JSON.stringify(d.error))); else ok(d.result); } else if (d.method) events.push(d); };
