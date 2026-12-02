@@ -217,6 +217,11 @@ asked - the viewer makes the stream at once and says to reload BatRay on the rea
 cut-off" for good - its cut-off is learned when the stream draws it; a chip tap on the reader moved the TV but the
 viewers heard of it only at the 30 s repeat - a pack change is sent at once; Cast's title names the stream's pack.
 
+**Round 8** (tests in test/review/fable_r110r8_*): round 7's Cast title change read a field the viewer's stream view
+did not carry; a card closed on a viewer could still load the reader's video when folded and unfolded; a folded card
+loaded the player again at the next repaint; a failing uplink sent a `tv` message every second (the key now says
+"dropped or not", not the count).
+
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 
 - **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the

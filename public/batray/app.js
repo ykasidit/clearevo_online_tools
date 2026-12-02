@@ -2689,7 +2689,7 @@ function unloadPreview(v) { if (previewAc) { previewAc.abort(); previewAc = null
 /** The stream the TV card shows and Cast sends: this page's own, or - on a viewer - the one the reader makes. */
 function tvNow() {
   if (tv) return { ...tv.state, remote: false, by: tvReqS.by };
-  if (tvRemote && tvRemote.on) return { live: true, id: tvRemote.id, url: tvLink(location.origin, tvRemote.id), mp4Url: tvMp4Link(location.origin, tvRemote.id), segs: tvRemote.segs, bytes: 0, uploading: tvRemote.queue, dropped: tvRemote.dropped, episodes: tvRemote.episodes, error: tvRemote.error || null, pullAgeS: null, remote: true, by: tvRemote.by };
+  if (tvRemote && tvRemote.on) return { live: true, id: tvRemote.id, url: tvLink(location.origin, tvRemote.id), mp4Url: tvMp4Link(location.origin, tvRemote.id), segs: tvRemote.segs, bytes: 0, uploading: tvRemote.queue, dropped: tvRemote.dropped, episodes: tvRemote.episodes, error: tvRemote.error || null, pullAgeS: null, remote: true, by: tvRemote.by, pack: tvRemote.pack || '' };
   return null;
 }
 function renderTv() {
@@ -2705,7 +2705,7 @@ function renderTv() {
   $('tvBg').hidden = s.remote;
   $('tvIdleNote').hidden = s.by !== 'viewer';                            // the 3 min rule, where it applies (G10)                                           // the reader makes it: this tab may leave (F8)
   if (s.episodes !== previewEpisode) { previewEpisode = s.episodes; if (v.getAttribute('src')) { log('tv preview: stream revived - reloading the player'); unloadPreview(v); } }
-  if (tvPreviewWanted(s, canHls, !!v.getAttribute('src'))) startPreview(v, tvPreviewLink(s.url));
+  if ($('tvPanel').open && tvPreviewWanted(s, canHls, !!v.getAttribute('src'))) startPreview(v, tvPreviewLink(s.url));   // a folded card stays unloaded (Q3)
   renderPreview();
   if (s.remote) drawRemoteFrame();                                         // whenever the drawn picture is what the box shows (M2)
   const pull = s.pullAgeS === null || s.pullAgeS === undefined ? T.tvNotPulled : T.tvPulled(s.pullAgeS);
@@ -3267,11 +3267,11 @@ async function tellReaderStop(of) {
     renderTvButtons();
     if (d.action === 'open-panel') $('tvPanel').scrollIntoView({ block: 'start', behavior: 'smooth' });
   });
-  $('tvLocal').addEventListener('click', () => { const s = tvNow(); if (s && canPlayHls() && !tvPreviewArmed) { tvPreviewArmed = true; log('tv: the stream player asked for on this phone'); renderTv(); } });
-  $('tvPanel').querySelector('summary').addEventListener('click', () => { if (!$('tvPanel').open && tvNow()) tvPreviewArmed = true; });   // only for a stream that is on (K2)   // the person opens the card: the stream player may load (F11)
+  $('tvLocal').addEventListener('click', () => { const s = tvNow(); if (s && tvS.phase === 'on' && canPlayHls() && !tvPreviewArmed) { tvPreviewArmed = true; log('tv: the stream player asked for on this phone'); renderTv(); } });
+  $('tvPanel').querySelector('summary').addEventListener('click', () => { if (!$('tvPanel').open && tvNow() && tvS.phase === 'on') tvPreviewArmed = true; });   // only for a stream that is on (K2)   // the person opens the card: the stream player may load (F11)
   $('tvPanel').addEventListener('toggle', () => {
     const v = $('tvVideo'), open = $('tvPanel').open;
-    const d = tvPreviewToggle(open, !!tvNow(), !!v.getAttribute('src'));
+    const d = tvPreviewToggle(open, !!tvNow() && tvS.phase === 'on', !!v.getAttribute('src'));
     log(`tv: card ${open ? 'expanded' : 'collapsed'} -> ${d}`);
     if (d === 'unload') unloadPreview(v);
     else if (d === 'load') renderTv();
