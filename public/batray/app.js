@@ -3138,7 +3138,7 @@ async function tvRequest(v, from) {
   const what = `to ${v && v.act ? v.act : '?'} the TV stream`;
   if (d.act === 'ignore') { const l = reqDropLog(tvReqLog, `${what} (${d.why})`, now, 'tv'); if (l) log(l); return; }
   if (d.act === 'answer' || d.act === 'refuse') {                          // nothing changes here: a summarised line, an answer to the asker only (R2)
-    const l = reqDropLog(tvReqAnsLog, `${what} -> ${d.act}${d.why ? ` (${d.why})` : ''}`, now, 'tv'); if (l) log(l.replace(/ - ignored$/, ''));
+    const l = reqDropLog(tvReqAnsLog, `${what} -> ${d.act}${d.why ? ` (${d.why})` : ''}`, now, 'tv', 'answered', 'the stream as it is, or why not; nothing changed here'); if (l) log(l);
     await publishTv({ nonce: v.nonce, why: d.why || (d.act === 'answer' || live ? '' : 'failed') }, from || null);
     return;
   }
