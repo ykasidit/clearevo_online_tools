@@ -213,6 +213,10 @@ own chip, and the `tv` message names it so viewers draw the same one; the viewer
 while the stream player was not playing; a reader page older than 0.9.110 (its version is in every hello) is no longer
 asked - the viewer makes the stream at once and says to reload BatRay on the reader.
 
+**Round 7** (tests in test/review/fable_r110r7_*): the TV of a pack not on the reader's screen said "learning the
+cut-off" for good - its cut-off is learned when the stream draws it; a chip tap on the reader moved the TV but the
+viewers heard of it only at the 30 s repeat - a pack change is sent at once; Cast's title names the stream's pack.
+
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 
 - **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the

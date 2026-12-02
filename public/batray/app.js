@@ -2667,6 +2667,7 @@ let readerVersion = '';                                                     // a
 /** The TV picture of a pack (the shown one unless a viewer asked for another, M1). */
 const packByLabel = (label) => (label ? [...packs.values()].find((x) => x.label === label) || null : null);
 function tvModel(p = active) {
+  learnDue(p);                                                              // the streamed pack may not be the one on screen: its cut-off is learned too (P1)
   return buildTvModel({ label: p ? p.label : '', demo: !!(p && p.demo), data: p ? p.data : null, settings: p ? p.settings : null, iEmaV: p && p.iEma ? p.iEma.v : null, lastFrameAt: p ? p.lastFrameAt : null, readerAt: p ? p.readerAt : null, now: Date.now(), cutoffPct: cutFor(p).pct, cutoffV: cutFor(p).mode === 'v' ? cutFor(p).v : null, T });
 }
 const previewS = previewState(); let previewEpisode = 0;
@@ -2977,7 +2978,7 @@ async function castFlow(run, testVideo, signal) {
     if (!testVideo && !now) { log('cast: the TV stream ended while the TV list was open'); end('done', T.tvCastStreamEnded); toast(T.tvCastStreamEnded, 9000); return; }
     const info = testVideo ? new chrome.cast.media.MediaInfo(CAST_TEST_URL, 'video/mp4') : new chrome.cast.media.MediaInfo(now.mp4Url, 'video/mp4');
     info.streamType = testVideo ? chrome.cast.media.StreamType.BUFFERED : chrome.cast.media.StreamType.LIVE;
-    info.metadata = new chrome.cast.media.GenericMediaMetadata(); info.metadata.title = testVideo ? 'BatRay TV test pattern (6 s)' : `BatRay · ${shareS.name || (active ? active.label : '')}`;
+    info.metadata = new chrome.cast.media.GenericMediaMetadata(); info.metadata.title = testVideo ? 'BatRay TV test pattern (6 s)' : `BatRay · ${shareS.name || (now && now.remote && now.pack ? now.pack : active ? active.label : '')}`;
     const lreq = new chrome.cast.media.LoadRequest(info); lreq.autoplay = true;
     const load = settled(sess.loadMedia(lreq));
     r = run.stage === 'active' ? await outlive(await wait(() => load, { budget: false }), load) : await select(signal, { done: () => load });

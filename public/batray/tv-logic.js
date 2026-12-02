@@ -301,7 +301,7 @@ export function tvInfoValid(v) {
 /** The reader repeats the message when something a viewer shows changed, or every TV_INFO_EVERY_MS. */
 export function tvInfoDue(last, info, now) {
   if (!last) return true;
-  const key = (i) => `${i.on}|${i.id}|${i.segs >= 3}|${i.episodes}|${i.error}|${i.queue >= 2}|${i.dropped}|${i.by}`;   // segs >= 3: viewers stop saying "starting" at once (G6)
+  const key = (i) => `${i.on}|${i.id}|${i.segs >= 3}|${i.episodes}|${i.error}|${i.queue >= 2}|${i.dropped}|${i.by}|${i.pack}`;   // segs >= 3: viewers stop saying "starting" at once (G6)
   const el = now - last.at;
   return key(last.info) !== key(info) || el < 0 || el >= TV_INFO_EVERY_MS;
 }
