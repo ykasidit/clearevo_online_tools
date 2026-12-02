@@ -13,7 +13,7 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 
 import { Muxer, StreamTarget } from './mp4-muxer.js';
-import { BoxSplitter, takeSegments, tvLink, tvMp4Link, frameClock, frameClockRebuilt, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog, tvYieldDecision, TV_DROP_RECENT_MS } from './tv-logic.js';
+import { BoxSplitter, takeSegments, tvLink, tvMp4Link, frameClock, frameClockRebuilt, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog, tvYieldDecision, tvErrKind, TV_DROP_RECENT_MS } from './tv-logic.js';
 import { drawTvFrame } from './tv-draw.js';
 import { Channel, select, sleep, every, isAbort, abortError, deadline } from './sync.js';
 
@@ -63,7 +63,7 @@ export class TvStream {
     this.frame = 0; this.n = 0; this.tick = 0; this.fc = frameClock(); this.pendingDurs = []; this.segLog = segLogState();
     this.now = o.now || (() => performance.now());                       // the frame clock: monotonic, a hidden tab's late wakes included
     this.initSent = false; this.initBytes = null; this.reviving = false;
-    this.lastErr = null; this.errRepeat = 0;
+    this.errs = { upload: { last: null, repeat: 0 }, status: { last: null, repeat: 0 } };   // one dedupe per caller: an upload and a status error alternating must not defeat it (T1)
     this.uploadMs = o.uploadMs || UPLOAD_MS; this.queueMax = o.queueMax || QUEUE_MAX;
     this.yieldTo = o.yieldTo || null;                                    // the reader: bytes still queued on the share socket - the live readings go first (0.9.110)
     this.q = new Channel(); this.ac = new AbortController(); this.task = null; this.startTask = null; this.sendTask = null; this.stopped = false; this.dropped = 0; this.dropTimes = [];
@@ -115,7 +115,7 @@ export class TvStream {
       if (what === 'frame') this.die(`the picture stopped (${e.message})`);    // no frames: the stream must not sit "live" (F9)
     };
     this.task = this.frames(signal).catch(died('frame'));
-    void every(5000, () => this.poll(), { signal, onError: (e) => this.uploadFailed(`status: ${e.message}`) }).catch(died('status'));
+    void every(5000, () => this.poll(), { signal, onError: (e) => this.uploadFailed(`status: ${e.message}`, 'status') }).catch(died('status'));
     this.sendTask = this.sender().catch(died('upload'));                 // not on the stop signal: stop() drains it first
     return this.state.url;
   }
@@ -269,22 +269,30 @@ export class TvStream {
     this.upload('init.mp4', this.initBytes);
   }
   /** Errors are logged when they change, plus one line with the repeat count when they stop. */
-  uploadFailed(msg) {
-    this.state.error = msg;
-    if (msg === this.lastErr) { this.errRepeat++; return; }
-    this.flushRepeat(); this.lastErr = msg; this.log(`tv: upload failed: ${msg}`);
+  /** A failure, logged when its kind changes (the segment number is not part of the kind: T1b), else counted. */
+  uploadFailed(msg, who = 'upload') {
+    const kind = tvErrKind(msg), e = this.errs[who];
+    this.state.error = kind;
+    if (kind === e.last) { e.repeat++; return; }
+    this.flushRepeat(who); e.last = kind; this.log(`tv: ${who === 'status' ? 'status check' : 'upload'} failed: ${msg}`);
   }
-  uploadOk() { this.state.error = null; if (this.lastErr) { this.flushRepeat(); this.log('tv: uploads ok again'); this.lastErr = null; } }
-  flushRepeat() { if (this.errRepeat) { this.log(`tv: (that upload error repeated ${this.errRepeat} more times)`); this.errRepeat = 0; } }
+  uploadOk(who = 'upload') {
+    const e = this.errs[who];
+    if (who === 'upload') this.state.error = this.errs.status.last;
+    else if (!this.errs.upload.last) this.state.error = null;
+    if (e.last) { this.flushRepeat(who); this.log(`tv: ${who === 'status' ? 'status checks' : 'uploads'} ok again`); e.last = null; }
+  }
+  flushRepeat(who = 'upload') { const e = this.errs[who]; if (e.repeat) { this.log(`tv: (that ${who === 'status' ? 'status' : 'upload'} error repeated ${e.repeat} more times)`); e.repeat = 0; } }
   async poll() {
     if (!this.id || this.stopped) return;
     try {
       const r = await select(this.ac.signal, { s: (sg) => j(`tv/${this.id}/status?token=${this.token}`, { signal: sg }), late: (sg) => sleep(RELAY_MS, sg) });
       if (r.key === 'late') throw new Error(`no answer in ${RELAY_MS / 1000} s`);
       const s = r.value;
+      this.uploadOk('status');
       this.state.hits = s.hits; this.state.subs = typeof s.subs === 'number' ? s.subs : 0; this.state.pullAgeS = s.pullAgeS === null || s.pullAgeS === undefined ? null : Math.round(s.pullAgeS);
       this.emit();
-    } catch (e) { if (!isAbort(e)) this.uploadFailed(`status: ${e.message}`); }
+    } catch (e) { if (!isAbort(e)) this.uploadFailed(`status: ${e.message}`, 'status'); }
   }
   /** The stream cannot go on: it says so, the loops end, the uploader sends what is queued. */
   die(why) {

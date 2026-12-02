@@ -225,7 +225,7 @@ export function tvReqValid(v) {
 }
 /** The reader's own facts about its TV stream: who started it, when, when a TV was last on it. Times are a monotonic
  *  clock (performance.now) in the app; a difference below 0 (a clock that went back) counts as elapsed. */
-export const TV_REQ_BUDGET = 10, TV_REQ_WINDOW_MS = 10000, TV_REQ_SENDERS = 64;   // handled requests from all viewers per window (round 9, R2)
+export const TV_REQ_BUDGET = 10, TV_REQ_WINDOW_MS = 10000, TV_REQ_SENDERS = 64, TV_REQ_PER_VIEWER = 3;   // per viewer: 3 handled per window (T3: Start, Stop, Start is one person)   // handled requests from all viewers per window (round 9, R2)
 export function tvReqState() { return { lastAt: 0, lastAct: '', from: new Map(), win: { at: 0, n: 0 }, by: null, startNonce: '', pack: '', startedAt: 0, tvSeenAt: 0 }; }
 /** What the reader does with a viewer's request. act: ignore | answer (with the stream as it is) | wait (the stream is
  *  starting: answer when the start settles) | start | stop | refuse. Only a repeat of the same act within
@@ -238,13 +238,17 @@ export function tvReqDecision(rs, { v, allowed, running, starting = false, canEn
   // TV_REQ_BUDGET from all viewers per window; a clock that went back counts as elapsed (F12).
   const ownerStop = v.act === 'stop' && !!v.of && v.of === rs.startNonce && rs.by === 'viewer' && (running || starting);
   if (!ownerStop) {
-    const last = rs.from.get(from), el = last === undefined ? Infinity : now - last;
-    if (el >= 0 && el < TV_REQ_MIN_MS) return { act: 'ignore', why: 'too soon' };
+    let w = rs.from.get(from);
+    if (w && (now - w.at >= TV_REQ_WINDOW_MS || now < w.at)) w = null;   // a clock that went back counts as elapsed (F12)
+    if (w && w.n >= TV_REQ_PER_VIEWER) return { act: 'ignore', why: 'too soon' };
     if (now - rs.win.at >= TV_REQ_WINDOW_MS || now < rs.win.at) rs.win = { at: now, n: 0 };
     if (rs.win.n >= TV_REQ_BUDGET) return { act: 'ignore', why: 'too many' };
     rs.win.n++;
-    if (last === undefined && rs.from.size >= TV_REQ_SENDERS) for (const [k, t] of rs.from) if (now - t >= TV_REQ_MIN_MS || now < t) rs.from.delete(k);
-    rs.from.set(from, now);
+    if (!w) {
+      if (!rs.from.has(from) && rs.from.size >= TV_REQ_SENDERS) for (const [k, x] of rs.from) if (now - x.at >= TV_REQ_WINDOW_MS || now < x.at) rs.from.delete(k);
+      w = { at: now, n: 0 }; rs.from.set(from, w);
+    }
+    w.n++;
   }
   rs.lastAt = now; rs.lastAct = v.act;
   if (v.act === 'start') {
@@ -313,11 +317,13 @@ export function tvInfoValid(v) {
 /** The reader repeats the message when something a viewer shows changed, or every TV_INFO_EVERY_MS. */
 export function tvInfoDue(last, info, now) {
   if (!last) return true;
-  const key = (i) => `${i.on}|${i.id}|${i.segs >= 3}|${i.episodes}|${i.error}|${i.queue >= 2}|${i.dropped > 0}|${i.by}|${i.pack}`;   // segs >= 3: viewers stop saying "starting" at once (G6)
+  const key = (i) => `${i.on}|${i.id}|${i.segs >= 3}|${i.episodes}|${!!i.error}|${i.queue >= 2}|${i.dropped > 0}|${i.by}|${i.pack}`;   // segs >= 3: viewers stop saying "starting" at once (G6)
   const el = now - last.at;
   return key(last.info) !== key(info) || el < 0 || el >= TV_INFO_EVERY_MS;
 }
 /** The slow-uplink line under the stream (owner: "warn slow upload, how many waiting, drop the old ones"). '' when fine. */
+/** The kind of a TV upload / status failure, without the segment number (each segment is not a new error, T1b). */
+export function tvErrKind(msg) { return String(msg || '').replace(/\bseg\/\d+/g, 'seg/N').slice(0, 160); }
 export const TV_DROP_RECENT_MS = 60000;  // the card's "dropped" counts the last minute
 export function tvUplinkNote({ queue, dropped }, T) { return queue >= 2 || dropped > 0 ? T.tvSlow(queue, dropped) : ''; }
 /** Before a segment goes out on the reader: the live readings go first. 'send' | 'wait' | 'drop'. */

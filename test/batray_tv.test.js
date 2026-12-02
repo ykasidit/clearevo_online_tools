@@ -144,7 +144,7 @@ test('TvStream revives a stream the relay dropped (0.9.50, replay of the 2026-09
   status = 500; lines.length = 0;
   for (let i = 0; i < 4; i++) t.upload(`seg/${10 + i}`, new Uint8Array([1]), '&dur=1.000');
   await settle();
-  assert.equal(lines.filter((l) => /upload failed/.test(l)).length, 4, 'four different paths = four lines');
+  assert.equal(lines.filter((l) => /upload failed/.test(l)).length, 1, 'the same failure on four segments = one line (the segment number is not the kind, round 10 T1b)');
   t.uploadFailed('x'); t.uploadFailed('x'); t.uploadFailed('x'); lines.length = 0; t.uploadOk();
   assert.deepEqual(lines, ['tv: (that upload error repeated 2 more times)', 'tv: uploads ok again']);
   delete globalThis.fetch;
@@ -279,10 +279,12 @@ test('a viewer request: start / stop with a short alphanumeric nonce, nothing el
 test('the reader decides: start when allowed and able, answer when it runs, refuse when off or without an encoder, stop only a stream a viewer started, ignore floods and junk', () => {
   const rs = tvReqState(), v = (act) => ({ act, nonce: 'n1' });
   assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: true, running: false, canEncode: true, now: 10000 }), { act: 'start' });
-  assert.equal(tvReqDecision(rs, { v: v('start'), allowed: true, running: true, canEncode: true, now: 11000 }).why, 'too soon', 'one request per 2 s');
-  assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: true, running: true, canEncode: true, now: 13000 }), { act: 'answer' });
-  assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: false, running: false, canEncode: true, now: 16000 }), { act: 'refuse', why: 'off' });
-  assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: true, running: false, canEncode: false, now: 19000 }), { act: 'refuse', why: 'nocodec' });
+  assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: true, running: true, canEncode: true, now: 11000 }), { act: 'answer' });
+  assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: true, running: true, canEncode: true, now: 11500 }), { act: 'answer' });
+  assert.equal(tvReqDecision(rs, { v: v('start'), allowed: true, running: true, canEncode: true, now: 12000 }).why, 'too soon', 'three handled per viewer per 10 s');
+  assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: true, running: true, canEncode: true, now: 13000, from: 'b' }), { act: 'answer' });
+  assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: false, running: false, canEncode: true, now: 16000, from: 'c' }), { act: 'refuse', why: 'off' });
+  assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: true, running: false, canEncode: false, now: 19000, from: 'd' }), { act: 'refuse', why: 'nocodec' });
   rs.by = 'reader';
   assert.deepEqual(tvReqDecision(rs, { v: v('stop'), allowed: true, running: true, canEncode: true, now: 22000 }), { act: 'refuse', why: 'reader' }, 'a stream started on the reader is stopped there');
   rs.by = 'viewer'; rs.startNonce = 'n1';
@@ -346,7 +348,9 @@ test('round 9 (R2): handled requests are spaced per viewer whatever the act, cap
   const rs = tvReqState();
   const go = (from, act, now, extra = {}) => tvReqDecision(rs, { v: { act, nonce: `n${now}`, ...extra }, allowed: false, running: false, canEncode: true, now, from }).act;
   assert.equal(go('a', 'start', 1000), 'refuse');
-  assert.equal(go('a', 'stop', 1500), 'ignore', 'start then stop from the same viewer within 2 s, not its own start');
+  assert.equal(go('a', 'stop', 1500), 'answer', 'one person may Start, Stop, Start (round 10, T3)');
+  assert.equal(go('a', 'start', 1600), 'refuse');
+  assert.equal(go('a', 'stop', 1700), 'ignore', 'the fourth inside the window is too soon');
   assert.equal(go('b', 'stop', 1600), 'answer', 'another viewer is not held up by the first');
   let handled = 0;
   for (let i = 0; i < 60; i++) if (go(`s${i}`, i % 2 ? 'stop' : 'start', 2000 + i) !== 'ignore') handled++;

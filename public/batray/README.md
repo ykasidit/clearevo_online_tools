@@ -228,6 +228,13 @@ alternated start / stop each wrote a log line and a message to every viewer - re
 the act and capped for all viewers (the owner's own stop always goes through), and refusals and plain answers go to the
 asker only, logged as a summary.
 
+**Round 10** (tests in test/review/fable_r110r10_*, r10b_*): answered requests were logged as "ignored"; a house-rule
+gate had gone stale with round 9 (test.sh red); a network gap under a running stream logged three lines every 5 s
+(the upload and status errors alternated on one dedupe) and a relay error logged - and sent the viewers - one message
+per segment (the segment number made each a new error) - one dedupe per caller, the error kind without the segment
+number, and the `tv` message keys on "an error or not"; Start, Stop, Start from one viewer inside 2 s left the second
+Start unanswered - each viewer gets three handled requests per 10 s instead of a 2 s gap.
+
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 
 - **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the
