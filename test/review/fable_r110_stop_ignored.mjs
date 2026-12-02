@@ -29,7 +29,7 @@ let st = null;
 for (let i = 0; i < 16; i++) { await sleep(100); st = await c.evalJs(`window.__batrayTest.tvState()`); if (st && st.live) break; }   // as soon as the viewer could see it
 const t0 = Date.now();
 await sleep(600);
-await c.evalJs(`window.__req('stop', 's2')`);
+await c.evalJs(`window.__req('stop', 's2', { of: 's1' })`);   // the asker's stop names its start (round 4, H1)
 const sinceStart = Date.now() - t0;
 await sleep(3500);
 const after = await c.evalJs(`({ st: window.__batrayTest.tvState(), by: window.__batrayTest.tvReq().by })`);

@@ -72,7 +72,7 @@ check('a viewer\'s TV card: Step 1 says the reader makes it when it can, Chromec
 await evalJs(`document.getElementById('tvStart').click(); 1`); await sleep(500);
 const asked = await evalJs(`(async () => { const r = window.__wsSent.filter((m) => m.type === 'req'); return { n: r.length, keys: r[0] ? Object.keys(r[0]).sort() : [], env: r[0] ? await window.__dec(r[0].b) : null, stat: document.getElementById('tvAskNote').hidden ? '' : document.getElementById('tvAskNote').textContent, local: window.__batrayTest.tvState() }; })()`);
 check('Start on a viewer sends one encrypted request to the reader (start, a nonce, the resolution picked here) and makes nothing on this phone', asked.n === 1 && asked.keys.join() === 'b,type' && asked.env.k === 'tv-req' && asked.env.v.act === 'start' && /^[a-z0-9]{8,}$/.test(asked.env.v.nonce) && /^\d+x\d+$/.test(asked.env.v.res) && asked.local === null && /asking the reader phone/.test(asked.stat), asked);
-await evalJs(`(async () => { window.__sock(/role=view/).push({ type: 'd', slot: 'tv', b: await window.__enc({ k: 'tv', p: { id: '*', name: '*' }, t: Date.now(), v: { on: true, id: 'readerTvId000000000000', by: 'viewer', segs: 4, queue: 0, dropped: 0, episodes: 0, error: '', nonce: ${JSON.stringify(asked.env && asked.env.v.nonce)}, why: '' } }) }); return 1; })()`);
+await evalJs(`(async () => { window.__sock(/role=view/).push({ type: 'd', slot: 'tv', b: await window.__enc({ k: 'tv', p: { id: '*', name: '*' }, t: Date.now(), v: { on: true, id: 'readerTvId000000000000', by: 'viewer', segs: 4, queue: 0, dropped: 0, episodes: 0, error: '', nonce: ${JSON.stringify(asked.env && asked.env.v.nonce)}, why: '', started: true } }) }); return 1; })()`);   // the answer: this request started it
 await sleep(600);
 const on = await evalJs(`({ now: window.__batrayTest.tvNow(), local: window.__batrayTest.tvState(), stat: document.getElementById('tvStat').textContent, link: document.getElementById('tvLink').textContent, live: !document.getElementById('tvLive').hidden, step2: !document.getElementById('tvStep2').hidden, ui: window.__batrayTest.tvUiState().phase, puts: window.__tvPuts })`);
 check('the reader\'s answer: the card shows the reader\'s stream (links on this origin from its id), Step 2 and Cast, nothing encoded or uploaded here', on.now && on.now.remote && on.now.id === 'readerTvId000000000000' && on.link === `${BASE}/batray/api/tv/readerTvId000000000000/index.m3u8`.replace('127.0.0.1', '127.0.0.1') && /made by the reader phone/.test(on.stat) && on.live && on.step2 && on.ui === 'on' && on.local === null && on.puts === 0, on);
@@ -87,7 +87,7 @@ check('a TV message whose id is not an id is ignored', (await evalJs(`window.__b
 // Stop on the viewer: a stream a viewer started is stopped by the reader on request
 await evalJs(`document.getElementById('tvStop').click(); 1`); await sleep(500);
 const stop = await evalJs(`(async () => { const r = window.__wsSent.filter((m) => m.type === 'req'); return { n: r.length, env: await window.__dec(r[r.length - 1].b), ui: window.__batrayTest.tvUiState().phase, now: window.__batrayTest.tvNow() }; })()`);
-check('Stop on the viewer asks the reader to stop the stream a viewer started, and the card closes', stop.n === 2 && stop.env.v.act === 'stop' && stop.ui === 'off' && stop.now === null, stop);
+check('Stop on the viewer asks the reader to stop the stream this tab started (the stop names its start), and the card closes', stop.n === 2 && stop.env.v.act === 'stop' && stop.env.v.of === asked.env.v.nonce && stop.ui === 'off' && stop.now === null, stop);
 
 // ---- 2. a retained message: a viewer that opens later sees the running stream ----
 await send('Page.navigate', { url: `${BASE}/batray/?view=AbCdEfGhIjKlMnOpQrStUv&test&n=2#k=${KEY}` }); await sleep(2500);
@@ -134,13 +134,16 @@ await evalJs(`localStorage.removeItem(window.__batrayTest.tabKey('share_last'));
 await evalJs(`document.getElementById('shareGo').click(); 1`); await sleep(1500);
 await evalJs(helpers(`new URL(window.__batrayTest.pubLink()).hash.replace('#k=', '')`));
 const tvAnswers = `(async () => { const out = []; for (const m of window.__wsSent.filter((x) => x.type === 'd' && x.slot === 'tv')) out.push((await window.__dec(m.b)).v); return out; })()`;
-const ask = (act, nonce) => evalJs(`(async () => { window.__sock(/role=pub/).push({ type: 'req', from: 'viewer9', b: await window.__enc({ k: 'tv-req', p: { id: '*', name: '*' }, t: Date.now(), v: { act: '${act}', nonce: '${nonce}' } }) }); return 1; })()`);
+const ask = (act, nonce, of = '') => evalJs(`(async () => { window.__sock(/role=pub/).push({ type: 'req', from: 'viewer9', b: await window.__enc({ k: 'tv-req', p: { id: '*', name: '*' }, t: Date.now(), v: { act: '${act}', nonce: '${nonce}'${of ? `, of: '${of}'` : ''} } }) }); return 1; })()`);
 check('the reader\'s TV card has the setting, on by default', await evalJs(`!document.getElementById('tvViewersRow').hidden && document.getElementById('tvViewers').checked`));
 await ask('start', 'rq1'); await sleep(3500);
 let rs = await evalJs(`({ st: window.__batrayTest.tvState(), req: window.__batrayTest.tvReq(), toast: document.getElementById('toast').textContent })`);
 let ans = await evalJs(tvAnswers);
-check('a viewer\'s request starts the reader\'s stream (at most 3 segments queue, the live readings first) and the answer carries its nonce in the retained slot', rs.st && rs.st.live && rs.req.by === 'viewer' && ans.some((a) => a.nonce === 'rq1' && a.on && a.id === 'fakeTvMadeHere0000000A') && /a viewer started the TV stream on this phone/.test(rs.toast), { rs, ans });
-await sleep(2100); await ask('stop', 'rq2'); await sleep(1500);
+check('a viewer\'s request starts the reader\'s stream (at most 3 segments queue, the live readings first) and the answer carries its nonce in the retained slot', rs.st && rs.st.live && rs.req.by === 'viewer' && ans.some((a) => a.nonce === 'rq1' && a.on && a.started === true && a.id === 'fakeTvMadeHere0000000A') && /a viewer started the TV stream on this phone/.test(rs.toast), { rs, ans });
+await ask('stop', 'rqX', 'someoneElse'); await sleep(800);
+rs = await evalJs(`({ st: window.__batrayTest.tvState() })`); ans = await evalJs(tvAnswers);
+check('a stop that names another start is refused (why: other) and the stream runs on (round 4, H1)', rs.st && rs.st.live && ans.some((a) => a.nonce === 'rqX' && a.on && a.why === 'other'), { rs, ans: ans.slice(-1) });
+await sleep(2100); await ask('stop', 'rq2', 'rq1'); await sleep(1500);
 rs = await evalJs(`({ st: window.__batrayTest.tvState() })`); ans = await evalJs(tvAnswers);
 check('the viewer that asked can stop it: the reader stops and tells the room the stream is off', rs.st === null && ans.some((a) => a.nonce === 'rq2' && a.on === false), { rs, ans: ans.slice(-2) });
 await evalJs(`document.getElementById('tvViewers').click(); 1`);

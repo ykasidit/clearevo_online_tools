@@ -23,7 +23,7 @@ export const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
 export async function connect() {
   const targets = await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json();
-  const page = targets.find((t) => t.type === 'page');
+  const page = targets.find((t) => t.type === 'page') || await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: 'PUT' })).json();   // an earlier test in the same Chrome may have closed the last tab
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   let id = 0; const pending = new Map(); const events = [];
   ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { const { ok, err } = pending.get(d.id); pending.delete(d.id); if (d.error) err(new Error(JSON.stringify(d.error))); else ok(d.result); } else if (d.method) events.push(d); };
@@ -70,7 +70,7 @@ export const helpers = (key) => `(async () => {
   window.__dec = async (b) => L.decrypt(window.__key, Uint8Array.from(atob(b), (c) => c.charCodeAt(0)));
   window.__sock = (re) => [...window.__wsAll].reverse().find((x) => re.test(x.url));
   window.__tvMsg = async (v, extra = {}) => { window.__sock(/role=view/).push({ type: 'd', slot: 'tv', ...extra, b: await window.__enc({ k: 'tv', p: { id: '*', name: '*' }, t: Date.now(), v }) }); return 1; };
-  window.__req = async (act, nonce) => { window.__sock(/role=pub/).push({ type: 'req', from: 'viewer9', b: await window.__enc({ k: 'tv-req', p: { id: '*', name: '*' }, t: Date.now(), v: { act, nonce } }) }); return 1; };
+  window.__req = async (act, nonce, more = {}) => { window.__sock(/role=pub/).push({ type: 'req', from: 'viewer9', b: await window.__enc({ k: 'tv-req', p: { id: '*', name: '*' }, t: Date.now(), v: { act, nonce, ...more } }) }); return 1; };   // more: { of, res } (round 4: a stop names the start it belongs to)
   window.__tvAnswers = async () => { const out = []; for (const m of window.__wsSent.filter((x) => x.type === 'd' && x.slot === 'tv')) out.push((await window.__dec(m.b)).v); return out; };
   window.__reqs = async () => { const out = []; for (const m of window.__wsSent.filter((x) => x.type === 'req')) out.push((await window.__dec(m.b)).v); return out; };
   return 1;

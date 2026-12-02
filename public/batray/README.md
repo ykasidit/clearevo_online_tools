@@ -195,6 +195,13 @@ only 30 s later; one dropped segment said "slow upload" for the whole stream - t
 codec probe had no timeout or stop; the resolution picked on a viewer now goes with the request; a stream the reader
 ends tells the viewers why, and the 3 min rule is on the card.
 
+**Round 4** (tests in test/review/fable_r110r4_*): a viewer that joined another viewer's stream (its Start answered with
+the running stream) became its "owner" - ownership is now the reader's: the answer to the request that started a
+stream says `started`, a stop names that start's nonce (`of`), and the reader stops only for it (`why: other`
+otherwise; Cancel during an ask sends a stop for that ask only); an old retained "off" was taken for silence, not the
+reader's word; the unattended reader played its own viewer-asked stream back from the relay - nobody's preview loads
+without a tap there either; a new stream id under an open card kept the old QR and player.
+
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 
 - **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the

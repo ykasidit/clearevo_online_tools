@@ -217,14 +217,15 @@ export const TV_ANSWER_MS = 20000;      // a viewer waits this long for the read
 export const TV_INFO_EVERY_MS = 30000;  // the reader repeats its TV message this often while the stream runs
 export const TV_INFO_STALE_MS = 75000;  // a viewer takes an older TV message for a stream that is gone (the reader closed)
 export const TV_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-/** A viewer's request, after decryption: { act: 'start' | 'stop', nonce, res? } - res: the resolution the viewer picked (G9). */
+/** A viewer's request, after decryption: { act: 'start' | 'stop', nonce, res?, of? } - res: the resolution the viewer picked
+ *  (G9); of (a stop): the nonce of the start it belongs to - only the request that started a stream may stop it (H1). */
 export const TV_RES = ['1280x720', '1920x1080'];
 export function tvReqValid(v) {
-  return !!v && typeof v === 'object' && (v.act === 'start' || v.act === 'stop') && typeof v.nonce === 'string' && /^[A-Za-z0-9]{1,32}$/.test(v.nonce) && (v.res === undefined || TV_RES.includes(v.res));
+  return !!v && typeof v === 'object' && (v.act === 'start' || v.act === 'stop') && typeof v.nonce === 'string' && /^[A-Za-z0-9]{1,32}$/.test(v.nonce) && (v.res === undefined || TV_RES.includes(v.res)) && (v.of === undefined || (typeof v.of === 'string' && /^[A-Za-z0-9]{1,32}$/.test(v.of)));
 }
 /** The reader's own facts about its TV stream: who started it, when, when a TV was last on it. Times are a monotonic
  *  clock (performance.now) in the app; a difference below 0 (a clock that went back) counts as elapsed. */
-export function tvReqState() { return { lastAt: 0, lastAct: '', by: null, startedAt: 0, tvSeenAt: 0 }; }
+export function tvReqState() { return { lastAt: 0, lastAct: '', by: null, startNonce: '', startedAt: 0, tvSeenAt: 0 }; }
 /** What the reader does with a viewer's request. act: ignore | answer (with the stream as it is) | wait (the stream is
  *  starting: answer when the start settles) | start | stop | refuse. Only a repeat of the same act within
  *  TV_REQ_MIN_MS is ignored: a stop right after a start is real (0.9.110 review F6), and the relay-side budget per
@@ -243,6 +244,7 @@ export function tvReqDecision(rs, { v, allowed, running, starting = false, canEn
   }
   if (!running && !starting) return { act: 'answer' };
   if (rs.by !== 'viewer') return { act: 'refuse', why: 'reader' };   // a stream started on the reader is stopped there
+  if (!v.of || v.of !== rs.startNonce) return { act: 'refuse', why: 'other' };   // another viewer's stream: its asker stops it (H1)
   return { act: 'stop' };
 }
 /** A stream started for a viewer ends when no TV has been on it for TV_IDLE_MS (since its start, or since a TV last
@@ -275,16 +277,16 @@ export function tvAskSettled(ask, info) {
 }
 /** The reader's message about its TV stream (retained slot 'tv'). Only the stream id goes: a viewer builds the links
  *  on its own origin from it, so a message can never point a TV anywhere else. */
-export function tvInfo(st, { by = null, nonce = '', why = '' } = {}) {
+export function tvInfo(st, { by = null, nonce = '', why = '', started = false } = {}) {
   const on = !!(st && st.live && st.id);
   return { on, id: on ? st.id : null, by: on ? by : null, segs: on ? st.segs : 0, queue: on ? Math.max(0, st.uploading || 0) : 0, dropped: on ? (st.droppedRecent ?? st.dropped) || 0 : 0,
-    episodes: on ? st.episodes || 0 : 0, error: on && st.error ? String(st.error).slice(0, 120) : '', nonce, why };
+    episodes: on ? st.episodes || 0 : 0, error: on && st.error ? String(st.error).slice(0, 120) : '', nonce, why, started: on && !!started };
 }
 /** A viewer's check of the reader's message: the shape, and an id that is only an id. */
 export function tvInfoValid(v) {
   if (!v || typeof v !== 'object' || typeof v.on !== 'boolean') return false;
   if (v.on && !(typeof v.id === 'string' && TV_ID_RE.test(v.id))) return false;
-  return ['nonce', 'why', 'error'].every((k) => v[k] === undefined || typeof v[k] === 'string');
+  return ['nonce', 'why', 'error'].every((k) => v[k] === undefined || typeof v[k] === 'string') && (v.started === undefined || typeof v.started === 'boolean');
 }
 /** The reader repeats the message when something a viewer shows changed, or every TV_INFO_EVERY_MS. */
 export function tvInfoDue(last, info, now) {

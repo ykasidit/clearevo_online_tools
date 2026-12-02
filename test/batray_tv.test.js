@@ -285,8 +285,13 @@ test('the reader decides: start when allowed and able, answer when it runs, refu
   assert.deepEqual(tvReqDecision(rs, { v: v('start'), allowed: true, running: false, canEncode: false, now: 19000 }), { act: 'refuse', why: 'nocodec' });
   rs.by = 'reader';
   assert.deepEqual(tvReqDecision(rs, { v: v('stop'), allowed: true, running: true, canEncode: true, now: 22000 }), { act: 'refuse', why: 'reader' }, 'a stream started on the reader is stopped there');
-  rs.by = 'viewer';
-  assert.deepEqual(tvReqDecision(rs, { v: v('stop'), allowed: true, running: true, canEncode: true, now: 25000 }), { act: 'stop' });
+  rs.by = 'viewer'; rs.startNonce = 'n1';
+  assert.deepEqual(tvReqDecision(rs, { v: v('stop'), allowed: true, running: true, canEncode: true, now: 25000 }), { act: 'refuse', why: 'other' }, 'a stop that names no start is not the asker\'s (round 4, H1)');
+  rs.lastAct = '';
+  assert.deepEqual(tvReqDecision(rs, { v: { act: 'stop', nonce: 'n2', of: 'n9' }, allowed: true, running: true, canEncode: true, now: 25500 }), { act: 'refuse', why: 'other' }, 'another viewer\'s start');
+  rs.lastAct = '';
+  assert.deepEqual(tvReqDecision(rs, { v: { act: 'stop', nonce: 'n3', of: 'n1' }, allowed: true, running: true, canEncode: true, now: 26000 }), { act: 'stop' }, 'the start\'s own asker');
+  rs.lastAct = '';
   assert.deepEqual(tvReqDecision(rs, { v: v('stop'), allowed: true, running: false, canEncode: true, now: 28000 }), { act: 'answer' });
   assert.equal(tvReqDecision(rs, { v: { act: 'rm' }, allowed: true, running: false, canEncode: true, now: 40000 }).act, 'ignore');
 });
@@ -304,7 +309,8 @@ test('a stream a viewer started ends 3 min after the last TV left it (or its sta
 test('the reader\'s TV message carries the stream id only (a viewer builds the links on its own origin), and a viewer refuses anything else', () => {
   const st = { live: true, id: 'fakeTvId0000000000000', url: 'https://evil.example/x.m3u8', segs: 7, uploading: 3, dropped: 2, episodes: 1, error: null };
   const i = tvInfo(st, { by: 'viewer', nonce: 'n1' });
-  assert.deepEqual(i, { on: true, id: 'fakeTvId0000000000000', by: 'viewer', segs: 7, queue: 3, dropped: 2, episodes: 1, error: '', nonce: 'n1', why: '' });
+  assert.deepEqual(i, { on: true, id: 'fakeTvId0000000000000', by: 'viewer', segs: 7, queue: 3, dropped: 2, episodes: 1, error: '', nonce: 'n1', why: '', started: false });
+  assert.equal(tvInfo(st, { by: 'viewer', nonce: 'n1', started: true }).started, true, 'the answer to the request that started it says so (round 4, H1)');
   assert.ok(!('url' in i) && tvInfoValid(i));
   assert.deepEqual(tvInfo(null, { why: 'off', nonce: 'n2' }).on, false);
   assert.ok(tvInfoValid(tvInfo(null, { why: 'off' })));

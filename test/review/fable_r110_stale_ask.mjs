@@ -35,7 +35,9 @@ await c.evalJs(`window.__tvMsg({ on: false, id: null })`); await sleep(2700);   
 await c.evalJs(`document.getElementById('tvStart').click(); 1`); await sleep(3000);           // ask 2 at ~4 s; now ~7 s: ask 1's wait has ended
 const r = await c.evalJs(`(async () => ({ reqs: (await window.__reqs()).map((x) => x.act), ui: window.__batrayTest.tvUiState().phase, local: window.__batrayTest.tvState(), posts: window.__tvPosts, toast: document.getElementById('toast').textContent }))()`);
 const fell = await c.logs('/cannot make the TV stream \\(timeout\\)/');
-c.check('setup: ask 1, the stream by broadcast, Stop, ask 2', s1 === 'on' && r.reqs.join() === 'start,stop,start', { s1, reqs: r.reqs });
+// round 4 (H1): ask 1 got no answer under its nonce, so this tab never learned that it started the stream: its Stop only
+// closes the card (no stop request) - the reader stops a stream only for the request that started it.
+c.check('setup: ask 1, the stream by broadcast, Stop, ask 2', s1 === 'on' && /^start,(stop,)?start$/.test(r.reqs.join()), { s1, reqs: r.reqs });
 c.check('3 s into the second ask nothing has timed out: no local stream, no "no answer in 20 s"', r.local === null && r.posts === 0 && fell.length === 0 && r.ui === 'starting', { ui: r.ui, localStream: !!r.local, relayStreamsMade: r.posts, toast: r.toast, log: fell });
 await c.evalJs(`window.__batrayTest.stopTv('test'); 1`); await sleep(800);
 c.done('fable r110 stale-ask test');

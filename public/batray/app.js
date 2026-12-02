@@ -2672,7 +2672,7 @@ const canPlayHls = () => !!$('tvVideo').canPlayType('application/vnd.apple.mpegu
 // person asked for it on this phone (Start here, or opening the card): a viewer that tapped nothing downloads no
 // video (0.9.110 review F11). Otherwise the box shows the picture drawn on this phone.
 let tvPreviewArmed = false;
-const previewHls = () => { const s = tvNow(); return canPlayHls() && !(s && s.remote && !tvPreviewArmed); };
+const previewHls = () => canPlayHls() && tvPreviewArmed;                  // also on the reader: a stream a viewer asked for is not decoded back there unless someone taps (H3)
 /** Which picture the tvbox shows: the stream player only while it really plays, else the frame drawn here. */
 function renderPreview() {
   const src = previewSource(previewS, previewHls(), Date.now());
@@ -2697,7 +2697,7 @@ function renderTv() {
   // only (0.9.50). Cast is offered everywhere the cast library runs.
   const canHls = previewHls();
   $('tvNoPreview').hidden = canHls;
-  $('tvNoPreview').textContent = !s.remote ? T.tvNoPreview : canPlayHls() ? T.tvRemotePreview : T.tvRemoteNoHls;   // the reader's stream: nothing is encoded here (F9)
+  $('tvNoPreview').textContent = !canPlayHls() ? (s.remote ? T.tvRemoteNoHls : T.tvNoPreview) : s.remote ? T.tvRemotePreview : T.tvTapToPlay;   // the reader's stream: nothing is encoded here (F9)
   $('tvBg').hidden = s.remote;
   $('tvIdleNote').hidden = s.by !== 'viewer';                            // the 3 min rule, where it applies (G10)                                           // the reader makes it: this tab may leave (F8)
   if (s.episodes !== previewEpisode) { previewEpisode = s.episodes; if (v.getAttribute('src')) { log('tv preview: stream revived - reloading the player'); unloadPreview(v); } }
@@ -3060,7 +3060,7 @@ async function startTv(opts = {}) {
   try {
     const url = await t.start();
     if (tv !== t) return null;                                          // cancelled from the toolbar meanwhile
-    tvPreviewArmed = true; tvStarted(tvS); renderTvButtons(); castHint(T.tvCastLoads); renderTv(); syncWake();
+    tvPreviewArmed = !opts.byViewer; tvStarted(tvS); renderTvButtons(); castHint(T.tvCastLoads); renderTv(); syncWake();
     if (!opts.byViewer) toast(opts.fallback ? T.tvMadeHere(opts.fallback) : T.tvStarting, 9000);
     tvInfoLast = null; void publishTv();
     return url;
@@ -3075,7 +3075,7 @@ function cancelTv() {
   if (!tv) {
     if (tvAsk) {                                                            // the ask ends at once; the reader is told too (F6b)
       const w = endAsk(); tvStartFailed(tvS); renderTvButtons(); log('tv: cancelled while asking the reader'); toast(T.cancelled, 4000);
-      if (w.act === 'start') void tellReaderStop();
+      if (w.act === 'start') void tellReaderStop(w.nonce);
     }
     return;
   }
@@ -3102,8 +3102,11 @@ let tvInfoLast = null;                                                      // t
 let tvRemote = null;                                                        // a viewer: the reader's stream as the reader last described it, + at (arrival, monotonic), ageMs (relay age then)
 let tvAsk = null;                                                           // a viewer: the request waiting for its answer { act, nonce, got: Flag, info, cancelled }
 let tvDismissed = null;                                                     // a viewer: the reader's stream the person closed here; its repeats leave the card closed (F3)
-let tvAskedId = (() => { try { return sessionStorage.getItem('batray_tv_asked'); } catch { return null; } })();   // a viewer: the reader's stream THIS tab asked for (G2); a reload keeps it
-const setAsked = (id) => { tvAskedId = id; try { if (id) sessionStorage.setItem('batray_tv_asked', id); else sessionStorage.removeItem('batray_tv_asked'); } catch { /* private mode */ } };
+// A viewer: the reader's stream THIS tab started { id, of: the start's nonce } (G2, H1) - set only from the reader's answer
+// that this request started it (`started`), kept for the tab's life; the stop names `of`, and the reader checks it.
+let tvMine = (() => { try { const m = JSON.parse(sessionStorage.getItem('batray_tv_mine') || 'null'); return m && typeof m.id === 'string' && typeof m.of === 'string' ? m : null; } catch { return null; } })();
+const setMine = (m) => { tvMine = m; try { if (m) sessionStorage.setItem('batray_tv_mine', JSON.stringify(m)); else sessionStorage.removeItem('batray_tv_mine'); } catch { /* private mode */ } };
+let tvStartNonce = '';                                                     // a viewer: the nonce of its last start request
 const TV_ANSWER = (() => { const q = new URLSearchParams(location.search), ms = Number(q.get('tvanswerms')); return q.has('test') && ms > 0 ? ms : TV_ANSWER_MS; })();
 const tvViewersOn = () => { try { return localStorage.getItem('batray_tv_viewers') !== '0'; } catch { return true; } };
 const TV_LINK_WAIT_MS = 10000;                                              // a viewer's Start waits this long for its own socket before calling the reader offline
@@ -3126,22 +3129,24 @@ async function tvRequest(v, from) {
   if (d.act === 'ignore') { const l = reqDropLog(tvReqLog, `${what} (${d.why})`, now, 'tv'); if (l) log(l); return; }
   log(`tv: a viewer asked ${what} -> ${d.act}${d.why ? ` (${d.why})` : ''}${from ? '' : ''}`);
   let why = d.why || '';
+  let started = false;
   if (d.act === 'start') {
-    tvReqS.by = 'viewer';
-    try { if (await startTv({ byViewer: true, ...(v.res ? { res: v.res } : {}) })) toast(T.tvStartedForViewer, 9000); else why = 'cancelled'; } catch (e) { why = e && e.code === 'nocodec' ? 'nocodec' : 'failed'; }
+    tvReqS.by = 'viewer'; tvReqS.startNonce = v.nonce;
+    try { if (await startTv({ byViewer: true, ...(v.res ? { res: v.res } : {}) })) { started = true; toast(T.tvStartedForViewer, 9000); } else why = 'cancelled'; } catch (e) { why = e && e.code === 'nocodec' ? 'nocodec' : 'failed'; }
   } else if (d.act === 'wait') {                                            // the stream is starting: answer when it is up (F5)
     const t = tv;
-    try { await t.start(); } catch { /* its own start says why */ }
-    if (!(tv && tv.state.live)) why = tv === t ? 'failed' : 'cancelled';
+    let failed = false;
+    try { await t.start(); } catch { failed = true; }                          // its own start says why
+    if (!(tv && tv.state.live)) why = failed ? 'failed' : 'cancelled';
   } else if (d.act === 'stop') await stopTv('a viewer');
   if (v.act === 'start' && !why && !(tv && tv.state.live)) why = 'failed';  // a start is never answered "off" without a reason (F5)
-  await publishTv({ nonce: v.nonce, why });
+  await publishTv({ nonce: v.nonce, why, started: started && !!(tv && tv.state.live) });
 }
 /** A viewer: the reader's stream is no longer there (its "off", or no word from the reader for over a minute). said =
  *  the reader's own off message: only then is a card closed here forgotten (G1); its reason is shown (G10). */
 function remoteTvOff(why, said = null) {
   const was = tvRemote; tvRemote = null;
-  if (said) { tvDismissed = null; setAsked(null); }
+  if (said) { tvDismissed = null; setMine(null); }
   if (!was || tv) return;
   log(`tv: the reader's TV stream ended${why ? ` (${why})` : ''}`);
   tvPreviewArmed = false;
@@ -3152,11 +3157,13 @@ function remoteTvOff(why, said = null) {
 function tvInfoSeen(env) {
   const v = env.v;
   if (!tvInfoValid(v)) { log('tv: a malformed TV message from the reader - ignored'); return; }
-  const ageMs = Math.max(0, (env.ageS || 0) * 1000), stale = tvRemoteGone(ageMs, 0);
+  const ageMs = Math.max(0, (env.ageS || 0) * 1000), stale = v.on && tvRemoteGone(ageMs, 0);   // an old "off" is still the reader's word (H2)
+  if (v.on && v.started && v.nonce && v.nonce === tvStartNonce) setMine({ id: v.id, of: v.nonce });   // the answer: this tab's request started it
   const info = stale ? { ...v, on: false } : v;
   if (tvAskSettled(tvAsk, info)) { tvAsk.info = info; tvAsk.got.set(true); }   // the ask paints the card when it ends (F7)
   if (tv) return;                                                           // this phone makes its own stream: the reader's does not take over the card
   if (!info.on) { remoteTvOff(stale ? 'no word from the reader for over a minute' : info.why || '', stale ? null : info); return; }
+  if (tvRemote && tvRemote.id !== info.id) { log(`tv: the reader's TV stream is a new one (${info.id})`); tvPreviewArmed = false; unloadPreview($('tvVideo')); $('tvQr').hidden = true; }   // the old link is dead (H4)
   tvRemote = { ...info, at: performance.now(), ageMs };
   if (tvAsk || info.id === tvDismissed) return;                             // an ask in flight finishes the card; a card closed here stays closed
   if (tvS.phase !== 'on') { log(`tv: the reader's TV stream is on (${info.by || '?'})`); tvStarted(tvS); renderTvButtons(); castHint(T.tvCastLoads); }
@@ -3173,8 +3180,8 @@ async function startTvViaReader() {
   renderTvButtons(); $('tvLive').hidden = true;
   endAsk();
   const w = { act: 'start', nonce: newNonce(), got: new Flag(false), info: null, cancelled: false };
-  tvAsk = w;
-  const note = $('tvAskNote'); note.textContent = T.tvAskingReader; note.hidden = false;   // where the person can see it (G4)
+  tvAsk = w; tvStartNonce = w.nonce;
+  const note = $('tvAskNote'); note.textContent = viewer.state.live ? T.tvAskingReader : T.tvWaitingLink; note.hidden = false;   // where the person can see it (G4)
   try {
     // This phone's own socket may be reopening (back in the tab, a network blink): wait for the link before
     // calling the reader offline (G5). Cancel ends the wait (endAsk).
@@ -3183,6 +3190,7 @@ async function startTvViaReader() {
     while (!w.cancelled && !viewer.state.live && link.left() > 0) await sleep(250);
     if (w.cancelled) return null;
     if (!viewer.state.live) { if (tvAsk === w) tvAsk = null; log('tv: the reader is not online - this phone makes the TV stream'); tvStartFailed(tvS); return startTv({ local: true, fallback: 'offline' }); }
+    note.textContent = T.tvAskingReader;
     let sent = false;
     const res = $('tvRes').dataset.value;                                    // the resolution picked here goes to the reader (G9)
     try { sent = await viewer.askTv({ act: 'start', nonce: w.nonce, res }); } catch (e) { log(`tv: the request could not be sent (${e.message})`); }
@@ -3192,7 +3200,7 @@ async function startTvViaReader() {
     const a = w.info;
     if (a && a.on) {
       if (!tvRemote) tvRemote = { ...a, at: performance.now(), ageMs: 0 };
-      setAsked(a.id);                                                      // this tab asked for it: its Close may stop it (G2)
+      if (a.started && a.nonce === w.nonce) setMine({ id: a.id, of: w.nonce });   // this request started it: its Close may stop it (G2, H1)
       log(`tv: the reader makes the TV stream (${a.id})`); tvPreviewArmed = true; tvStarted(tvS); renderTvButtons(); renderTv(); castHint(T.tvCastLoads); toast(T.tvStartingReader, 9000);
       return tvNow().url;
     }
@@ -3207,25 +3215,26 @@ async function startTvViaReader() {
 async function stopTvViaReader() {
   const was = tvRemote; tvRemote = null; tvPreviewArmed = false; tvStopped(tvS); renderTvButtons(); unloadPreview($('tvVideo')); $('tvQr').hidden = true;
   if (was) tvDismissed = was.id;
-  if (was && was.by !== 'viewer') { log('tv: this stream was started on the reader - only the card here closes'); toast(T.tvReaderOwned, 8000); return; }
-  if (was && was.id !== tvAskedId) { log('tv: another viewer asked for this stream - only the card here closes'); toast(T.tvOtherOwned, 8000); return; }
+  if (was && was.by !== 'viewer') { tvRemote = was; log('tv: this stream was started on the reader - only the card here closes'); toast(T.tvReaderOwned, 8000); return; }   // still known: a Start here re-opens it at once (H1)
+  if (was && !(tvMine && tvMine.id === was.id)) { tvRemote = was; log('tv: another viewer asked for this stream - only the card here closes'); toast(T.tvOtherOwned, 8000); return; }
+  const of = tvMine ? tvMine.of : undefined;
   if (!viewer) return;
   endAsk();
   const w = { act: 'stop', nonce: newNonce(), got: new Flag(false), info: null, cancelled: false };
   tvAsk = w;
   let sent = false;
-  try { sent = await viewer.askTv({ act: 'stop', nonce: w.nonce }); } catch (e) { log(`tv: the stop request could not be sent (${e.message})`); }
+  try { sent = await viewer.askTv({ act: 'stop', nonce: w.nonce, of }); } catch (e) { log(`tv: the stop request could not be sent (${e.message})`); }
   if (sent && !w.cancelled) { log('tv: asked the reader to stop the TV stream'); await w.got.wait(true, { ms: TV_ANSWER }); }
   if (tvAsk === w) tvAsk = null;
   if (w.cancelled) return;
   const a = w.info;
-  if (a && !a.on) { setAsked(null); log('tv: the reader stopped the TV stream'); toast(T.tvStopped, 5000); return; }
+  if (a && !a.on) { setMine(null); log('tv: the reader stopped the TV stream'); toast(T.tvStopped, 5000); return; }
   log(`tv: the reader did not confirm the stop (${!sent ? 'not sent' : a ? a.why || 'still on' : 'no answer'})`); toast(T.tvStopUnconfirmed, 9000);
 }
 /** Cancel while asking: the reader is told too, so it does not make a stream for nobody (F6b). */
-async function tellReaderStop() {
+async function tellReaderStop(of) {
   if (!viewer) return;
-  try { await viewer.askTv({ act: 'stop', nonce: newNonce() }); log('tv: told the reader to stop'); } catch (e) { log(`tv: the stop request could not be sent (${e.message})`); }
+  try { if (await viewer.askTv({ act: 'stop', nonce: newNonce(), of })) log('tv: told the reader to stop (only a stream this ask started stops)'); else log('tv: the stop request could not be sent (no link)'); } catch (e) { log(`tv: the stop request could not be sent (${e.message})`); }
 }
 (function () {
   const RES_LABEL = { '1280x720': '720p', '1920x1080': '1080p' };
@@ -3243,7 +3252,7 @@ async function tellReaderStop() {
     renderTvButtons();
     if (d.action === 'open-panel') $('tvPanel').scrollIntoView({ block: 'start', behavior: 'smooth' });
   });
-  $('tvLocal').addEventListener('click', () => { const s = tvNow(); if (s && s.remote && canPlayHls() && !tvPreviewArmed) { tvPreviewArmed = true; log('tv: the stream player asked for on this phone'); renderTv(); } });
+  $('tvLocal').addEventListener('click', () => { const s = tvNow(); if (s && canPlayHls() && !tvPreviewArmed) { tvPreviewArmed = true; log('tv: the stream player asked for on this phone'); renderTv(); } });
   $('tvPanel').querySelector('summary').addEventListener('click', () => { if (!$('tvPanel').open) tvPreviewArmed = true; });   // the person opens the card: the stream player may load (F11)
   $('tvPanel').addEventListener('toggle', () => {
     const v = $('tvVideo'), open = $('tvPanel').open;
