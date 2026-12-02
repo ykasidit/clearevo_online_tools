@@ -3099,7 +3099,8 @@ async function stopTv(why = 'card') {
   tvInfoLast = null; void publishTv({ why: tvOffWhy(why) });               // viewers learn at once, and why (G10)                                      // viewers learn at once that the stream is gone
   await t.stop();
   if (!tv) { tvPreviewArmed = false; unloadPreview($('tvVideo')); $('tvQr').hidden = true; }    // unless a newer stream owns the card by now
-  syncWake(); toast(['no TV watching', 'encoder failed', 'picture stopped', 'relay dropped it'].includes(why) ? T.tvRemoteEnded(tvOffWhy(why)) : T.tvStopped, why === 'card' || why === 'toolbar' ? 5000 : 9000);   // a stream that ended itself says why (V2)
+  // a stream that ended itself says why; a viewer's own stream is not the reader's (V2, W1)
+  syncWake(); toast(['no TV watching', 'encoder failed', 'picture stopped', 'relay dropped it'].includes(why) ? (viewMode ? T.tvOwnEnded(tvOffWhy(why)) : T.tvRemoteEnded(tvOffWhy(why))) : T.tvStopped, why === 'card' || why === 'toolbar' ? 5000 : 9000);   // a stream that ended itself says why (V2)
 }
 // ---- The reader makes the TV stream (0.9.110; decisions in tv-logic.js). The reader: a viewer's request (decrypted
 // by the Publisher) starts, answers or stops its stream; its `tv` message (retained) tells every viewer where the
@@ -3236,7 +3237,7 @@ async function stopTvViaReader() {
   const was = tvRemote; tvRemote = null; tvPreviewArmed = false; tvStopped(tvS); renderTvButtons(); unloadPreview($('tvVideo')); $('tvQr').hidden = true;
   if (was) tvDismissed = was.id;
   if (was && was.by !== 'viewer') { tvRemote = was; log('tv: this stream was started on the reader - only the card here closes'); toast(T.tvReaderOwned, 8000); return; }   // still known: a Start here re-opens it at once (H1)
-  const of = tvMine && was && tvMine.id === was.id ? tvMine.of : '';        // tvMine.maybe: this tab's ask got this stream, its answer was not seen - the reader decides (K1)
+  const of = tvMine && was && tvMine.id === was.id ? tvMine.of : tvStartNonce;   // unsure (tvMine.maybe, or a reload during the answer: W2): this tab's last start - the reader decides, 'other' if not its
   if (was && !of) { tvRemote = was; log('tv: another viewer asked for this stream - only the card here closes'); toast(T.tvOtherOwned, 8000); return; }
   if (!viewer) return;
   endAsk();

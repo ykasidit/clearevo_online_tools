@@ -247,6 +247,10 @@ now goes to the asker only (the room hears the plain broadcast); a stream that e
 encoder kept failing" - the stream keeps why it died (encoder / picture / relay) and the reader and the viewers are told
 that. A hunt for other secrets (TV token, room key, pub token) in logs, uploads, cards, viewers or the relay found none.
 
+**Round 13** (tests in test/review/fable_r110r13_*): a viewer whose OWN stream died was told the reader phone's encoder
+failed - a stream made on this phone says "on this phone"; a viewer reloaded while its Start was being answered could
+never stop the stream it started - an unsure tab names its last start (kept over a reload) and the reader decides.
+
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 
 - **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the
