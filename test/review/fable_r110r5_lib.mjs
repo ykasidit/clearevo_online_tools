@@ -45,6 +45,11 @@ const TAKE = `
 
 /** The reader: the demo pack, sharing. reader.link = its share link (the viewers open it). */
 export async function openReaderTab(extra = '') {
+  // A BatRay page left by an earlier test in this Chrome may hold the one-reader lock: close them first.
+  const old = await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json();
+  let closed = 0;
+  for (const t of old) if (t.type === 'page' && t.url.includes('/batray/')) { await fetch(`http://127.0.0.1:${CDP}/json/close/${t.id}`).catch(() => {}); closed++; }
+  if (closed) await sleep(800);
   const c = await tab();
   await c.send('Page.addScriptToEvaluateOnNewDocument', { source: FAKE_RELAY + TAKE });
   await c.send('Page.navigate', { url: `${BASE}/batray/?test${extra}` }); await sleep(2500);
