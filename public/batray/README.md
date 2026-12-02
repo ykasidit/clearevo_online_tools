@@ -222,6 +222,12 @@ did not carry; a card closed on a viewer could still load the reader's video whe
 loaded the player again at the next repaint; a failing uplink sent a `tv` message every second (the key now says
 "dropped or not", not the count).
 
+**Round 9** (tests in test/review/fable_r110r9_*): while a Chromecast played the stream the card said nothing had
+fetched it (Cast plays stream.mp4, counted in `subs`, not in pulls) - it now says a TV is playing; valid requests that
+alternated start / stop each wrote a log line and a message to every viewer - requests are spaced per viewer whatever
+the act and capped for all viewers (the owner's own stop always goes through), and refusals and plain answers go to the
+asker only, logged as a summary.
+
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 
 - **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the

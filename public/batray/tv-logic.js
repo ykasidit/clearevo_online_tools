@@ -225,15 +225,27 @@ export function tvReqValid(v) {
 }
 /** The reader's own facts about its TV stream: who started it, when, when a TV was last on it. Times are a monotonic
  *  clock (performance.now) in the app; a difference below 0 (a clock that went back) counts as elapsed. */
-export function tvReqState() { return { lastAt: 0, lastAct: '', by: null, startNonce: '', pack: '', startedAt: 0, tvSeenAt: 0 }; }
+export const TV_REQ_BUDGET = 10, TV_REQ_WINDOW_MS = 10000, TV_REQ_SENDERS = 64;   // handled requests from all viewers per window (round 9, R2)
+export function tvReqState() { return { lastAt: 0, lastAct: '', from: new Map(), win: { at: 0, n: 0 }, by: null, startNonce: '', pack: '', startedAt: 0, tvSeenAt: 0 }; }
 /** What the reader does with a viewer's request. act: ignore | answer (with the stream as it is) | wait (the stream is
  *  starting: answer when the start settles) | start | stop | refuse. Only a repeat of the same act within
  *  TV_REQ_MIN_MS is ignored: a stop right after a start is real (0.9.110 review F6), and the relay-side budget per
  *  viewer (live.js) caps a flood. inp: { v, allowed, running, starting, canEncode, now } */
-export function tvReqDecision(rs, { v, allowed, running, starting = false, canEncode, now }) {
+export function tvReqDecision(rs, { v, allowed, running, starting = false, canEncode, now, from = '' }) {
   if (!tvReqValid(v)) return { act: 'ignore', why: 'malformed' };
-  const el = now - rs.lastAt;
-  if (v.act === rs.lastAct && el >= 0 && el < TV_REQ_MIN_MS) return { act: 'ignore', why: 'too soon' };
+  // A stop by the request that started the stream always goes through (F6: Stop right after Start). Anything else:
+  // one handled request per viewer per TV_REQ_MIN_MS whatever the act (R2: start/stop alternation), and at most
+  // TV_REQ_BUDGET from all viewers per window; a clock that went back counts as elapsed (F12).
+  const ownerStop = v.act === 'stop' && !!v.of && v.of === rs.startNonce && rs.by === 'viewer' && (running || starting);
+  if (!ownerStop) {
+    const last = rs.from.get(from), el = last === undefined ? Infinity : now - last;
+    if (el >= 0 && el < TV_REQ_MIN_MS) return { act: 'ignore', why: 'too soon' };
+    if (now - rs.win.at >= TV_REQ_WINDOW_MS || now < rs.win.at) rs.win = { at: now, n: 0 };
+    if (rs.win.n >= TV_REQ_BUDGET) return { act: 'ignore', why: 'too many' };
+    rs.win.n++;
+    if (last === undefined && rs.from.size >= TV_REQ_SENDERS) for (const [k, t] of rs.from) if (now - t >= TV_REQ_MIN_MS || now < t) rs.from.delete(k);
+    rs.from.set(from, now);
+  }
   rs.lastAt = now; rs.lastAct = v.act;
   if (v.act === 'start') {
     if (running) return { act: 'answer' };

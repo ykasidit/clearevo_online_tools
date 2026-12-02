@@ -256,7 +256,7 @@ export class Publisher {
   backlog() { return this.sock ? this.sock.backlog : 0; }
   /** The retain slot of an envelope: the relay keeps the newest per slot for late viewers. History chunks have none. */
   slotOf(env) {
-    if (env.k === 'hist-file' || env.k === 'log-id') return null;           // answers to one viewer are never retained
+    if (env.k === 'hist-file' || env.k === 'log-id' || env.once) return null;   // answers to one viewer are never retained
     if (!env.p || env.p.id === '*') return env.k;
     if (!this.slots.has(env.p.id)) this.slots.set(env.p.id, this.slots.size);
     return `${env.k}${this.slots.get(env.p.id)}`;

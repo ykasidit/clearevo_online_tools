@@ -2708,7 +2708,7 @@ function renderTv() {
   if ($('tvPanel').open && tvPreviewWanted(s, canHls, !!v.getAttribute('src'))) startPreview(v, tvPreviewLink(s.url));   // a folded card stays unloaded (Q3)
   renderPreview();
   if (s.remote) drawRemoteFrame();                                         // whenever the drawn picture is what the box shows (M2)
-  const pull = s.pullAgeS === null || s.pullAgeS === undefined ? T.tvNotPulled : T.tvPulled(s.pullAgeS);
+  const pull = s.subs > 0 ? T.tvPlaying(s.subs) : s.pullAgeS === null || s.pullAgeS === undefined ? T.tvNotPulled : T.tvPulled(s.pullAgeS);   // a Cast plays stream.mp4: subs, not pulls (R1)
   const slow = tvUplinkNote({ queue: s.uploading || 0, dropped: (s.droppedRecent ?? s.dropped) || 0 }, T);
   $('tvStat').textContent = (s.error ? T.tvErr(s.error) + ' · ' : '') + (s.remote ? T.tvStatReader(s.segs) : T.tvStat(s.segs, Math.round(s.bytes / 1024), pull)) + (s.segs < 3 ? ' · ' + T.tvWarming : '') + (slow ? ' · ' + slow : '');
   $('tvNet').hidden = netType() !== 'cellular';                          // Cast needs the TV to be found from here (owner 2026-12-02: on 5G)
@@ -3105,7 +3105,7 @@ async function stopTv(why = 'card') {
 // by the Publisher) starts, answers or stops its stream; its `tv` message (retained) tells every viewer where the
 // stream is. A viewer: asks, waits TV_ANSWER_MS for the answer, and makes the stream itself when the reader cannot. ----
 const tvReqS = tvReqState();
-const tvReqLog = reqGateState();                                            // ignored requests: the first few, then a count a minute (F4)
+const tvReqLog = reqGateState(), tvReqAnsLog = reqGateState();                                            // ignored requests: the first few, then a count a minute (F4)
 let tvInfoLast = null;                                                      // the reader: what it last told the viewers, and when (monotonic)
 let tvRemote = null;                                                        // a viewer: the reader's stream as the reader last described it, + at (arrival, monotonic), ageMs (relay age then)
 let tvAsk = null;                                                           // a viewer: the request waiting for its answer { act, nonce, got: Flag, info, cancelled }
@@ -3123,9 +3123,10 @@ const newNonce = () => Math.random().toString(36).slice(2, 12) + Date.now().toSt
 /** Ends the ask waiting here (Cancel, Stop, a newer ask): its wait wakes at once and does nothing more (F13). */
 function endAsk() { const w = tvAsk; tvAsk = null; if (w) { w.cancelled = true; w.got.set(true); } return w; }
 /** The reader tells the room about its stream (throttled; extra = the answer to one request). */
-async function publishTv(extra = {}) {
+async function publishTv(extra = {}, to = null) {
   if (viewMode || !publisher) return;
   const info = tvInfo(tv ? tv.state : null, { by: tvReqS.by, pack: tvReqS.pack || (active ? active.label : ''), ...extra }), now = performance.now();
+  if (to) { await publisher.publish({ k: 'tv', p: { id: '*', name: '*' }, t: Date.now(), v: info, once: true }, to); return; }   // an answer for one viewer: not retained, not broadcast (R2)
   if (!extra.nonce && !tvInfoDue(tvInfoLast, info, now)) return;
   tvInfoLast = { info, at: now };
   await publisher.publish({ k: 'tv', p: { id: '*', name: '*' }, t: Date.now(), v: info });
@@ -3133,10 +3134,15 @@ async function publishTv(extra = {}) {
 void every(TV_INFO_EVERY_MS, () => { if (tv) return publishTv(); return undefined; }, { onError: jobError('tv info') });   // repeated while it runs: a viewer takes a silent one for gone
 async function tvRequest(v, from) {
   const now = performance.now(), live = !!(tv && tv.state.live);
-  const d = tvReqDecision(tvReqS, { v, allowed: tvViewersOn(), running: live, starting: !!tv && !live, canEncode: typeof VideoEncoder !== 'undefined', now });
+  const d = tvReqDecision(tvReqS, { v, allowed: tvViewersOn(), running: live, starting: !!tv && !live, canEncode: typeof VideoEncoder !== 'undefined', now, from: from || '' });
   const what = `to ${v && v.act ? v.act : '?'} the TV stream`;
   if (d.act === 'ignore') { const l = reqDropLog(tvReqLog, `${what} (${d.why})`, now, 'tv'); if (l) log(l); return; }
-  log(`tv: a viewer asked ${what} -> ${d.act}${d.why ? ` (${d.why})` : ''}${from ? '' : ''}`);
+  if (d.act === 'answer' || d.act === 'refuse') {                          // nothing changes here: a summarised line, an answer to the asker only (R2)
+    const l = reqDropLog(tvReqAnsLog, `${what} -> ${d.act}${d.why ? ` (${d.why})` : ''}`, now, 'tv'); if (l) log(l.replace(/ - ignored$/, ''));
+    await publishTv({ nonce: v.nonce, why: d.why || (d.act === 'answer' || live ? '' : 'failed') }, from || null);
+    return;
+  }
+  log(`tv: a viewer asked ${what} -> ${d.act}${d.why ? ` (${d.why})` : ''}`);
   let why = d.why || '';
   let started = false;
   if (d.act === 'start') {
@@ -3599,7 +3605,7 @@ void every(60000, () => {
   const age = p && p.lastFrameAt ? Math.round((Date.now() - p.lastFrameAt) / 1000) : null;
   const pub = publisher ? `pub(live=${publisher.state.live} viewers=${publisher.state.viewers} sent=${publisher.state.sent} dropped=${publisher.state.dropped} sig=${publisher.state.sig})` : '';
   const vw = viewer ? `view(live=${viewer.state.live} reader=${viewer.state.reader} received=${viewer.state.received} stale=${viewer.state.stale} sig=${viewer.state.sig})` : '';
-  const tvs = tv ? `tv(segs=${tv.state.segs} kb=${Math.round(tv.state.bytes / 1024)} pull=${tv.state.pullAgeS}s err=${tv.state.error || '-'})` : '';
+  const tvs = tv ? `tv(segs=${tv.state.segs} kb=${Math.round(tv.state.bytes / 1024)} pull=${tv.state.pullAgeS}s subs=${tv.state.subs || 0} err=${tv.state.error || '-'})` : '';
   const mem = performance.memory ? ` heap=${Math.round(performance.memory.usedJSHeapSize / 1048576)}MB` : '';
   const rate = histS.hbDay === histS.day && histS.hbRows !== undefined ? `${histS.todayRows - histS.hbRows}/min` : '-'; histS.hbDay = histS.day; histS.hbRows = histS.todayRows;
   if (wakeS.wanted && document.visibilityState === 'visible' && (!wakeS.held || (wakeS.videoOn && keepVideo && keepVideo.paused))) syncWake();   // watchdog

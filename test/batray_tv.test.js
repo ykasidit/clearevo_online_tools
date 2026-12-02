@@ -287,11 +287,8 @@ test('the reader decides: start when allowed and able, answer when it runs, refu
   assert.deepEqual(tvReqDecision(rs, { v: v('stop'), allowed: true, running: true, canEncode: true, now: 22000 }), { act: 'refuse', why: 'reader' }, 'a stream started on the reader is stopped there');
   rs.by = 'viewer'; rs.startNonce = 'n1';
   assert.deepEqual(tvReqDecision(rs, { v: v('stop'), allowed: true, running: true, canEncode: true, now: 25000 }), { act: 'refuse', why: 'other' }, 'a stop that names no start is not the asker\'s (round 4, H1)');
-  rs.lastAct = '';
-  assert.deepEqual(tvReqDecision(rs, { v: { act: 'stop', nonce: 'n2', of: 'n9' }, allowed: true, running: true, canEncode: true, now: 25500 }), { act: 'refuse', why: 'other' }, 'another viewer\'s start');
-  rs.lastAct = '';
-  assert.deepEqual(tvReqDecision(rs, { v: { act: 'stop', nonce: 'n3', of: 'n1' }, allowed: true, running: true, canEncode: true, now: 26000 }), { act: 'stop' }, 'the start\'s own asker');
-  rs.lastAct = '';
+  assert.deepEqual(tvReqDecision(rs, { v: { act: 'stop', nonce: 'n2', of: 'n9' }, allowed: true, running: true, canEncode: true, now: 25500, from: 'v2' }), { act: 'refuse', why: 'other' }, 'another viewer\'s start');
+  assert.deepEqual(tvReqDecision(rs, { v: { act: 'stop', nonce: 'n3', of: 'n1' }, allowed: true, running: true, canEncode: true, now: 26000 }), { act: 'stop' }, 'the start\'s own asker, however soon');
   assert.deepEqual(tvReqDecision(rs, { v: v('stop'), allowed: true, running: false, canEncode: true, now: 28000 }), { act: 'answer' });
   assert.equal(tvReqDecision(rs, { v: { act: 'rm' }, allowed: true, running: false, canEncode: true, now: 40000 }).act, 'ignore');
 });
@@ -342,4 +339,19 @@ test('round 6: a request names the pack the viewer looks at; an older reader can
   assert.equal(tvInfo(null, { pack: 's-01' }).pack, '');
   for (const v of ['0.9.110', '0.9.111', '0.10.0', '1.0.0', '', 'junk']) assert.equal(tvReaderCanMake(v), true, v);
   for (const v of ['0.9.108', '0.9.99', '0.8.200']) assert.equal(tvReaderCanMake(v), false, v);
+});
+
+test('round 9 (R2): handled requests are spaced per viewer whatever the act, capped for all viewers, and the owner\'s stop always goes', async () => {
+  const { TV_REQ_BUDGET } = await import('../public/batray/tv-logic.js');
+  const rs = tvReqState();
+  const go = (from, act, now, extra = {}) => tvReqDecision(rs, { v: { act, nonce: `n${now}`, ...extra }, allowed: false, running: false, canEncode: true, now, from }).act;
+  assert.equal(go('a', 'start', 1000), 'refuse');
+  assert.equal(go('a', 'stop', 1500), 'ignore', 'start then stop from the same viewer within 2 s, not its own start');
+  assert.equal(go('b', 'stop', 1600), 'answer', 'another viewer is not held up by the first');
+  let handled = 0;
+  for (let i = 0; i < 60; i++) if (go(`s${i}`, i % 2 ? 'stop' : 'start', 2000 + i) !== 'ignore') handled++;
+  assert.ok(handled <= TV_REQ_BUDGET, `${handled} handled in one window`);
+  const ow = tvReqState(); ow.by = 'viewer'; ow.startNonce = 'S1';
+  assert.equal(tvReqDecision(ow, { v: { act: 'start', nonce: 'S1' }, allowed: true, running: false, canEncode: true, now: 100, from: 'x' }).act, 'start');
+  assert.equal(tvReqDecision(ow, { v: { act: 'stop', nonce: 'S2', of: 'S1' }, allowed: true, running: true, canEncode: true, now: 300, from: 'x' }).act, 'stop', 'the owner stops at once');
 });
