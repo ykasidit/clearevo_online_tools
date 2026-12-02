@@ -202,6 +202,11 @@ otherwise; Cancel during an ask sends a stop for that ask only); an old retained
 reader's word; the unattended reader played its own viewer-asked stream back from the relay - nobody's preview loads
 without a tap there either; a new stream id under an open card kept the old QR and player.
 
+**Round 5** (tests in test/review/fable_r110r5_*): the "started" answer could be lost on a socket blink and the asker
+could then not stop its own stream - a tab whose ask was settled by that stream sends its stop and the reader decides;
+a viewer that once unfolded the empty TV card got the next stream's video without a tap; a viewer that gives up after
+20 s without an answer tells the reader to stop that start (it would run for nobody).
+
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 
 - **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the

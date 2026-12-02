@@ -3106,7 +3106,8 @@ let tvDismissed = null;                                                     // a
 // that this request started it (`started`), kept for the tab's life; the stop names `of`, and the reader checks it.
 let tvMine = (() => { try { const m = JSON.parse(sessionStorage.getItem('batray_tv_mine') || 'null'); return m && typeof m.id === 'string' && typeof m.of === 'string' ? m : null; } catch { return null; } })();
 const setMine = (m) => { tvMine = m; try { if (m) sessionStorage.setItem('batray_tv_mine', JSON.stringify(m)); else sessionStorage.removeItem('batray_tv_mine'); } catch { /* private mode */ } };
-let tvStartNonce = '';                                                     // a viewer: the nonce of its last start request
+let tvStartNonce = (() => { try { return sessionStorage.getItem('batray_tv_start') || ''; } catch { return ''; } })();   // a viewer: the nonce of its last start request (kept over a reload: K1)
+const setStartNonce = (n) => { tvStartNonce = n; try { sessionStorage.setItem('batray_tv_start', n); } catch { /* private mode */ } };
 const TV_ANSWER = (() => { const q = new URLSearchParams(location.search), ms = Number(q.get('tvanswerms')); return q.has('test') && ms > 0 ? ms : TV_ANSWER_MS; })();
 const tvViewersOn = () => { try { return localStorage.getItem('batray_tv_viewers') !== '0'; } catch { return true; } };
 const TV_LINK_WAIT_MS = 10000;                                              // a viewer's Start waits this long for its own socket before calling the reader offline
@@ -3164,6 +3165,7 @@ function tvInfoSeen(env) {
   if (tv) return;                                                           // this phone makes its own stream: the reader's does not take over the card
   if (!info.on) { remoteTvOff(stale ? 'no word from the reader for over a minute' : info.why || '', stale ? null : info); return; }
   if (tvRemote && tvRemote.id !== info.id) { log(`tv: the reader's TV stream is a new one (${info.id})`); tvPreviewArmed = false; unloadPreview($('tvVideo')); $('tvQr').hidden = true; }   // the old link is dead (H4)
+  if (!tvRemote && !tvAsk) tvPreviewArmed = false;                         // a stream this page did not know: no player until a tap (K2)
   tvRemote = { ...info, at: performance.now(), ageMs };
   if (tvAsk || info.id === tvDismissed) return;                             // an ask in flight finishes the card; a card closed here stays closed
   if (tvS.phase !== 'on') { log(`tv: the reader's TV stream is on (${info.by || '?'})`); tvStarted(tvS); renderTvButtons(); castHint(T.tvCastLoads); }
@@ -3180,7 +3182,7 @@ async function startTvViaReader() {
   renderTvButtons(); $('tvLive').hidden = true;
   endAsk();
   const w = { act: 'start', nonce: newNonce(), got: new Flag(false), info: null, cancelled: false };
-  tvAsk = w; tvStartNonce = w.nonce;
+  tvAsk = w; setStartNonce(w.nonce);
   const note = $('tvAskNote'); note.textContent = viewer.state.live ? T.tvAskingReader : T.tvWaitingLink; note.hidden = false;   // where the person can see it (G4)
   try {
     // This phone's own socket may be reopening (back in the tab, a network blink): wait for the link before
@@ -3201,10 +3203,12 @@ async function startTvViaReader() {
     if (a && a.on) {
       if (!tvRemote) tvRemote = { ...a, at: performance.now(), ageMs: 0 };
       if (a.started && a.nonce === w.nonce) setMine({ id: a.id, of: w.nonce });   // this request started it: its Close may stop it (G2, H1)
+      else if (!a.nonce) setMine({ id: a.id, of: w.nonce, maybe: true });   // settled by the broadcast, the answer not seen (lost on a blink, K1): the reader decides at the stop
       log(`tv: the reader makes the TV stream (${a.id})`); tvPreviewArmed = true; tvStarted(tvS); renderTvButtons(); renderTv(); castHint(T.tvCastLoads); toast(T.tvStartingReader, 9000);
       return tvNow().url;
     }
     const why = !sent ? 'offline' : !a ? 'timeout' : a.why || 'failed';
+    if (why === 'timeout') void tellReaderStop(w.nonce);                   // a late start there would run for nobody
     log(`tv: the reader cannot make the TV stream (${why}) - this phone makes it`);
     tvStartFailed(tvS);
     return startTv({ local: true, fallback: why });
@@ -3216,8 +3220,8 @@ async function stopTvViaReader() {
   const was = tvRemote; tvRemote = null; tvPreviewArmed = false; tvStopped(tvS); renderTvButtons(); unloadPreview($('tvVideo')); $('tvQr').hidden = true;
   if (was) tvDismissed = was.id;
   if (was && was.by !== 'viewer') { tvRemote = was; log('tv: this stream was started on the reader - only the card here closes'); toast(T.tvReaderOwned, 8000); return; }   // still known: a Start here re-opens it at once (H1)
-  if (was && !(tvMine && tvMine.id === was.id)) { tvRemote = was; log('tv: another viewer asked for this stream - only the card here closes'); toast(T.tvOtherOwned, 8000); return; }
-  const of = tvMine ? tvMine.of : undefined;
+  const of = tvMine && was && tvMine.id === was.id ? tvMine.of : '';        // tvMine.maybe: this tab's ask got this stream, its answer was not seen - the reader decides (K1)
+  if (was && !of) { tvRemote = was; log('tv: another viewer asked for this stream - only the card here closes'); toast(T.tvOtherOwned, 8000); return; }
   if (!viewer) return;
   endAsk();
   const w = { act: 'stop', nonce: newNonce(), got: new Flag(false), info: null, cancelled: false };
@@ -3229,6 +3233,7 @@ async function stopTvViaReader() {
   if (w.cancelled) return;
   const a = w.info;
   if (a && !a.on) { setMine(null); log('tv: the reader stopped the TV stream'); toast(T.tvStopped, 5000); return; }
+  if (a && a.why === 'other') { tvRemote = was; log('tv: the reader says another viewer started this stream - only the card here closes'); toast(T.tvOtherOwned, 8000); return; }
   log(`tv: the reader did not confirm the stop (${!sent ? 'not sent' : a ? a.why || 'still on' : 'no answer'})`); toast(T.tvStopUnconfirmed, 9000);
 }
 /** Cancel while asking: the reader is told too, so it does not make a stream for nobody (F6b). */
@@ -3253,7 +3258,7 @@ async function tellReaderStop(of) {
     if (d.action === 'open-panel') $('tvPanel').scrollIntoView({ block: 'start', behavior: 'smooth' });
   });
   $('tvLocal').addEventListener('click', () => { const s = tvNow(); if (s && canPlayHls() && !tvPreviewArmed) { tvPreviewArmed = true; log('tv: the stream player asked for on this phone'); renderTv(); } });
-  $('tvPanel').querySelector('summary').addEventListener('click', () => { if (!$('tvPanel').open) tvPreviewArmed = true; });   // the person opens the card: the stream player may load (F11)
+  $('tvPanel').querySelector('summary').addEventListener('click', () => { if (!$('tvPanel').open && tvNow()) tvPreviewArmed = true; });   // only for a stream that is on (K2)   // the person opens the card: the stream player may load (F11)
   $('tvPanel').addEventListener('toggle', () => {
     const v = $('tvVideo'), open = $('tvPanel').open;
     const d = tvPreviewToggle(open, !!tvNow(), !!v.getAttribute('src'));

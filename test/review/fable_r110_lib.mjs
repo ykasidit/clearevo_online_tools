@@ -42,6 +42,9 @@ export async function connect() {
 }
 
 export const FAKE_RELAY = `
+  // every test reuses this tab and the fake stream ids: a test starts without a tab's TV ownership from the one before
+  // (a real stream id is new for every stream, so a real tab never meets its old one again)
+  try { if (!window.__keepTvTab) { sessionStorage.removeItem('batray_tv_mine'); sessionStorage.removeItem('batray_tv_start'); } } catch {}
   const rf = window.fetch.bind(window);
   window.__tvPuts = 0; window.__tvPosts = 0; window.__tvPostMs = 0; window.__tvDeletes = 0;
   window.fetch = async (u, i = {}) => {
