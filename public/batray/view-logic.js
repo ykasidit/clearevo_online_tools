@@ -177,7 +177,7 @@ export function cutNote(cut, T, { loading = false, days = 30, minHours = 24 } = 
 }
 
 /** The model tv-draw paints: the picture's numbers laid out for a TV. */
-export function buildTvModel({ label, demo, data: d, settings, iEmaV, lastFrameAt, now, cutoffPct, cutoffV = null, T }) {
+export function buildTvModel({ label, demo, data: d, settings, iEmaV, lastFrameAt, readerAt = null, now, cutoffPct, cutoffV = null, T }) {
   const clock = new Date(now).toTimeString().slice(0, 8);
   const base = { label: label || '', clock, brand: 'BatRay by ClearEvo.com', footer: demo ? T.demoBadge : '' };
   if (!d) return { ...base, waiting: true, waitingTxt: T.tvWaiting, updatedTxt: T.noData };
@@ -188,6 +188,6 @@ export function buildTvModel({ label, demo, data: d, settings, iEmaV, lastFrameA
   return {
     ...base, soc: d.soc === undefined ? null : d.soc, cutoffPct, battLine: f.battLine, dir: f.dir,
     powerTxt: f.powerTxt, ampsTxt: f.ampsTxt, etaTxt: e.text, etaBad: e.bad, sysLbl: f.sysLbl, chips: chipList(d, T),
-    updatedTxt: a.text, stale: a.stale,
+    updatedTxt: a.text, stale: a.stale, readingTxt: readerAt ? T.tvReading(clockMs(readerAt).slice(0, 8)) : '',   // the reader's own clock for the reading
   };
 }

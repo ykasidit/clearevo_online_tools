@@ -17,7 +17,7 @@
 // Layout mirrors the landscape flow picture: battery, flow line, load/charger,
 // status chips, with fonts sized for a screen across the room.
 // model: { label, soc, cutoffPct, battLine, dir: 'chg'|'dis'|'idle', powerTxt, ampsTxt, etaTxt,
-//          sysLbl, chips: [{ txt, cls }], updatedTxt, clock, brand, stale, waiting }
+//          sysLbl, chips: [{ txt, cls }], updatedTxt, readingTxt, clock, brand, stale, waiting }
 
 const C = { bg: '#0a1626', node: '#0d1f33', edge: '#5bb6e6', dim: '#7fb0d8', text: '#eaf4ff', muted: '#6f8aa6', line: '#26476a', chg: '#5fd39a', dis: '#ffb74d', crit: '#ff8a80', low: '#ffd24a', seg: '#12283f', segOn: '#2aa9e0', bolt: '#8fe3ff', ok: '#5fd39a', bad: '#ff8a80', warn: '#ffd24a' };
 const MONO = "'DejaVu Sans Mono', Consolas, 'Roboto Mono', monospace";
@@ -40,9 +40,13 @@ export function drawTvFrame(g, W, H, m) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.fillStyle = C.bg; g.fillRect(0, 0, W, H);
   // header
-  text(g, m.label || '', 0.04 * W, 0.07 * H, 56 * s, C.text, { weight: 700, font: SANS, align: 'left' });
-  text(g, m.clock || '', 0.96 * W, 0.06 * H, 48 * s, C.dim, { align: 'right' });
-  text(g, m.updatedTxt || '', 0.96 * W, 0.115 * H, 32 * s, m.stale ? C.low : C.muted, { align: 'right' });
+  // the clock and the reading's time sit in the middle (owner 2026-12-02: on the phone's preview the Cast icon covered
+  // the top-right corner, so the TV's time could not be held against the phone's)
+  g.font = `700 ${56 * s}px ${SANS}`;
+  const lw = g.measureText(m.label || '').width, lpx = lw > 0.3 * W ? (56 * s * 0.3 * W) / lw : 56 * s;
+  text(g, m.label || '', 0.04 * W, 0.07 * H, lpx, C.text, { weight: 700, font: SANS, align: 'left' });
+  text(g, m.clock || '', W / 2, 0.06 * H, 48 * s, C.dim);
+  text(g, [m.readingTxt, m.updatedTxt].filter(Boolean).join(' · '), W / 2, 0.115 * H, 32 * s, m.stale ? C.low : C.muted);
   if (m.waiting) { text(g, m.waitingTxt || '…', W / 2, H / 2, 64 * s, C.dim, { font: SANS }); footer(g, W, H, s, m); return; }
 
   // battery node: upright, a level that fills from the bottom (0.9.20), 20 % ticks, cut-off line

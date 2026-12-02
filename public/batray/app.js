@@ -12,7 +12,7 @@
 // more details: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
 // Source: https://github.com/ykasidit/clearevo_online_tools
 
-import { castState, onCastStateEvent, castTapDecision, castAfterDiscovery, castRequestStarted, castRequestEnded, castErrorDecision, castFlowStart, castFlowPhase, castFlowEnd, castSettle, castProgress, castButtons, castStateUi, castTapAllowed, castTvUpdate, CAST_FLOW_TIMEOUT_MS, CAST_TV_WAIT_MS } from './cast-logic.js';
+import { castState, tvLogState, tvLogDecision, onCastStateEvent, castTapDecision, castAfterDiscovery, castRequestStarted, castRequestEnded, castErrorDecision, castFlowStart, castFlowPhase, castFlowEnd, castSettle, castProgress, castButtons, castStateUi, castTapAllowed, castTvUpdate, CAST_FLOW_TIMEOUT_MS, CAST_TV_WAIT_MS } from './cast-logic.js';
 import { TONE, TONE_KEY, toneOn, toneWav, toneWanted, toneState, toneDecision, toneEvent, toneSet, toneWord } from './tone-logic.js';
 import { wakeState, wakeMode, wakeShouldRequest, wakeAcquired, wakeReleased, wakeRefused, wakeRetryDelayMs, wakeVideoWanted, wakeRequestStart } from './wake-logic.js';
 import { JkBms, decodeCellInfo, errorLabels, hex, FRAME_CELL_INFO } from './jkbms.js';
@@ -45,7 +45,7 @@ import { makeChart, drawChart } from './history-chart.js';
 import { TvStream } from './tv.js';
 import { drawTvFrame } from './tv-draw.js';
 
-export const APP_VERSION = '0.9.108';
+export const APP_VERSION = '0.9.109';
 
 // The boot trail (0.9.71): the inline script in index.html wrote stage 'html' before any module loaded; each later
 // stage is added here, so the next start can tell a page load that never finished (the owner's two blank tabs of
@@ -263,6 +263,12 @@ window.addEventListener('unhandledrejection', (e) => { const r = e.reason; log(`
 for (const level of ['error', 'warn']) { const orig = console[level].bind(console); console[level] = (...a) => { try { log(`console.${level}: ${a.map((x) => (x instanceof Error ? x.message : typeof x === 'object' ? JSON.stringify(x).slice(0, 300) : String(x))).join(' ')}`); } catch { /* */ } orig(...a); }; }
 document.addEventListener('visibilitychange', () => log(`tab ${document.visibilityState}`));
 window.addEventListener('online', () => log('network: online')); window.addEventListener('offline', () => log('network: offline'));
+/** What Chrome says this device is on: 'wifi', 'cellular', ... or '' (no Network Information API). */
+function netType() { const c = navigator.connection; return c && typeof c.type === 'string' ? c.type : ''; }
+if (navigator.connection && typeof navigator.connection.addEventListener === 'function') {
+  let lastNet = netType();                                                   // a type change is logged (the 2026-12-02 log said "cellular" only once, at the start)
+  navigator.connection.addEventListener('change', () => { const t = netType(); if (t === lastNet) return; log(`network: ${lastNet || '?'} -> ${t || '?'}`); lastNet = t; if (tv) renderTv(tv.state); });
+}
 window.addEventListener('pagehide', () => log('page hidden/unloading'));
 let lastStatusKey = '';
 let battNow = null;                    // the BatteryManager once getBattery answers (level, charging), for the reader status
@@ -2656,7 +2662,7 @@ async function startView() {
 // status bar say so while it runs.
 function tvModel() {
   const p = active;
-  return buildTvModel({ label: p ? p.label : '', demo: !!(p && p.demo), data: p ? p.data : null, settings: p ? p.settings : null, iEmaV: p && p.iEma ? p.iEma.v : null, lastFrameAt: p ? p.lastFrameAt : null, now: Date.now(), cutoffPct: cutFor(p).pct, cutoffV: cutFor(p).mode === 'v' ? cutFor(p).v : null, T });
+  return buildTvModel({ label: p ? p.label : '', demo: !!(p && p.demo), data: p ? p.data : null, settings: p ? p.settings : null, iEmaV: p && p.iEma ? p.iEma.v : null, lastFrameAt: p ? p.lastFrameAt : null, readerAt: p ? p.readerAt : null, now: Date.now(), cutoffPct: cutFor(p).pct, cutoffV: cutFor(p).mode === 'v' ? cutFor(p).v : null, T });
 }
 const previewS = previewState(); let previewEpisode = 0;
 const canPlayHls = () => !!$('tvVideo').canPlayType('application/vnd.apple.mpegurl');
@@ -2681,7 +2687,8 @@ function renderTv(s) {
   if (tvPreviewWanted(s, canHls, !!v.getAttribute('src'))) startPreview(v, s.url);
   renderPreview();
   const pull = s.pullAgeS === null || s.pullAgeS === undefined ? T.tvNotPulled : T.tvPulled(s.pullAgeS);
-  $('tvStat').textContent = (s.error ? T.tvErr(s.error) + ' · ' : '') + T.tvStat(s.segs, Math.round(s.bytes / 1024), pull) + (s.segs < 3 ? ' · ' + T.tvStarting : '');
+  $('tvStat').textContent = (s.error ? T.tvErr(s.error) + ' · ' : '') + T.tvStat(s.segs, Math.round(s.bytes / 1024), pull) + (s.segs < 3 ? ' · ' + T.tvWarming : '');
+  $('tvNet').hidden = netType() !== 'cellular';                          // Cast needs the TV to be found from here (owner 2026-12-02: on 5G)
 }
 function startPreview(v, url) {
   if (previewAc) previewAc.abort();
@@ -2784,10 +2791,13 @@ function wireCastState() {
   castPlayer = new cast.framework.RemotePlayer();
   const pc = new cast.framework.RemotePlayerController(castPlayer);
   const E = cast.framework.RemotePlayerEventType;
+  const rep = tvLogState();
   const report = (why) => {
     const sess = ctx.getCurrentSession(), ms = sess && sess.getMediaSession(), dev = sess ? sess.getCastDevice().friendlyName : '';
-    const st = castPlayer.playerState || '-', idle = ms && ms.idleReason ? ms.idleReason : '';
-    log(`cast: ${why} player=${st}${idle ? ' idle=' + idle : ''} loaded=${castPlayer.isMediaLoaded} t=${Math.round(castPlayer.currentTime || 0)}s${castPlayer.mediaInfo ? ' url=' + String(castPlayer.mediaInfo.contentId).slice(-40) : ''}`);
+    const st = castPlayer.playerState || '-', idle = ms && ms.idleReason ? ms.idleReason : '', t = Math.round(castPlayer.currentTime || 0);
+    const url = castPlayer.mediaInfo ? String(castPlayer.mediaInfo.contentId).slice(-40) : '';
+    const say = tvLogDecision(rep, { st, idle, loaded: castPlayer.isMediaLoaded, url, t });   // a line when the state changes or the TV's clock jumps back - not every second (3,798 lines on 2026-12-02)
+    if (say) log(`cast: ${say === 'restart' ? 'the TV restarted the stream - ' : ''}${why} player=${st}${idle ? ' idle=' + idle : ''} loaded=${castPlayer.isMediaLoaded} t=${t}s${url ? ' url=' + url : ''}`);
     if (castPlayer.isConnected && sess) castHint(idle === 'ERROR' ? T.tvCastTvError(dev) : T.tvCastState(dev, st));
     castTvSeen(castPlayer.playerState, idle, castPlayer.currentTime);
   };
@@ -2804,13 +2814,13 @@ let castWatch = null;
 async function watchCastMedia(sess) {
   if (castWatch) castWatch.abort();
   const ac = new AbortController(); castWatch = ac;
-  const t0 = Date.now(); let last = '', attached = false;
+  const t0 = Date.now(), seen = tvLogState(); let attached = false;
   const line = (why, alive, m) => {
     const t = (m.getEstimatedTime ? m.getEstimatedTime() : m.currentTime) || 0;
-    const txt = `player=${m.playerState || '-'}${m.idleReason ? ' idle=' + m.idleReason : ''} t=${Math.round(t)}s${alive === false ? ' alive=false' : ''}`;
     if (m.playerState) castTvSeen(m.playerState, m.idleReason, t);
-    if (why === 'poll' && txt === last) return; last = txt;
-    log(`cast: tv ${why} +${Math.round((Date.now() - t0) / 1000)}s: ${txt}`);
+    const say = tvLogDecision(seen, { st: m.playerState || '-', idle: m.idleReason || '', loaded: alive !== false, url: '', t: Math.round(t) });
+    if (!say && why !== 'status') return;                                      // 4,729 "tv update" lines on 2026-12-02: only changes now
+    log(`cast: tv ${say === 'restart' ? 'restarted the stream - ' : ''}${why} +${Math.round((Date.now() - t0) / 1000)}s: player=${m.playerState || '-'}${m.idleReason ? ' idle=' + m.idleReason : ''} t=${Math.round(t)}s${alive === false ? ' alive=false' : ''}`);
   };
   try {
     for (;;) {
@@ -2909,13 +2919,13 @@ async function castFlow(run, testVideo, signal) {
     let d = castTapDecision(castS, inp());
     if (d.action === 'wait-discovery') {
       phase('looking', T.castLooking);
-      const ms = d.ms;
-      r = await wait((s) => castFlip.wait(true, { signal: s, ms }));
+      const flipBy = deadline(d.ms);                                          // one deadline for the whole wait: wait() re-arms every 500 ms tick, and a fresh
+      r = await wait((s) => castFlip.wait(true, { signal: s, ms: flipBy.left() }));   // ms per arm never ran out - every first tap hit the 20 s timeout (2026-12-02 log)
       if (r.key === 'closed') { log(`cast: cancelled by the user (${castS.phase})`); end('cancel', T.tvCastCancelled); return; }
       if (r.key === 'timeout') { log(`cast: no TV list within ${Math.round(castFlowMs / 1000)} s (${castS.phase})`); end('timeout', T.tvCastTimeout); return; }
       d = castAfterDiscovery(castS, inp());
     }
-    log(`cast: tap -> ${d.action}${d.why ? ' (' + d.why + ')' : ''}${d.ageS !== undefined ? ' ' + d.ageS + ' s' : ''} (events=${castS.events} flipped=${castS.flipped} state=${castS.castState})`);
+    log(`cast: tap -> ${d.action}${d.why ? ' (' + d.why + ')' : ''}${d.ageS !== undefined ? ' ' + d.ageS + ' s' : ''} (events=${castS.events} flipped=${castS.flipped} state=${castS.castState} net=${netType() || '?'})`);
     if (d.action === 'pending') { end('done', T.tvCastPending); return; }
     if (d.action === 'no-devices') { end('done', T.tvCastNone); return; }
     if (d.action === 'tap-again') { end('done', d.why === 'discovery' ? T.tvCastTimeout : T.tvCastTapAgain); return; }

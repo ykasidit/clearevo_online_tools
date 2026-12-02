@@ -126,6 +126,18 @@ export default {
         assert.ok(/castRun !== null/.test(src) && /wakeTask === null/.test(src) && /reachTask === null/.test(src), 'each loop is started once through its handle');
         assert.ok(/function onTap\(/.test(src) && !/addEventListener\([^)]*async/.test(src), 'a handler that awaits goes through onTap (one run per control)');
       });
+      test('0.9.109: a wait inside the cast flow\'s sheet loop carries one deadline - its wait() re-arms every 500 ms tick, so a relative ms per arm never ran out (every first Cast tap hit the 20 s timeout, owner\'s log 2026-12-02)', () => {
+        const src = h.strip(h.read('app.js'));
+        const i = src.indexOf('async function castFlow('), k = src.indexOf('\n}\n', i), body = src.slice(i, k);
+        const bad = body.split('\n').filter((l) => /\bwait\(\(s\)\s*=>/.test(l) && /\bms\b/.test(l) && !/\.left\(\)/.test(l));
+        assert.deepEqual(bad, [], 'an arm with a relative ms inside wait()');
+        assert.ok(/castFlip\.wait\(true, \{ signal: s, ms: flipBy\.left\(\) \}\)/.test(body), 'the discovery wait counts down one deadline');
+      });
+      test('0.9.109: the TV frame loop sleeps until the next slot of the real clock and stamps frames by it (a hidden tab ran the stream at half speed, owner\'s log 2026-12-02)', () => {
+        const src = h.strip(h.read('tv.js'));
+        assert.ok(/frameStep\(this\.fc, this\.now\(\)/.test(src) && /timestamp: f\.timestampUs/.test(src), 'frames stamped by the frame clock');
+        assert.ok(!/sleep\(1000 \/ this\.fps/.test(src) && /frameDelayMs\(this\.fc/.test(src), 'the loop sleeps until the next slot, not a fixed period');
+      });
       test('alerts.js: settings strings from storage are escaped in the form (a restored settings file must not script the page - Fable review 2026-11-01)', () => {
         const src = h.strip(h.read('alerts.js'));
         assert.ok(!/value="\$\{(n|w|settings)\./.test(src), 'a settings value into markup without esc()');

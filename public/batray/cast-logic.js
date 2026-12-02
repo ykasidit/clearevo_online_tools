@@ -116,3 +116,17 @@ export function castErrorDecision(code) {
   if (/invalid_parameter/.test(c)) return 'stuck';
   return 'failed';
 }
+
+// ---- What the TV reports, logged by change (owner's viewer log 2026-12-02: 3,798 "media info change" and 4,729
+// "tv update" lines in two hours, one per second of the TV's clock, pushed the rest out of the 4,000-line log). ----
+export function tvLogState() { return { key: '', t: null }; }
+/** 'state' when the TV's player state changed (its clock aside), 'restart' when its clock went back more than 5 s with
+ *  the state unchanged (the TV began the stream again), '' when there is nothing new to say. */
+export function tvLogDecision(ls, { st, idle, loaded, url, t }) {
+  const key = `${st}|${idle || ''}|${loaded ? 1 : 0}|${url || ''}`;
+  const prevT = ls.t;
+  ls.t = Number.isFinite(t) ? t : prevT;
+  if (key !== ls.key) { ls.key = key; return 'state'; }
+  if (prevT !== null && Number.isFinite(t) && t + 5 < prevT) return 'restart';
+  return '';
+}

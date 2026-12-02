@@ -88,6 +88,57 @@ export function tvMp4Link(origin, id) { return `${origin}/batray/api/tv/${id}/st
 /** Segment boundary rule: frame k starts a new segment (key frame) every segS seconds. */
 export function isSegmentStart(frame, fps, segS) { return frame % Math.max(1, Math.round(fps * segS)) === 0; }
 
+// ---- The frame clock (owner's viewer log 2026-12-02: the TV stopped each time the phone came back to the tab). A
+// hidden tab's timers fire on whole seconds, so "sleep 1 s after each frame" became one frame every 2 s while the
+// page was in the background, each still stamped as 1 s: the stream ran at half speed, the TV's player drained its
+// buffer within ~10 s and restarted at t=0. Now a frame's time is the real time since the stream (or its encoder)
+// began, on the slot grid of 1 / fps: a late wake skips slots and the previous frame simply lasts longer, so the
+// TV always gets as many seconds of video as went by. The loop sleeps until the next slot, not a fixed period. ----
+/** One per encoder: t0 is set by the first frame. */
+export function frameClock() { return { t0: null, last: -1, keyAt: 0, skipped: 0, lateRun: 0 }; }
+/** The frame for this moment, or null when this slot already has one (an early wake).
+ *  Returns { slot, key, timestampUs, closedS: the segment that ends here (s) or null, skipped: slots missed now }. */
+export function frameStep(fc, nowMs, fps, segS) {
+  if (fc.t0 === null) fc.t0 = nowMs;
+  const slot = Math.max(0, Math.floor(((nowMs - fc.t0) * fps) / 1000 + 1e-9));
+  if (slot <= fc.last) return null;
+  const per = Math.max(1, Math.round(fps * segS));
+  const key = fc.last < 0 || Math.floor(slot / per) !== Math.floor(fc.last / per);
+  const skipped = fc.last < 0 ? 0 : slot - fc.last - 1;
+  let closedS = null;
+  if (key && fc.last >= 0) { closedS = (slot - fc.keyAt) / fps; fc.keyAt = slot; }
+  fc.last = slot; fc.skipped += skipped;
+  return { slot, key, timestampUs: Math.round((slot * 1e6) / fps), closedS, skipped };
+}
+/** What the open segment lasts so far (the last one, at a stop). */
+export function openSegmentS(fc, fps) { return fc.last < 0 ? 0 : (fc.last + 1 - fc.keyAt) / fps; }
+/** How long to sleep until the next slot (0 before the first frame). */
+export function frameDelayMs(fc, nowMs, fps) { return fc.t0 === null ? 0 : Math.max(0, fc.t0 + ((fc.last + 1) * 1000) / fps - nowMs); }
+/** One log line when frames start coming late (a hidden tab) and one when they are on time again, with the count:
+ *  never a line per frame. Returns the line or ''. */
+export function lateLine(fc, skipped) {
+  if (skipped > 0) { fc.lateRun += skipped; return fc.lateRun === skipped ? `tv: frames are coming late (the tab is in the background?) - each frame lasts longer, the TV keeps real time` : ''; }
+  if (fc.lateRun === 0) return '';
+  const n = fc.lateRun; fc.lateRun = 0;
+  return `tv: frames on time again (${n} late slot${n === 1 ? '' : 's'} meanwhile)`;
+}
+
+// ---- Upload lines: the first few in full, then one summary a minute (the 2026-12-02 viewer log had 6,172 "tv:
+// seg/N" lines in two hours, which pushed everything else out of the 4,000-line log). ----
+export const SEG_LOG_FIRST = 5, SEG_LOG_EVERY = 60;
+export function segLogState() { return { n: 0, kb: 0, ms: 0, max: 0, since: 0 }; }
+/** One uploaded segment; returns the line to log or ''. */
+export function segLog(sl, path, bytes, ms) {
+  sl.n++;
+  const kb = bytes / 1024;
+  if (sl.n <= SEG_LOG_FIRST) return `tv: ${path} ${Math.round(kb)} KB in ${ms} ms`;
+  sl.since++; sl.kb += kb; sl.ms += ms; sl.max = Math.max(sl.max, ms);
+  if (sl.since < SEG_LOG_EVERY) return '';
+  const line = `tv: ${path} - ${sl.since} segments since the last line, ${Math.round(sl.kb / sl.since)} KB and ${Math.round(sl.ms / sl.since)} ms each on average, slowest ${sl.max} ms`;
+  sl.since = 0; sl.kb = 0; sl.ms = 0; sl.max = 0;
+  return line;
+}
+
 // ---- Show on TV UI state (house rule 2026-09-20): the toolbar button is
 // sunk while the stream runs; pressing it again, or Close on the card, stops
 // the stream (with a toast); the card's own buttons follow the same object. ----

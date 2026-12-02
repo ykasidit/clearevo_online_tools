@@ -13,7 +13,7 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { castState, onCastStateEvent, discoveryKnown, castTapDecision, castAfterDiscovery, castRequestStarted, castRequestEnded, castErrorDecision, CAST_DISCOVERY_WAIT_MS, CAST_FLOW_TIMEOUT_MS, castFlowStart, castFlowPhase, castFlowEnd, castProgress, castButtons, castStateUi, castTapAllowed, CAST_FLIP_WAIT_MS, castSettle, castPhaseBudgetMs, castTvUpdate, CAST_TV_WAIT_MS } from '../public/batray/cast-logic.js';
+import { castState, onCastStateEvent, discoveryKnown, castTapDecision, castAfterDiscovery, castRequestStarted, castRequestEnded, castErrorDecision, CAST_DISCOVERY_WAIT_MS, CAST_FLOW_TIMEOUT_MS, castFlowStart, castFlowPhase, castFlowEnd, castProgress, castButtons, castStateUi, castTapAllowed, CAST_FLIP_WAIT_MS, castSettle, castPhaseBudgetMs, castTvUpdate, CAST_TV_WAIT_MS, tvLogState, tvLogDecision } from '../public/batray/cast-logic.js';
 
 test('new phone: the loading tap waits for discovery; the flip 6 s in is past the tap, so it asks for another; the next tap requests once; a third tap while pending does not', () => {
   const cs = castState(); const t0 = 1000;
@@ -142,4 +142,19 @@ test('the TV wait (owner 2026-09-28, "waits the full minute, clean cancel, not d
   assert.deepEqual(castProgress(cs, t(160)), { pct: 100, leftS: 0, timedOut: true }, 'a minute without a player');
   assert.equal(castTvUpdate(cs, 'IDLE', 'ERROR'), 'error');
   castSettle(cs, 'nomedia'); assert.equal(castStateUi(cs), 'hint'); assert.equal(cs.phase, 'nomedia');
+});
+
+// owner's viewer log 2026-12-02: one line per second of the TV's clock (3,798 + 4,729 lines in two hours)
+test('TV log lines: only a changed player state, or the TV starting the stream again (its clock jumps back)', () => {
+  const ls = tvLogState(), say = (st, t, o = {}) => tvLogDecision(ls, { st, idle: '', loaded: true, url: 'u', t, ...o });
+  assert.equal(say('BUFFERING', 0), 'state');
+  assert.equal(say('PLAYING', 0), 'state');
+  for (let t = 1; t < 60; t++) assert.equal(say('PLAYING', t), '', `second ${t}`);
+  assert.equal(say('PLAYING', 1), 'restart', 'the clock went back 58 s with the state unchanged');
+  assert.equal(say('PLAYING', 2), '');
+  assert.equal(say('PLAYING', 0), '', 'a jitter of 2 s is not a restart');
+  assert.equal(say('IDLE', 0, { idle: 'INTERRUPTED', loaded: false }), 'state');
+  assert.equal(say('IDLE', 0, { idle: 'INTERRUPTED', loaded: false }), '');
+  assert.equal(say('IDLE', Number.NaN, { idle: 'INTERRUPTED', loaded: false }), '', 'no clock: nothing new');
+  assert.equal(say('PLAYING', 1475, { url: 'v' }), 'state', 'a new url is a change');
 });

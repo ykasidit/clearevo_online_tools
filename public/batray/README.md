@@ -141,6 +141,37 @@ No store library or framework: the app has no build step beyond content
 hashing, and explicit `render…()` calls after each decision keep it obvious
 when the screen repaints.
 
+## 0.9.109 (2026-12-02): Show on TV from a viewer - the TV no longer stops, the first Cast tap works
+
+From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
+
+- **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the
+  frame loop ("sleep 1 s after each frame") made one frame every 2 s in the background, each still stamped as 1 s:
+  the stream ran at half speed, the TV's player drained its buffer 9-14 s after the hide and started again at t=0,
+  which is what the owner saw on coming back. Frames are now stamped by the real clock (`frameStep` in
+  tv-logic.js: the slot of 1 / fps since the encoder began; a late wake skips slots and the previous frame lasts
+  longer) and the loop sleeps until the next slot. The TV always gets as many seconds of video as went by. One log
+  line when frames start coming late, one when they are on time again.
+- **The first Cast tap always ended in "no TV list within 20 s".** The flow waits up to 4 s for the library's TV
+  availability to flip, then asks for the picker anyway (0.9.46). Since 0.9.85 that wait ran inside the sheet's
+  500 ms loop, which re-armed it with a fresh 4 s on every tick, so it never ran out. It now counts down one
+  `deadline()`; a browser check taps once with a library that never flips and gets the picker at about 4 s
+  (0.9.108 fails it). A gate in rules/batray.mjs refuses a relative `ms` inside the loop's arms.
+- **The words.** Starting the stream said "the first picture reaches the TV after a few seconds" and "showing on
+  TV" although nothing was cast yet. The panel now has Step 1 (start the TV stream, any network) and Step 2 (Cast,
+  or the link in a TV browser / VLC); the toast says step 1 of 2 is done. On mobile data the panel says Cast usually
+  finds TVs only on the TV's Wi-Fi (the owner's cast did start with Chrome reporting `cellular` at page start; the
+  log now records every network type change and the type at each Cast tap). A line says to keep the tab in front:
+  Chrome pauses a background page about a minute after it is left (that viewer froze 61 s after a hide), and then
+  the TV stops.
+- **The TV picture's header.** The clock (this phone's time when the frame was drawn) and "reading at HH:MM:SS"
+  (the reader's clock for the reading) sit in the middle; the Cast icon on the preview covered the top-right
+  corner where the clock was.
+- **The log.** Two hours of casting wrote 6,172 "tv: seg/N" lines, 4,729 "tv update" and 3,798 "media info change"
+  lines, which pushed everything else out of the 4,000-line log. Segment uploads: the first five, then one summary
+  per 60 (`segLog`); the TV's player: a line when its state changes or its clock jumps back (`tvLogDecision`, a
+  "restarted the stream" line).
+
 ## 0.9.108 (2026-12-01): the time-to-go line fits the picture
 
 The owner set a 44 V cut-off on the n11 viewer; on his phone the line under the current read "go: learning where 44.0 V

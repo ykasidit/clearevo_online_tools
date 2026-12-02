@@ -126,13 +126,13 @@ check('after the relay dropped the stream, init.mp4 goes again on the same id an
 // Cast: a fake of Google's cast library that behaves like the Android sender
 // read on 2026-09-20 - availability goes NOT_CONNECTED -> NO_DEVICES -> NOT_CONNECTED
 // after init, a picker request can hang, and the receiver reports player states.
-await evalJs(`
+const CAST_STUB = `
   window.__castLoads = []; window.__castReq = 0; window.__castScript = 0; window.__castNoSession = true; window.__castHang = false; window.__castMedia = null;
   const dev = { friendlyName: 'Living room TV' };
   const sess = { getCastDevice: () => dev, getMediaSession: () => window.__castMedia, addMessageListener: (ns, f) => { window.__castMsgNs = ns; }, loadMedia: async (req) => { window.__castLoads.push({ url: req.media.contentId, type: req.media.contentType, stream: req.media.streamType, seg: req.media.hlsSegmentFormat, vseg: req.media.hlsVideoSegmentFormat, autoplay: req.autoplay, title: req.media.metadata && req.media.metadata.title }); } };
   const listeners = {};
   const ctx = { opts: null, state: 'NOT_CONNECTED',
-    setOptions(o) { this.opts = o; setTimeout(() => ctx.emit('NOT_CONNECTED'), 0); setTimeout(() => ctx.emit('NO_DEVICES_AVAILABLE'), 300); setTimeout(() => ctx.emit('NOT_CONNECTED'), 400); },
+    setOptions(o) { this.opts = o; if (window.__castNoFlip) return; setTimeout(() => ctx.emit('NOT_CONNECTED'), 0); setTimeout(() => ctx.emit('NO_DEVICES_AVAILABLE'), 300); setTimeout(() => ctx.emit('NOT_CONNECTED'), 400); },
     addEventListener(t, f) { (listeners[t] = listeners[t] || []).push(f); },
     emit(st) { this.state = st; for (const f of listeners.CAST_STATE_CHANGED || []) f({ castState: st }); },
     getCastState() { return this.state; },
@@ -147,7 +147,8 @@ await evalJs(`
   // first-load path: the page appends Google's script tag; the fake stands in for it (nothing is fetched)
   const realAppend = document.head.appendChild.bind(document.head);
   document.head.appendChild = (el) => { if (el.tagName === 'SCRIPT' && /gstatic/.test(el.src)) { window.__castScript++; setTimeout(() => { window.cast = { framework: fw }; window.__onGCastApiAvailable(true); }, 50); return el; } return realAppend(el); };
-  1`);
+  1`;
+await evalJs(CAST_STUB);
 // A: the tap that loads the library waits for discovery to flip, then opens the picker and loads the playlist.
 // From the tap on, a progress sheet says what is happening (owner 2026-09-26), both Cast buttons are greyed with
 // the wait icon, and a second tap is impossible - the stub flips availability 300-400 ms after init, so at 150 ms
@@ -261,6 +262,29 @@ const png = await evalJs(`window.__batrayTest.tvFrame(1920, 1080)`);
 const out = process.env.TV_FRAME_PNG || join(dir, 'tv_frame_1080.png');
 writeFileSync(out, Buffer.from(png.split(',')[1], 'base64'));
 check('a 1080p TV frame renders (saved to ' + out + ')', png.length > 20000, png.length);
+
+// D (owner's log 2026-12-02): the first Cast tap of a page load, with a library whose TV availability never flips
+// (the phone said NOT_CONNECTED once and nothing more): the flow waits CAST_FLIP_WAIT_MS (4 s) for the flip, then asks
+// for the picker anyway. 0.9.108 re-armed that 4 s wait on every 500 ms tick of the sheet, so it never ran out and
+// every first tap ended in "no TV list within 20 s" with no picker.
+await send('Page.navigate', { url: `${BASE}/batray/?test&castfirst=1` }); await sleep(2000);
+await evalJs(`document.getElementById('demoBtn').click(); 1`); await sleep(2500);
+await evalJs(`document.getElementById('tv').click(); 1`);
+await evalJs(`window.__batrayTest.startTv({ res: '640x360', codecs: ['vp09.00.10.08'], fps: 2, segS: 2 })`);
+const words = await evalJs(`({ step1: document.querySelector('[data-i18n=tvStep1]').textContent, step2: document.getElementById('tvStep2').textContent, step2Shown: !document.getElementById('tvLive').hidden, stat: document.getElementById('tvStat').textContent, title: document.getElementById('tv').title, bg: document.getElementById('tvBg').textContent })`);
+check('starting the TV stream says it is step 1 of 2 and what step 2 is - it never claims the TV shows it yet (owner 2026-12-02)', /^Step 1: start the TV stream/.test(words.step1) && /^Step 2: tap Cast to TV/.test(words.step2) && words.step2Shown && /stream starting/.test(words.stat) && /^TV stream on/.test(words.title) && !/showing on TV/i.test(words.stat + words.title) && /about a minute after you leave/.test(words.bg), words);
+await evalJs(`window.__castNoFlip = true; 1`); await evalJs(CAST_STUB);
+await evalGesture(`document.getElementById('tvCast').click(); 1`);
+const tap0 = Date.now();
+let first = null;
+for (let i = 0; i < 40 && !first; i++) { await sleep(250); const r = await evalJs(`window.__castReq`); if (r > 0) first = Date.now() - tap0; }
+const firstLog = await evalJs(`window.__batrayTest.logLines().filter((l) => /cast: (tap ->|no TV list)/.test(l))`);
+check('the first tap of a page load opens the picker about 4 s later although the TV list never flipped - not the 20 s timeout', first !== null && first >= 3500 && first < 6500 && firstLog.some((l) => /tap -> request \(events=\d+ flipped=false state=\w+ net=/.test(l)) && !firstLog.some((l) => /no TV list/.test(l)), { first, firstLog });
+await sleep(1500);
+const firstEnd = await evalJs(`({ loads: window.__castLoads.length, phase: window.__batrayTest.castFlow().phase })`);
+check('...and that one tap goes on to send the stream to the TV', firstEnd.loads === 1 && (firstEnd.phase === 'waiting' || firstEnd.phase === 'buffering'), firstEnd);
+await evalJs(`(() => { const c = [...document.querySelectorAll('#sheet [data-act]')].find((x) => x.dataset.act === 'cancel' || x.dataset.act === 'ok'); if (c) c.click(); return 1; })()`); await sleep(200);
+await evalJs(`document.getElementById('tv').click(); 1`); await sleep(700);
 
 const errors = events.filter((e) => e.method === 'Runtime.exceptionThrown').map((e) => e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text);
 check('no page exceptions', errors.length === 0, errors);

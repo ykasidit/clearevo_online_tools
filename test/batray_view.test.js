@@ -102,6 +102,13 @@ test('the TV frame model: waiting without a reading; with one, the same numbers 
   assert.equal(m.etaTxt, etaModel({ remainAh: owner.remainAh, nominalAh: owner.nominalAh, currentA: -3.2, cutoffPct: 12 }, T).text);   // the smoothed current, not the raw one
   assert.deepEqual(m.chips, chipList(owner, T)); assert.equal(m.stale, true); assert.equal(m.updatedTxt, T.agoS(20)); assert.equal(m.footer, ''); assert.equal(m.brand, 'BatRay by ClearEvo.com');
 });
+test('the TV frame model: the reading\'s own time (the reader\'s clock) for the middle of the header; none without one (owner 2026-12-02)', () => {
+  const now = Date.UTC(2026, 8, 20, 3, 4, 5), at = now - 7123;
+  const m = buildTvModel({ label: 'n11', demo: false, data: owner, settings: null, iEmaV: null, lastFrameAt: now - 7000, readerAt: at, now, cutoffPct: 10, T });
+  const d = new Date(at), p = (n) => String(n).padStart(2, '0');
+  assert.equal(m.readingTxt, T.tvReading(`${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`));
+  assert.equal(buildTvModel({ label: 'n11', demo: false, data: owner, settings: null, iEmaV: null, lastFrameAt: null, now, cutoffPct: 10, T }).readingTxt, '');
+});
 
 test('the trend progress: waiting without readings, a percentage until 30 s, ready after', () => {
   assert.deepEqual(trendProgress(0, false), { ready: false, pct: 0, haveS: 0, needS: 30, waiting: true });

@@ -13,7 +13,7 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tvUiState, tvTapDecision, tvCloseDecision, tvStartDecision, tvStarted, tvStartFailed, tvStopped, tvButtons, tvPreviewWanted, BoxSplitter, takeSegments, tvLink, isSegmentStart , tvPreviewToggle , tvMp4Link, previewState, previewEvent, previewSource, PREVIEW_GRACE_MS } from '../public/batray/tv-logic.js';
+import { tvUiState, tvTapDecision, tvCloseDecision, tvStartDecision, tvStarted, tvStartFailed, tvStopped, tvButtons, tvPreviewWanted, BoxSplitter, takeSegments, tvLink, isSegmentStart , tvPreviewToggle , tvMp4Link, previewState, previewEvent, previewSource, PREVIEW_GRACE_MS, frameClock, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog, SEG_LOG_FIRST } from '../public/batray/tv-logic.js';
 import { TvStream, REBUILD_MAX } from '../public/batray/tv.js';
 import { sleep } from '../public/batray/sync.js';
 import { Muxer, StreamTarget } from '../public/batray/mp4-muxer.js';
@@ -205,4 +205,63 @@ test('2026-11-01 review: an encoder that dies is rebuilt (a new init goes first)
   t.encErr = new Error('codec reclaimed'); t.recover();
   assert.equal(t.died, true); assert.equal(t.state.live, false); assert.match(t.state.error, /keeps failing/);
   assert.equal(made, REBUILD_MAX, 'no sixth encoder within the hour');
+});
+
+// ---- the frame clock (owner's viewer log 2026-12-02): hidden, the loop woke every 2 s and the stream ran at half
+// speed (each frame stamped 1 s); the TV drained its buffer and restarted. Replays of that cadence. ----
+test('frame clock: on time, one frame per slot, timestamps = slot / fps, a key per segment', () => {
+  const fc = frameClock(), got = [];
+  for (let k = 0; k < 6; k++) got.push(frameStep(fc, 1000 + k * 1000 + 3, 1, 1));
+  assert.deepEqual(got.map((f) => f.timestampUs), [0, 1e6, 2e6, 3e6, 4e6, 5e6]);
+  assert.ok(got.every((f) => f.key && f.skipped === 0));
+  assert.deepEqual(got.map((f) => f.closedS), [null, 1, 1, 1, 1, 1]);
+});
+test('frame clock: the hidden-tab cadence of the log (a wake every 2 s) keeps real time - each frame lasts 2 s, no half-speed stream', () => {
+  const fc = frameClock(), out = [];
+  // visible 22:47:15..21 at 1 s, hidden 22:47:22..45 at ~2 s, visible again at 1 s (seg/119..151 in the log)
+  const wakes = [0, 1000, 2000, 3000, 4000, 5000, 6000, 7140, 9120, 11220, 12120, 14220, 16050, 18120, 20120, 22120, 24220, 26140, 28160, 30050, 32030, 32880, 33900, 34900];
+  for (const t of wakes) { const f = frameStep(fc, 50000 + t, 1, 1); if (f) out.push(f); }
+  const last = out[out.length - 1];
+  assert.equal(last.timestampUs, 34e6, 'the media time equals the real time gone by');
+  const segs = out.map((f) => f.closedS).filter((x) => x !== null), total = segs.reduce((a, b) => a + b, 0) + openSegmentS(fc, 1);
+  assert.equal(total, 35, 'segment durations add up to the real seconds (35 slots)');
+  assert.ok(segs.some((d) => d === 2) && fc.skipped > 0, 'late wakes made 2 s segments');
+  assert.equal(segs.length, out.length - 1);
+});
+test('frame clock: an early wake encodes nothing and the delay points at the next slot; the first frame needs no wait', () => {
+  const fc = frameClock();
+  assert.equal(frameDelayMs(fc, 0, 2), 0);
+  assert.ok(frameStep(fc, 100, 2, 2));
+  assert.equal(frameStep(fc, 400, 2, 2), null, 'same slot (0.5 s slots): no second frame');
+  assert.equal(frameDelayMs(fc, 400, 2), 200);
+  const f = frameStep(fc, 600, 2, 2); assert.equal(f.slot, 1); assert.equal(f.key, false, '2 fps, 2 s segments: a key every 4 slots');
+  assert.equal(frameStep(fc, 2100, 2, 2).key, true);
+});
+test('frame clock: a long gap (a throttled minute) is one frame lasting the gap; a clock that went back gives slot 0 at most, never a negative time', () => {
+  const fc = frameClock();
+  frameStep(fc, 0, 1, 1);
+  const f = frameStep(fc, 61000, 1, 1);
+  assert.equal(f.closedS, 61); assert.equal(f.skipped, 60); assert.equal(f.timestampUs, 61e6);
+  const g = frameClock(); g.t0 = 5000;
+  const h = frameStep(g, 1000, 1, 1); assert.equal(h.slot, 0); assert.equal(h.timestampUs, 0);
+  assert.equal(frameStep(g, 1500, 1, 1), null);
+});
+test('frame clock: late frames are said once when they start and once when they end, with the count', () => {
+  const fc = frameClock();
+  assert.equal(lateLine(fc, 0), '');
+  assert.match(lateLine(fc, 1), /frames are coming late/);
+  assert.equal(lateLine(fc, 1), '');
+  assert.equal(lateLine(fc, 3), '');
+  assert.match(lateLine(fc, 0), /on time again \(5 late slots/);
+  assert.equal(lateLine(fc, 0), '');
+  assert.match(lateLine(fc, 1), /coming late/);
+  assert.match(lateLine(fc, 0), /\(1 late slot meanwhile/);
+});
+test('upload lines: the first five in full, then one summary per 60 segments - two hours of 1 s segments make ~120 lines, not 7,200', () => {
+  const sl = segLogState(), lines = [];
+  for (let i = 0; i < 7200; i++) { const l = segLog(sl, `seg/${i}`, 46080, i === 30 ? 313 : 90); if (l) lines.push(l); }
+  assert.equal(lines.filter((l) => /KB in \d+ ms$/.test(l)).length, SEG_LOG_FIRST);
+  assert.ok(lines.length > 100 && lines.length < 130, String(lines.length));
+  assert.match(lines[5], /60 segments since the last line, 45 KB and \d+ ms each on average, slowest 313 ms/);
+  assert.match(lines[6], /slowest 90 ms/);
 });

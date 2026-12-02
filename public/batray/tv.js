@@ -13,7 +13,7 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 
 import { Muxer, StreamTarget } from './mp4-muxer.js';
-import { BoxSplitter, takeSegments, tvLink, tvMp4Link, isSegmentStart } from './tv-logic.js';
+import { BoxSplitter, takeSegments, tvLink, tvMp4Link, frameClock, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog } from './tv-logic.js';
 import { drawTvFrame } from './tv-draw.js';
 import { Channel, select, sleep, every, isAbort, abortError } from './sync.js';
 
@@ -30,6 +30,7 @@ export const UPLOAD_MS = 15000, QUEUE_MAX = 20, STOP_DRAIN_MS = 15000;
 // queue full: the frame loop builds a new one (a new init segment goes first, as in a revival), at most REBUILD_MAX
 // times an hour; after that the stream stops and says so instead of sitting "live" on a frozen picture.
 export const REBUILD_MAX = 5, BUSY_MS = 10000, RELAY_MS = 15000;
+const MIN_SLEEP_MS = 5;                                                 // the loop never spins: an early wake sleeps at least this
 const END = Symbol('end');
 /** The muxer the stream uses (exported so a test builds exactly this one): fragmented MP4, one fragment per segment,
  *  and `live` - the vendored muxer then keeps no list of finished fragments (they were kept for an index a live
@@ -56,7 +57,8 @@ export class TvStream {
     this.state = { live: false, url: null, mp4Url: null, id: null, codec: null, segs: 0, bytes: 0, hits: 0, pullAgeS: null, error: null, uploading: 0 };
     this.onFrame = o.onFrame || (() => {});
     this.state = { ...this.state, episodes: 0 };
-    this.frame = 0; this.n = 0; this.tick = 0; this.sinceKey = 0; this.pendingDurs = []; this.initSent = false; this.initBytes = null; this.reviving = false;
+    this.frame = 0; this.n = 0; this.tick = 0; this.fc = frameClock(); this.pendingDurs = []; this.segLog = segLogState();
+    this.now = o.now || (() => performance.now());                       // the frame clock: monotonic, a hidden tab's late wakes included this.initSent = false; this.initBytes = null; this.reviving = false;
     this.lastErr = null; this.errRepeat = 0;
     this.uploadMs = o.uploadMs || UPLOAD_MS; this.queueMax = o.queueMax || QUEUE_MAX;
     this.q = new Channel(); this.ac = new AbortController(); this.task = null; this.startTask = null; this.sendTask = null; this.stopped = false; this.dropped = 0;
@@ -109,7 +111,7 @@ export class TvStream {
       error: (e) => { this.encErr = this.encErr || e; },                // the boundary only notes it; the frame loop recovers
     });
     this.encoder.configure(this.encoderConfig(this.codec));
-    this.frame = 0; this.sinceKey = 0; this.pendingDurs = []; this.initSent = false; this.busySince = null;
+    this.frame = 0; this.fc = frameClock(); this.pendingDurs = []; this.initSent = false; this.busySince = null;   // a new encoder's stream starts at 0 (the muxer is strict)
   }
   /** The encoder died or wedged: a new one, or - past REBUILD_MAX an hour - the stream stops and says so. */
   recover() {
@@ -132,13 +134,14 @@ export class TvStream {
     if (codec.startsWith('avc')) cfg.avc = { format: 'avc' };
     return cfg;
   }
-  /** Draw and encode one frame every 1 / fps. A frame that throws is reported and the loop goes on. */
+  /** Draw and encode one frame per slot of 1 / fps on the real clock (frameStep: a late wake skips slots, the stream
+   *  keeps real time). A frame that throws is reported and the loop goes on. */
   async frames(signal) {
     for (;;) {
       if (this.encErr) this.recover();
       if (this.died) return;
       try { this.tickFrame(); } catch (e) { this.encErr = this.encErr || e; }
-      await sleep(1000 / this.fps, signal);
+      await sleep(Math.max(MIN_SLEEP_MS, frameDelayMs(this.fc, this.now(), this.fps)), signal);
     }
   }
   tickFrame() {
@@ -152,22 +155,24 @@ export class TvStream {
       return;
     }
     this.busySince = null;
+    const f = frameStep(this.fc, this.now(), this.fps, this.segS);
+    if (!f) return;                                                       // an early wake: this slot has its frame
+    const late = lateLine(this.fc, f.skipped); if (late) this.log(late);
     this.tick++;
     let m; try { m = this.model(); } catch (e) { m = { waiting: true, waitingTxt: e.message }; }
     drawTvFrame(this.ctx, this.width, this.height, { tick: this.tick, ...m });
     try { this.onFrame(this.canvas); } catch { /* the preview is optional */ }
-    const key = isSegmentStart(this.frame, this.fps, this.segS);
-    if (key && this.frame > 0) { this.pendingDurs.push(this.sinceKey / this.fps); this.sinceKey = 0; }
-    const vf = new VideoFrame(this.canvas, { timestamp: Math.round(this.frame * 1e6 / this.fps), duration: Math.round(1e6 / this.fps) });
-    try { this.encoder.encode(vf, { keyFrame: key }); } finally { vf.close(); }
-    this.frame++; this.sinceKey++;
+    if (f.closedS !== null) this.pendingDurs.push(f.closedS);
+    const vf = new VideoFrame(this.canvas, { timestamp: f.timestampUs, duration: Math.round(1e6 / this.fps) });
+    try { this.encoder.encode(vf, { keyFrame: f.key }); } finally { vf.close(); }
+    this.frame++;
   }
   /** Called right after the muxer closed a fragment: everything buffered is final. */
   harvest() {
     const { init, segments } = takeSegments(this.splitter);
     if (init) this.initBytes = init;
     if (init && !this.initSent) { this.initSent = true; this.upload('init.mp4', init); }
-    for (const seg of segments) { const dur = this.pendingDurs.length ? this.pendingDurs.shift() : this.sinceKey / this.fps; this.upload('seg', seg, `&dur=${dur.toFixed(3)}`); }   // numbered when sent: a dropped segment leaves no gap in the playlist
+    for (const seg of segments) { const dur = this.pendingDurs.length ? this.pendingDurs.shift() : openSegmentS(this.fc, this.fps); this.upload('seg', seg, `&dur=${dur.toFixed(3)}`); }   // numbered when sent: a dropped segment leaves no gap in the playlist
   }
   /** Queue an upload; the uploader loop sends them in order. */
   upload(path, bytes, extra = '') {
@@ -207,7 +212,8 @@ export class TvStream {
       if (!res.ok) throw new Error(`${path}: ${res.status}`);
       this.state.bytes += bytes.length; if (path.startsWith('seg')) this.state.segs++;
       this.uploadOk();
-      this.log(`tv: ${path} ${Math.round(bytes.length / 1024)} KB in ${Date.now() - t0} ms`);
+      const line = path.startsWith('seg') ? segLog(this.segLog, path, bytes.length, Date.now() - t0) : `tv: ${path} ${Math.round(bytes.length / 1024)} KB in ${Date.now() - t0} ms`;
+      if (line) this.log(line);
     } catch (e) { this.uploadFailed(e.message); }
   }
   /** The relay forgot the segments (no upload for 2 min: a Wi-Fi gap) but kept the token, so the init segment
