@@ -95,23 +95,33 @@ export function isSegmentStart(frame, fps, segS) { return frame % Math.max(1, Ma
 // began, on the slot grid of 1 / fps: a late wake skips slots and the previous frame simply lasts longer, so the
 // TV always gets as many seconds of video as went by. The loop sleeps until the next slot, not a fixed period. ----
 /** One per encoder: t0 is set by the first frame. */
-export function frameClock() { return { t0: null, last: -1, keyAt: 0, skipped: 0, lateRun: 0 }; }
+export function frameClock() { return { t0: null, last: -1, keyAt: 0, skipped: 0, lateRun: 0, forceKey: false }; }
+/** The largest step between two frames, in slots: a segment never lasts longer than the target duration the stream
+ *  gave the relay (segS + 1 s, its EXT-X-TARGETDURATION; the relay refuses over 30 s). A longer gap (a frozen page,
+ *  one wake a minute) moves the clock's origin instead: the TV's timeline goes on from the last frame, a little
+ *  behind the wall clock, which a live stream that was starved anyway does not mind (review 2026-12-02, F1/F2). */
+export function maxStepSlots(fps, segS) { const per = Math.max(1, Math.round(fps * segS)); return Math.max(1, Math.round(fps * (segS + 1)) - (per - 1)); }
+/** A new encoder takes over the same timeline: its first frame is a key frame and nothing of the old one's open
+ *  segment is counted (its fragment never left the dead encoder). */
+export function frameClockRebuilt(fc) { fc.forceKey = true; fc.keyAt = null; }
 /** The frame for this moment, or null when this slot already has one (an early wake).
  *  Returns { slot, key, timestampUs, closedS: the segment that ends here (s) or null, skipped: slots missed now }. */
 export function frameStep(fc, nowMs, fps, segS) {
   if (fc.t0 === null) fc.t0 = nowMs;
-  const slot = Math.max(0, Math.floor(((nowMs - fc.t0) * fps) / 1000 + 1e-9));
+  let slot = Math.max(0, Math.floor(((nowMs - fc.t0) * fps) / 1000 + 1e-9));
   if (slot <= fc.last) return null;
-  const per = Math.max(1, Math.round(fps * segS));
-  const key = fc.last < 0 || Math.floor(slot / per) !== Math.floor(fc.last / per);
   const skipped = fc.last < 0 ? 0 : slot - fc.last - 1;
+  const step = maxStepSlots(fps, segS);
+  if (fc.last >= 0 && slot - fc.last > step) { fc.t0 += ((slot - fc.last - step) * 1000) / fps; slot = fc.last + step; }   // a long gap: the timeline goes on from here
+  const per = Math.max(1, Math.round(fps * segS));
+  const key = fc.forceKey || fc.last < 0 || Math.floor(slot / per) !== Math.floor(fc.last / per);
   let closedS = null;
-  if (key && fc.last >= 0) { closedS = (slot - fc.keyAt) / fps; fc.keyAt = slot; }
+  if (key) { if (fc.last >= 0 && fc.keyAt !== null) closedS = (slot - fc.keyAt) / fps; fc.keyAt = slot; fc.forceKey = false; }
   fc.last = slot; fc.skipped += skipped;
   return { slot, key, timestampUs: Math.round((slot * 1e6) / fps), closedS, skipped };
 }
 /** What the open segment lasts so far (the last one, at a stop). */
-export function openSegmentS(fc, fps) { return fc.last < 0 ? 0 : (fc.last + 1 - fc.keyAt) / fps; }
+export function openSegmentS(fc, fps) { return fc.last < 0 || fc.keyAt === null ? 0 : (fc.last + 1 - fc.keyAt) / fps; }
 /** How long to sleep until the next slot (0 before the first frame). */
 export function frameDelayMs(fc, nowMs, fps) { return fc.t0 === null ? 0 : Math.max(0, fc.t0 + ((fc.last + 1) * 1000) / fps - nowMs); }
 /** One log line when frames start coming late (a hidden tab) and one when they are on time again, with the count:

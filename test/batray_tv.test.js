@@ -13,7 +13,7 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tvUiState, tvTapDecision, tvCloseDecision, tvStartDecision, tvStarted, tvStartFailed, tvStopped, tvButtons, tvPreviewWanted, BoxSplitter, takeSegments, tvLink, isSegmentStart , tvPreviewToggle , tvMp4Link, previewState, previewEvent, previewSource, PREVIEW_GRACE_MS, frameClock, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog, SEG_LOG_FIRST } from '../public/batray/tv-logic.js';
+import { tvUiState, tvTapDecision, tvCloseDecision, tvStartDecision, tvStarted, tvStartFailed, tvStopped, tvButtons, tvPreviewWanted, BoxSplitter, takeSegments, tvLink, isSegmentStart , tvPreviewToggle , tvMp4Link, previewState, previewEvent, previewSource, PREVIEW_GRACE_MS, frameClock, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog, SEG_LOG_FIRST, maxStepSlots } from '../public/batray/tv-logic.js';
 import { TvStream, REBUILD_MAX } from '../public/batray/tv.js';
 import { sleep } from '../public/batray/sync.js';
 import { Muxer, StreamTarget } from '../public/batray/mp4-muxer.js';
@@ -237,11 +237,16 @@ test('frame clock: an early wake encodes nothing and the delay points at the nex
   const f = frameStep(fc, 600, 2, 2); assert.equal(f.slot, 1); assert.equal(f.key, false, '2 fps, 2 s segments: a key every 4 slots');
   assert.equal(frameStep(fc, 2100, 2, 2).key, true);
 });
-test('frame clock: a long gap (a throttled minute) is one frame lasting the gap; a clock that went back gives slot 0 at most, never a negative time', () => {
+test('frame clock: a long gap (a throttled minute, a frozen page) moves the origin - no segment longer than the target the relay was given (segS + 1); a clock that went back gives slot 0 at most', () => {
   const fc = frameClock();
   frameStep(fc, 0, 1, 1);
   const f = frameStep(fc, 61000, 1, 1);
-  assert.equal(f.closedS, 61); assert.equal(f.skipped, 60); assert.equal(f.timestampUs, 61e6);
+  assert.equal(f.closedS, 2); assert.equal(f.skipped, 60); assert.equal(f.timestampUs, 2e6, 'the timeline goes on from the last frame');
+  assert.equal(frameStep(fc, 62000, 1, 1).timestampUs, 3e6, 'and keeps real time after it');
+  assert.equal(maxStepSlots(2, 2), 3, '2 fps, 2 s segments: a key every 4 slots, target 3 s -> at most 3 slots between frames');
+  const g2 = frameClock(); const durs = [];
+  for (const t of [0, 500, 1000, 1500, 9000, 9500, 10000, 10500, 11000, 11500, 12000]) { const r = frameStep(g2, t, 2, 2); if (r && r.closedS !== null) durs.push(r.closedS); }
+  assert.ok(durs.every((d) => d <= 3), durs.join(','));
   const g = frameClock(); g.t0 = 5000;
   const h = frameStep(g, 1000, 1, 1); assert.equal(h.slot, 0); assert.equal(h.timestampUs, 0);
   assert.equal(frameStep(g, 1500, 1, 1), null);

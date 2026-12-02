@@ -33,7 +33,7 @@ export const CAST_DISCOVERY_WAIT_MS = CAST_FLOW_TIMEOUT_MS;
 // A 20 s wait for it (0.9.45) was 20 s of "looking for TVs" for nothing.
 export const CAST_FLIP_WAIT_MS = 4000;
 
-export function castState() { return { events: 0, flipped: false, castState: null, requestAt: 0, busy: false, phase: null, since: 0, dev: '', tvT: 0 }; }
+export function castState() { return { events: 0, flipped: false, castState: null, requestAt: 0, busy: false, phase: null, since: 0, tapAt: 0, dev: '', tvT: 0 }; }
 
 // ---- the tap flow as the user sees it (owner 2026-09-26: "after the first tap there is no way to know that it is
 // searching or waiting, so the user presses again"): one progress sheet from the tap to the TV's answer, phases
@@ -41,7 +41,7 @@ export function castState() { return { events: 0, flipped: false, castState: nul
 // Google's list is on the screen), Cancel, and both Cast buttons greyed with a wait icon meanwhile ----
 /** May a tap start the flow? Not while one runs (the buttons are greyed then; a programmatic tap is ignored). */
 export function castTapAllowed(cs) { return !cs.busy; }
-export function castFlowStart(cs, now, phase = 'loading') { cs.busy = true; cs.phase = phase; cs.since = now; }
+export function castFlowStart(cs, now, phase = 'loading') { cs.busy = true; cs.phase = phase; cs.since = now; cs.tapAt = now; }
 /** Next phase; with `now` the clock restarts (the TV wait has its own budget, counted from the accepted load). */
 export function castFlowPhase(cs, phase, now) { cs.phase = phase; if (now !== undefined) cs.since = now; }
 export function castFlowEnd(cs) { cs.busy = false; cs.phase = null; cs.since = 0; cs.tvT = 0; }
@@ -93,7 +93,12 @@ export function discoveryKnown(cs) { return cs.events >= 3; }
 export function castTapDecision(cs, inp) {
   if (inp.hasSession) return { action: 'load-media' };
   if (cs.requestAt) return { action: 'pending', ageS: Math.max(0, Math.round((inp.now - cs.requestAt) / 1000)) };
-  if (!inp.loadedBeforeTap && !discoveryKnown(cs)) return { action: 'wait-discovery', ms: CAST_FLIP_WAIT_MS };
+  if (!inp.loadedBeforeTap && !discoveryKnown(cs)) {
+    // the 4 s count from the TAP, not from the library's arrival: the picker needs the tap's user activation, which
+    // Chrome keeps 5 s, and a slow library load must not push the request past it (review 2026-12-02, F6)
+    const ms = Math.max(0, CAST_FLIP_WAIT_MS - Math.max(0, inp.now - (cs.tapAt || inp.now)));
+    if (ms > 0) return { action: 'wait-discovery', ms };
+  }
   return castAfterDiscovery(cs, inp);
 }
 /** After the discovery wait (or when the library was already loaded before the tap). */

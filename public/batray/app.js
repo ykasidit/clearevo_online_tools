@@ -2909,9 +2909,10 @@ async function castFlow(run, testVideo, signal) {
     return select(signal, { done: () => p });
   }
   try {
-    let r = await wait(() => settled(loadCastSdk(signal)));
+    const sdk = settled(loadCastSdk(signal));                                // once: wait() re-arms every tick, an arm that starts work would start it again (F12)
+    let r = await wait(() => sdk);
     if (r.key === 'closed') { log(`cast: cancelled by the user (${castS.phase})`); end('cancel', T.tvCastCancelled); return; }
-    if (r.key === 'timeout') { log(`cast: no TV list within ${Math.round(castFlowMs / 1000)} s (${castS.phase})`); end('timeout', T.tvCastTimeout); return; }
+    if (r.key === 'timeout') { log(`cast: Google's cast library did not load within ${Math.round(castFlowMs / 1000)} s`); end('timeout', T.tvCastNoLib); return; }
     if (!r.value.ok) throw r.value.error;
     wireCastState();
     const ctx = cast.framework.CastContext.getInstance();
@@ -2955,6 +2956,7 @@ async function castFlow(run, testVideo, signal) {
     log(`cast: loadMedia(${testVideo ? 'test video' : 'stream mp4'}) resolved with ${rc === undefined || rc === null ? 'no error' : JSON.stringify(rc)} on "${dev}"${testVideo ? '' : ` (${tv ? tv.state.segs : 0} segments on the relay)`} - watching its player state`);
     if (rc) throw new Error(`load refused: ${JSON.stringify(rc)}`);
     castS.dev = dev;
+    castTv.clear();                                                          // what the TV said while the load was in flight was about the OLD media (F7); the watcher pushes the current state next
     void watchCastMedia(sess);
     if (run.stage !== 'active') { log('cast: the stream is sent although the user had cancelled - the hint follows the TV, the sheet stays away'); castHint(T.tvCastConnected(dev)); return; }
     phase('waiting', T.tvCastConnected(dev), Date.now());                    // the sheet stays: the TV's player state shows here until it plays (or a minute passes)

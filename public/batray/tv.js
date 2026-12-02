@@ -13,7 +13,7 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 
 import { Muxer, StreamTarget } from './mp4-muxer.js';
-import { BoxSplitter, takeSegments, tvLink, tvMp4Link, frameClock, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog } from './tv-logic.js';
+import { BoxSplitter, takeSegments, tvLink, tvMp4Link, frameClock, frameClockRebuilt, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog } from './tv-logic.js';
 import { drawTvFrame } from './tv-draw.js';
 import { Channel, select, sleep, every, isAbort, abortError } from './sync.js';
 
@@ -37,7 +37,10 @@ const END = Symbol('end');
  *  stream never writes: ~34 MB a day of 1 s fragments, long-run review 2026-11-05).
  *  @param {{ codec: string, width: number, height: number, segS: number }} o @param {any} target */
 export function muxerOptions(o, target) {
-  return { target, video: { codec: o.codec.startsWith('avc') ? 'avc' : 'vp9', width: o.width, height: o.height }, fastStart: 'fragmented', minFragmentDuration: Math.max(0.5, o.segS - 0.5), firstTimestampBehavior: 'strict', live: true };
+  // one fragment per key frame (minFragmentDuration 0): the frame clock decides where a segment ends and the muxer
+  // follows, so a short segment after a late wake cannot shift every later duration by one (review 2026-12-02, F10);
+  // "permissive" (a BatRay patch of the muxer): an encoder rebuilt mid-stream goes on with the stream's timeline (F3)
+  return { target, video: { codec: o.codec.startsWith('avc') ? 'avc' : 'vp9', width: o.width, height: o.height }, fastStart: 'fragmented', minFragmentDuration: 0, firstTimestampBehavior: 'permissive', live: true };
 }
 
 async function j(path, init = {}) {
@@ -58,7 +61,8 @@ export class TvStream {
     this.onFrame = o.onFrame || (() => {});
     this.state = { ...this.state, episodes: 0 };
     this.frame = 0; this.n = 0; this.tick = 0; this.fc = frameClock(); this.pendingDurs = []; this.segLog = segLogState();
-    this.now = o.now || (() => performance.now());                       // the frame clock: monotonic, a hidden tab's late wakes included this.initSent = false; this.initBytes = null; this.reviving = false;
+    this.now = o.now || (() => performance.now());                       // the frame clock: monotonic, a hidden tab's late wakes included
+    this.initSent = false; this.initBytes = null; this.reviving = false;
     this.lastErr = null; this.errRepeat = 0;
     this.uploadMs = o.uploadMs || UPLOAD_MS; this.queueMax = o.queueMax || QUEUE_MAX;
     this.q = new Channel(); this.ac = new AbortController(); this.task = null; this.startTask = null; this.sendTask = null; this.stopped = false; this.dropped = 0;
@@ -91,7 +95,11 @@ export class TvStream {
     this.makeEncoder();
     this.log(`tv: ${this.width}x${this.height} ${this.codec} ${Math.round(this.bitrate / 1000)} kbps, ${this.segS} s segments -> ${this.state.url}`);
     this.state.live = true; this.emit();
-    const died = (what) => (e) => { if (!isAbort(e)) this.fail(new Error(`${what} loop died: ${e.message}`)); };
+    const died = (what) => (e) => {
+      if (isAbort(e)) return;
+      this.fail(new Error(`${what} loop died: ${e.message}`));
+      if (what === 'frame') this.die(`the picture stopped (${e.message})`);    // no frames: the stream must not sit "live" (F9)
+    };
     this.task = this.frames(signal).catch(died('frame'));
     void every(5000, () => this.poll(), { signal, onError: (e) => this.uploadFailed(`status: ${e.message}`) }).catch(died('status'));
     this.sendTask = this.sender().catch(died('upload'));                 // not on the stop signal: stop() drains it first
@@ -111,16 +119,15 @@ export class TvStream {
       error: (e) => { this.encErr = this.encErr || e; },                // the boundary only notes it; the frame loop recovers
     });
     this.encoder.configure(this.encoderConfig(this.codec));
-    this.frame = 0; this.fc = frameClock(); this.pendingDurs = []; this.initSent = false; this.busySince = null;   // a new encoder's stream starts at 0 (the muxer is strict)
+    frameClockRebuilt(this.fc); this.pendingDurs = []; this.initSent = false; this.busySince = null;   // the same timeline: the new encoder starts with a key frame where the last one stopped
   }
   /** The encoder died or wedged: a new one, or - past REBUILD_MAX an hour - the stream stops and says so. */
   recover() {
-    const e = this.encErr, now = Date.now(); this.encErr = null;
+    const e = this.encErr, now = this.now(); this.encErr = null;
     this.rebuilds = this.rebuilds.filter((t) => now - t < 3600e3);
     if (this.rebuilds.length >= REBUILD_MAX) {
-      this.died = true; this.state.live = false; this.state.error = `the video encoder keeps failing (${e.message})`;
       this.log(`tv: the encoder failed again (${e.message}) - ${REBUILD_MAX} new ones within an hour, the stream stops`);
-      this.ac.abort(); this.q.push(END); this.emit();                   // the uploader ends after what is queued, stopped or not
+      this.die(`the video encoder keeps failing (${e.message})`);         // the uploader ends after what is queued, stopped or not
       return;
     }
     this.rebuilds.push(now);
@@ -138,25 +145,29 @@ export class TvStream {
    *  keeps real time). A frame that throws is reported and the loop goes on. */
   async frames(signal) {
     for (;;) {
-      if (this.encErr) this.recover();
+      if (this.encErr) {
+        try { this.recover(); } catch (e) { this.encErr = e; this.log(`tv: building a new encoder failed (${e.message})`); await sleep(1000 / this.fps, signal); continue; }   // counted as a rebuild: REBUILD_MAX ends it (F9)
+      }
       if (this.died) return;
       try { this.tickFrame(); } catch (e) { this.encErr = this.encErr || e; }
-      await sleep(Math.max(MIN_SLEEP_MS, frameDelayMs(this.fc, this.now(), this.fps)), signal);
+      // an encoder that is busy or not ready: wait a frame period, never a 5 ms poll (F4) - judged from the encoder
+      const enc = this.encoder, held = !enc || enc.state !== 'configured' || enc.encodeQueueSize > 2;
+      await sleep(held ? 1000 / this.fps : Math.max(MIN_SLEEP_MS, frameDelayMs(this.fc, this.now(), this.fps)), signal);
     }
   }
   tickFrame() {
-    if (this.stopped || !this.encoder) return;
-    if (this.encoder.state === 'closed') { this.encErr = this.encErr || new Error('the encoder was closed'); return; }
-    if (this.encoder.state !== 'configured') return;
+    if (this.stopped || !this.encoder) return 'skip';
+    if (this.encoder.state === 'closed') { this.encErr = this.encErr || new Error('the encoder was closed'); return 'skip'; }
+    if (this.encoder.state !== 'configured') return 'skip';
     if (this.encoder.encodeQueueSize > 2) {                                // busy: skip the frame; wedged for BUSY_MS: a new encoder
-      const now = Date.now();
+      const now = this.now();                                             // monotonic: a wall clock set forward is not a wedge
       if (this.busySince === null) { this.busySince = now; this.log('tv: encoder busy, frames skipped'); }
       else if (now - this.busySince > BUSY_MS) this.encErr = new Error(`the encoder has been busy for ${Math.round(BUSY_MS / 1000)} s`);
-      return;
+      return 'skip';
     }
     this.busySince = null;
     const f = frameStep(this.fc, this.now(), this.fps, this.segS);
-    if (!f) return;                                                       // an early wake: this slot has its frame
+    if (!f) return 'early';                                               // an early wake: this slot has its frame
     const late = lateLine(this.fc, f.skipped); if (late) this.log(late);
     this.tick++;
     let m; try { m = this.model(); } catch (e) { m = { waiting: true, waitingTxt: e.message }; }
@@ -166,6 +177,7 @@ export class TvStream {
     const vf = new VideoFrame(this.canvas, { timestamp: f.timestampUs, duration: Math.round(1e6 / this.fps) });
     try { this.encoder.encode(vf, { keyFrame: f.key }); } finally { vf.close(); }
     this.frame++;
+    return 'ok';
   }
   /** Called right after the muxer closed a fragment: everything buffered is final. */
   harvest() {
@@ -242,6 +254,12 @@ export class TvStream {
       this.state.hits = s.hits; this.state.pullAgeS = s.pullAgeS === null || s.pullAgeS === undefined ? null : Math.round(s.pullAgeS);
       this.emit();
     } catch (e) { if (!isAbort(e)) this.uploadFailed(`status: ${e.message}`); }
+  }
+  /** The stream cannot go on: it says so, the loops end, the uploader sends what is queued. */
+  die(why) {
+    if (this.died) return;
+    this.died = true; this.state.live = false; this.state.error = why;
+    this.ac.abort(); this.q.push(END); this.emit();
   }
   fail(e) {
     this.log(`tv: ${e.message}`); this.state.error = e.message; this.emit();

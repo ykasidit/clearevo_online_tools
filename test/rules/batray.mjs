@@ -136,7 +136,7 @@ export default {
       test('0.9.109: the TV frame loop sleeps until the next slot of the real clock and stamps frames by it (a hidden tab ran the stream at half speed, owner\'s log 2026-12-02)', () => {
         const src = h.strip(h.read('tv.js'));
         assert.ok(/frameStep\(this\.fc, this\.now\(\)/.test(src) && /timestamp: f\.timestampUs/.test(src), 'frames stamped by the frame clock');
-        assert.ok(!/sleep\(1000 \/ this\.fps/.test(src) && /frameDelayMs\(this\.fc/.test(src), 'the loop sleeps until the next slot, not a fixed period');
+        assert.ok(/held \? 1000 \/ this\.fps : Math\.max\(MIN_SLEEP_MS, frameDelayMs\(this\.fc/.test(src), 'the loop sleeps until the next slot (a frame period only while the encoder is held), not a fixed period');
       });
       test('alerts.js: settings strings from storage are escaped in the form (a restored settings file must not script the page - Fable review 2026-11-01)', () => {
         const src = h.strip(h.read('alerts.js'));

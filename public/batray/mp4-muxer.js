@@ -1,6 +1,8 @@
 // mp4-muxer 5.2.2 - vendored build (MIT). https://github.com/Vanilagy/mp4-muxer
-// One BatRay change, marked "BatRay patch": option `live: true` (fragmented mode) keeps no list of finished
-// fragments - they were kept for an mfra index a live stream never writes, ~34 MB a day of 1 s fragments (2026-11-05).
+// Two BatRay changes, marked "BatRay patch": option `live: true` (fragmented mode) keeps no list of finished
+// fragments - they were kept for an mfra index a live stream never writes, ~34 MB a day of 1 s fragments (2026-11-05);
+// firstTimestampBehavior "permissive" keeps a first timestamp that is not 0, so an encoder rebuilt mid-stream goes on
+// where the last one stopped and a TV already playing never gets fragments from its past (review 2026-12-02).
 // MIT License  Copyright (c) 2023 Vanilagy 
 // Used by BatRay by ClearEvo.com (GPL v2) for the Show on TV stream; this file keeps its own MIT licence.
 var __accessCheck = (obj, member, msg) => {
@@ -1187,7 +1189,7 @@ var GLOBAL_TIMESCALE = 1e3;
 var SUPPORTED_VIDEO_CODECS = ["avc", "hevc", "vp9", "av1"];
 var SUPPORTED_AUDIO_CODECS = ["aac", "opus"];
 var TIMESTAMP_OFFSET = 2082844800;
-var FIRST_TIMESTAMP_BEHAVIORS = ["strict", "offset", "cross-track-offset"];
+var FIRST_TIMESTAMP_BEHAVIORS = ["strict", "offset", "cross-track-offset", "permissive"];   // BatRay patch: "permissive" takes the first timestamp as given
 var _options, _writer, _ftypSize, _mdat, _videoTrack, _audioTrack, _creationTime, _finalizedChunks, _nextFragmentNumber, _videoSampleQueue, _audioSampleQueue, _finalized, _validateOptions, validateOptions_fn, _writeHeader, writeHeader_fn, _computeMoovSizeUpperBound, computeMoovSizeUpperBound_fn, _prepareTracks, prepareTracks_fn, _generateMpeg4AudioSpecificConfig, generateMpeg4AudioSpecificConfig_fn, _createSampleForTrack, createSampleForTrack_fn, _addSampleToTrack, addSampleToTrack_fn, _validateTimestamp, validateTimestamp_fn, _finalizeCurrentChunk, finalizeCurrentChunk_fn, _finalizeFragment, finalizeFragment_fn, _maybeFlushStreamingTargetWriter, maybeFlushStreamingTargetWriter_fn, _ensureNotFinalized, ensureNotFinalized_fn;
 var Muxer = class {
   constructor(options) {
