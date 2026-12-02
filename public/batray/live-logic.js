@@ -155,7 +155,7 @@ export function reqAdmit(g, from, now) {
 }
 /** A refused or unreadable request; returns the line to log or ''. what = why it was dropped. */
 export function reqDropLog(g, what, now, tag = 'live', verb = 'ignored', why = 'too many, or not readable with the room key') {
-  if (g.logged < REQ_LOG_FIRST) { g.logged++; g.heldAt = now; return `${tag}: a viewer request ${what} - ${verb}`; }
+  if (g.logged < REQ_LOG_FIRST) { g.logged++; g.heldAt = now; return `${tag}: a viewer request ${what}${verb === 'ignored' ? ' - ignored' : ''}`; }   // an answered one already says what it got
   g.held++;
   if (now - g.heldAt < REQ_LOG_EVERY_MS && now >= g.heldAt) return '';
   const line = `${tag}: ${g.held} more viewer requests ${verb} in the last ${Math.max(1, Math.round((now - g.heldAt) / 60000))} min (${why})`;
