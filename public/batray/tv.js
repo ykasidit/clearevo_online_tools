@@ -30,6 +30,7 @@ export const UPLOAD_MS = 15000, QUEUE_MAX = 20, STOP_DRAIN_MS = 15000;
 // queue full: the frame loop builds a new one (a new init segment goes first, as in a revival), at most REBUILD_MAX
 // times an hour; after that the stream stops and says so instead of sitting "live" on a frozen picture.
 export const REBUILD_MAX = 5, BUSY_MS = 10000, RELAY_MS = 15000;
+const REVIVE_BACKOFF_MS = [5000, 15000, 60000];                            // a relay that will not take the stream back is asked again this slowly
 const MIN_SLEEP_MS = 5;                                                 // the loop never spins: an early wake sleeps at least this
 const END = Symbol('end');
 /** The muxer the stream uses (exported so a test builds exactly this one): fragmented MP4, one fragment per segment,
@@ -46,7 +47,7 @@ export function muxerOptions(o, target) {
 async function j(path, init = {}) {
   const r = await fetch(`${API}/${path}`, init);
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error(`${path}: ${r.status} ${body.error || ''}`.trim()); e.status = r.status; throw e; }
+  if (!r.ok) { const e = new Error(`${path.split('?')[0]}: ${r.status} ${body.error || ''}`.trim()); e.status = r.status; throw e; }   // never the query: it holds the stream's token (round 11, U1)
   return body;
 }
 
@@ -62,7 +63,7 @@ export class TvStream {
     this.state = { ...this.state, episodes: 0 };
     this.frame = 0; this.n = 0; this.tick = 0; this.fc = frameClock(); this.pendingDurs = []; this.segLog = segLogState();
     this.now = o.now || (() => performance.now());                       // the frame clock: monotonic, a hidden tab's late wakes included
-    this.initSent = false; this.initBytes = null; this.reviving = false;
+    this.initSent = false; this.initBytes = null; this.reviving = false; this.unconfirmed = false; this.reviveFails = 0; this.reviveAt = 0;
     this.errs = { upload: { last: null, repeat: 0 }, status: { last: null, repeat: 0 } };   // one dedupe per caller: an upload and a status error alternating must not defeat it (T1)
     this.uploadMs = o.uploadMs || UPLOAD_MS; this.queueMax = o.queueMax || QUEUE_MAX;
     this.yieldTo = o.yieldTo || null;                                    // the reader: bytes still queued on the share socket - the live readings go first (0.9.110)
@@ -236,8 +237,9 @@ export class TvStream {
       if (r.key === 'late') throw new Error(`${path}: no answer in ${this.uploadMs / 1000} s`);
       const res = r.value;
       if ((res.status === 404 || res.status === 409) && path.startsWith('seg')) { this.revive(`${path}: ${res.status}`); return; }
+      if (res.status === 404 && path === 'init.mp4') { this.log('tv: the relay no longer has this stream (404 on the init segment)'); this.die('the relay no longer has this stream'); return; }
       if (!res.ok) throw new Error(`${path}: ${res.status}`);
-      this.state.bytes += bytes.length; if (path.startsWith('seg')) this.state.segs++;
+      this.state.bytes += bytes.length; if (path.startsWith('seg')) { this.state.segs++; this.unconfirmed = false; }
       this.uploadOk();
       const line = path.startsWith('seg') ? segLog(this.segLog, path, bytes.length, Date.now() - t0) : `tv: ${path} ${Math.round(bytes.length / 1024)} KB in ${Date.now() - t0} ms`;
       if (line) this.log(line);
@@ -264,8 +266,17 @@ export class TvStream {
    *  for hours, two log lines a second (owner's log 2026-09-29). */
   revive(why) {
     if (!this.initBytes) { this.uploadFailed(`${why} and no init segment to send again`); return; }
-    this.reviving = true; this.initSent = true; this.state.segs = 0; this.state.episodes++;
-    this.log(`tv: the relay dropped the stream (${why}) - sending the init segment again, same link (revival ${this.state.episodes})`);
+    const now = this.now();
+    if (this.unconfirmed) {                                                 // the last revival got no segment through: back off, count, no new episode (U2)
+      this.reviveFails++;
+      this.uploadFailed(`${why} - the relay did not take the stream back`);
+      if (now < this.reviveAt) return;
+    } else {
+      this.state.episodes++; this.reviveFails = 0;
+      this.log(`tv: the relay dropped the stream (${why}) - sending the init segment again, same link (revival ${this.state.episodes})`);
+    }
+    this.reviveAt = now + REVIVE_BACKOFF_MS[Math.min(this.reviveFails, REVIVE_BACKOFF_MS.length - 1)];
+    this.unconfirmed = true; this.reviving = true; this.initSent = true; this.state.segs = 0;
     this.upload('init.mp4', this.initBytes);
   }
   /** Errors are logged when they change, plus one line with the repeat count when they stop. */

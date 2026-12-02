@@ -235,6 +235,12 @@ per segment (the segment number made each a new error) - one dedupe per caller, 
 number, and the `tv` message keys on "an error or not"; Start, Stop, Start from one viewer inside 2 s left the second
 Start unanswered - each viewer gets three handled requests per 10 s instead of a 2 s gap.
 
+**Round 11** (tests in test/review/fable_r110r11_*): a failed status check put the stream's upload token (the query
+of its URL) into the error text - the reader's log, its card and the `tv` message every viewer gets - errors now name
+the path without its query, and the error kind strips any query or token; a relay that would not take a dropped stream
+back was "revived" once per segment for ever (a log line and a `tv` message each) - a revival that gets no segment
+through backs off 5 / 15 / 60 s without a new episode, and a 404 on the init segment ends the stream.
+
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 
 - **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the

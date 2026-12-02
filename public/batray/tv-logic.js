@@ -210,7 +210,6 @@ export function previewSource(ps, canHls, now = 0, graceMs = PREVIEW_GRACE_MS) {
 // the reader, on power and usually on Wi-Fi, makes the one stream and tells every viewer where it is (retained, so a
 // viewer that opens later sees it). The reader can switch the asking off; a reader that cannot (no encoder, offline,
 // switched off) lets the viewer make the stream itself, as before. ----
-export const TV_REQ_MIN_MS = 2000;      // a request handled at most every 2 s (a flood from a viewer is ignored)
 export const TV_IDLE_MS = 180000;       // a stream a viewer started stops after 3 min without a TV on it
 export const TV_PULL_FRESH_S = 120;     // a TV that pulled within this counts as watching
 export const TV_ANSWER_MS = 20000;      // a viewer waits this long for the reader's answer, then makes the stream itself
@@ -225,17 +224,16 @@ export function tvReqValid(v) {
 }
 /** The reader's own facts about its TV stream: who started it, when, when a TV was last on it. Times are a monotonic
  *  clock (performance.now) in the app; a difference below 0 (a clock that went back) counts as elapsed. */
-export const TV_REQ_BUDGET = 10, TV_REQ_WINDOW_MS = 10000, TV_REQ_SENDERS = 64, TV_REQ_PER_VIEWER = 3;   // per viewer: 3 handled per window (T3: Start, Stop, Start is one person)   // handled requests from all viewers per window (round 9, R2)
+export const TV_REQ_BUDGET = 10, TV_REQ_WINDOW_MS = 10000, TV_REQ_SENDERS = 64, TV_REQ_PER_VIEWER = 3;   // handled per window: all viewers 10 (R2), one viewer 3 (T3: Start, Stop, Start is one person)
 export function tvReqState() { return { lastAt: 0, lastAct: '', from: new Map(), win: { at: 0, n: 0 }, by: null, startNonce: '', pack: '', startedAt: 0, tvSeenAt: 0 }; }
 /** What the reader does with a viewer's request. act: ignore | answer (with the stream as it is) | wait (the stream is
- *  starting: answer when the start settles) | start | stop | refuse. Only a repeat of the same act within
- *  TV_REQ_MIN_MS is ignored: a stop right after a start is real (0.9.110 review F6), and the relay-side budget per
- *  viewer (live.js) caps a flood. inp: { v, allowed, running, starting, canEncode, now } */
+ *  starting: answer when the start settles) | start | stop | refuse. inp: { v, allowed, running, starting, canEncode,
+ *  now (monotonic), from (the viewer's socket) } */
 export function tvReqDecision(rs, { v, allowed, running, starting = false, canEncode, now, from = '' }) {
   if (!tvReqValid(v)) return { act: 'ignore', why: 'malformed' };
   // A stop by the request that started the stream always goes through (F6: Stop right after Start). Anything else:
-  // one handled request per viewer per TV_REQ_MIN_MS whatever the act (R2: start/stop alternation), and at most
-  // TV_REQ_BUDGET from all viewers per window; a clock that went back counts as elapsed (F12).
+  // TV_REQ_PER_VIEWER handled per viewer and TV_REQ_BUDGET from all viewers per TV_REQ_WINDOW_MS, whatever the act
+  // (R2: start/stop alternation); a clock that went back counts as elapsed (F12).
   const ownerStop = v.act === 'stop' && !!v.of && v.of === rs.startNonce && rs.by === 'viewer' && (running || starting);
   if (!ownerStop) {
     let w = rs.from.get(from);
@@ -306,7 +304,7 @@ export function tvAskSettled(ask, info) {
 export function tvInfo(st, { by = null, nonce = '', why = '', started = false, pack = '' } = {}) {
   const on = !!(st && st.live && st.id);
   return { on, id: on ? st.id : null, by: on ? by : null, segs: on ? st.segs : 0, queue: on ? Math.max(0, st.uploading || 0) : 0, dropped: on ? (st.droppedRecent ?? st.dropped) || 0 : 0,
-    episodes: on ? st.episodes || 0 : 0, error: on && st.error ? String(st.error).slice(0, 120) : '', nonce, why, started: on && !!started, pack: on ? String(pack || '').slice(0, 64) : '' };
+    episodes: on ? st.episodes || 0 : 0, error: on && st.error ? tvErrKind(st.error).slice(0, 120) : '', nonce, why, started: on && !!started, pack: on ? String(pack || '').slice(0, 64) : '' };
 }
 /** A viewer's check of the reader's message: the shape, and an id that is only an id. */
 export function tvInfoValid(v) {
@@ -323,7 +321,7 @@ export function tvInfoDue(last, info, now) {
 }
 /** The slow-uplink line under the stream (owner: "warn slow upload, how many waiting, drop the old ones"). '' when fine. */
 /** The kind of a TV upload / status failure, without the segment number (each segment is not a new error, T1b). */
-export function tvErrKind(msg) { return String(msg || '').replace(/\bseg\/\d+/g, 'seg/N').slice(0, 160); }
+export function tvErrKind(msg) { return String(msg || '').replace(/\?[^\s:]*/g, '').replace(/token=[^\s&]*/gi, '').replace(/\bseg\/\d+/g, 'seg/N').slice(0, 160); }   // never a query or a token (U1)
 export const TV_DROP_RECENT_MS = 60000;  // the card's "dropped" counts the last minute
 export function tvUplinkNote({ queue, dropped }, T) { return queue >= 2 || dropped > 0 ? T.tvSlow(queue, dropped) : ''; }
 /** Before a segment goes out on the reader: the live readings go first. 'send' | 'wait' | 'drop'. */
