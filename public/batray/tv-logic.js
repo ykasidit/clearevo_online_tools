@@ -281,7 +281,9 @@ export function tvRemoteGone(ageAtArrivalMs, sinceMs) { return ageAtArrivalMs + 
 export const TV_TICK_GAP_MS = 5000;
 export function tvHeardAt(at, gapMs, canHear) { return canHear && gapMs >= 0 && gapMs <= TV_TICK_GAP_MS ? at : at + Math.max(0, gapMs); }
 /** Why the reader's stream ended, for the off message: the stop's own reason in a word the viewers can show. */
-export function tvOffWhy(stopWhy) { return ({ 'no TV watching': 'idle', 'a viewer': 'viewer', 'encoder failed': 'failed' })[stopWhy] || 'reader'; }
+export function tvOffWhy(stopWhy) { return ({ 'no TV watching': 'idle', 'a viewer': 'viewer', 'encoder failed': 'failed', 'picture stopped': 'picture', 'relay dropped it': 'gone' })[stopWhy] || 'reader'; }
+/** The stop reason for a stream that ended itself (TvStream.die's kind). */
+export function tvDiedWhy(kind) { return ({ relay: 'relay dropped it', picture: 'picture stopped' })[kind] || 'encoder failed'; }
 /** A viewer: can the reader make the TV stream? Only 0.9.110 and later answer a request; an older reader page (not
  *  reloaded since) would leave the viewer waiting 20 s for nothing (round 6, M3). Unknown version = ask. */
 export const TV_READER_MIN = [0, 9, 110];

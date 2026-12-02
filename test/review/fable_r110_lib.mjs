@@ -74,7 +74,7 @@ export const helpers = (key) => `(async () => {
   window.__sock = (re) => [...window.__wsAll].reverse().find((x) => re.test(x.url));
   window.__tvMsg = async (v, extra = {}) => { window.__sock(/role=view/).push({ type: 'd', slot: 'tv', ...extra, b: await window.__enc({ k: 'tv', p: { id: '*', name: '*' }, t: Date.now(), v }) }); return 1; };
   window.__req = async (act, nonce, more = {}) => { window.__sock(/role=pub/).push({ type: 'req', from: 'viewer9', b: await window.__enc({ k: 'tv-req', p: { id: '*', name: '*' }, t: Date.now(), v: { act, nonce, ...more } }) }); return 1; };   // more: { of, res } (round 4: a stop names the start it belongs to)
-  window.__tvAnswers = async () => { const out = []; for (const m of window.__wsSent.filter((x) => x.type === 'd' && x.slot === 'tv')) out.push((await window.__dec(m.b)).v); return out; };
+  window.__tvAnswers = async () => { const out = []; for (const m of window.__wsSent.filter((x) => x.type === 'd' && (x.slot === 'tv' || x.to))) { const e = await window.__dec(m.b); if (e.k === 'tv') out.push(e.v); } return out; };   // rounds 9 / 12: answers go to the asker only (to, no slot)
   window.__reqs = async () => { const out = []; for (const m of window.__wsSent.filter((x) => x.type === 'req')) out.push((await window.__dec(m.b)).v); return out; };
   return 1;
 })()`;

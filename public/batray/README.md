@@ -241,6 +241,12 @@ the path without its query, and the error kind strips any query or token; a rela
 back was "revived" once per segment for ever (a log line and a `tv` message each) - a revival that gets no segment
 through backs off 5 / 15 / 60 s without a new episode, and a 404 on the init segment ends the stream.
 
+**Round 12** (tests in test/review/fable_r110r12_*): the answer to a start request - the nonce that lets its asker stop
+the stream - was broadcast and retained, so any key holder could stop another viewer's TV; every answer under a nonce
+now goes to the asker only (the room hears the plain broadcast); a stream that ended itself was always called "the
+encoder kept failing" - the stream keeps why it died (encoder / picture / relay) and the reader and the viewers are told
+that. A hunt for other secrets (TV token, room key, pub token) in logs, uploads, cards, viewers or the relay found none.
+
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 
 - **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the

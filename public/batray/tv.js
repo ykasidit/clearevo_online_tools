@@ -113,7 +113,7 @@ export class TvStream {
     const died = (what) => (e) => {
       if (isAbort(e)) return;
       this.fail(new Error(`${what} loop died: ${e.message}`));
-      if (what === 'frame') this.die(`the picture stopped (${e.message})`);    // no frames: the stream must not sit "live" (F9)
+      if (what === 'frame') this.die(`the picture stopped (${e.message})`, 'picture');    // no frames: the stream must not sit "live" (F9)
     };
     this.task = this.frames(signal).catch(died('frame'));
     void every(5000, () => this.poll(), { signal, onError: (e) => this.uploadFailed(`status: ${e.message}`, 'status') }).catch(died('status'));
@@ -142,7 +142,7 @@ export class TvStream {
     this.rebuilds = this.rebuilds.filter((t) => now - t < 3600e3);
     if (this.rebuilds.length >= REBUILD_MAX) {
       this.log(`tv: the encoder failed again (${e.message}) - ${REBUILD_MAX} new ones within an hour, the stream stops`);
-      this.die(`the video encoder keeps failing (${e.message})`);         // the uploader ends after what is queued, stopped or not
+      this.die(`the video encoder keeps failing (${e.message})`, 'encoder');         // the uploader ends after what is queued, stopped or not
       return;
     }
     this.rebuilds.push(now);
@@ -237,7 +237,7 @@ export class TvStream {
       if (r.key === 'late') throw new Error(`${path}: no answer in ${this.uploadMs / 1000} s`);
       const res = r.value;
       if ((res.status === 404 || res.status === 409) && path.startsWith('seg')) { this.revive(`${path}: ${res.status}`); return; }
-      if (res.status === 404 && path === 'init.mp4') { this.log('tv: the relay no longer has this stream (404 on the init segment)'); this.die('the relay no longer has this stream'); return; }
+      if (res.status === 404 && path === 'init.mp4') { this.log('tv: the relay no longer has this stream (404 on the init segment)'); this.die('the relay no longer has this stream', 'relay'); return; }
       if (!res.ok) throw new Error(`${path}: ${res.status}`);
       this.state.bytes += bytes.length; if (path.startsWith('seg')) { this.state.segs++; this.unconfirmed = false; }
       this.uploadOk();
@@ -306,9 +306,10 @@ export class TvStream {
     } catch (e) { if (!isAbort(e)) this.uploadFailed(`status: ${e.message}`, 'status'); }
   }
   /** The stream cannot go on: it says so, the loops end, the uploader sends what is queued. */
-  die(why) {
+  /** kind: encoder | picture | relay - why it ended, in a word the app can say truthfully (V2). */
+  die(why, kind = 'encoder') {
     if (this.died) return;
-    this.died = true; this.state.live = false; this.state.error = why;
+    this.died = true; this.diedKind = kind; this.state.live = false; this.state.error = why;
     this.ac.abort(); this.q.push(END); this.emit();
   }
   fail(e) {

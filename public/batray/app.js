@@ -27,7 +27,7 @@ import { connState, connCard, connButton, packChipState, wakeWantedByConn, known
 import { BleConn } from './conn.js';
 import { shareState, shareTapDecision, shareSetupModel, shareSetupCancelled, shareBegin, shareStarted, shareFailed, shareStopped, shareButton, viewersChange, liveText, reachState, reachEvent, reachSettle, viewState, viewerEvent, viewHello, viewerDataSeen, viewPacks, remotePackDecision, remoteLiveDecision, remotePackState, viewPackPick, dataPublishDue, reconnectProgress } from './share-logic.js';
 import { uiState, tabTap, sheetOpen, sheetClose, backDecision, lowPowerSet, sheetModel, backdropDecision } from './ui-logic.js';
-import { tvUiState, tvTapDecision, tvCloseDecision, tvStartDecision, tvStarted, tvStartFailed, tvStopped, tvButtons, tvPreviewWanted, tvPreviewToggle, previewState, previewEvent, previewSource, tvLink, tvMp4Link, tvReqState, tvReqDecision, tvIdleDecision, tvInfo, tvInfoValid, tvInfoDue, tvUplinkNote, tvPreviewLink, tvRemoteGone, tvAskSettled, tvHeardAt, tvOffWhy, tvReaderCanMake, TV_ANSWER_MS, TV_INFO_EVERY_MS } from './tv-logic.js';
+import { tvUiState, tvTapDecision, tvCloseDecision, tvStartDecision, tvStarted, tvStartFailed, tvStopped, tvButtons, tvPreviewWanted, tvPreviewToggle, previewState, previewEvent, previewSource, tvLink, tvMp4Link, tvReqState, tvReqDecision, tvIdleDecision, tvInfo, tvInfoValid, tvInfoDue, tvUplinkNote, tvPreviewLink, tvRemoteGone, tvAskSettled, tvHeardAt, tvOffWhy, tvDiedWhy, tvReaderCanMake, TV_ANSWER_MS, TV_INFO_EVERY_MS } from './tv-logic.js';
 import { startDemo } from './demo.js';
 import { I18N, detectLang } from './i18n.js';
 import { Publisher, Viewer } from './live.js';
@@ -3043,7 +3043,7 @@ function renderTvButtons() {
 function tvStateSeen(t, st) {
   if (tv !== t) return;
   renderTv();
-  if (t.died) { void stopTv('encoder failed'); return; }
+  if (t.died) { void stopTv(tvDiedWhy(t.diedKind)); return; }        // the true reason, for the log and the viewers (V2)
   void publishTv();                                                         // viewers follow the reader's stream (throttled: tvInfoDue)
   if (tvIdleDecision(tvReqS, { running: !!st.live, subs: st.subs, pullAgeS: st.pullAgeS, now: performance.now() }) === 'stop') { log('tv: no TV has been on the stream a viewer asked for in 3 min - stopping it'); void stopTv('no TV watching'); }
 }
@@ -3099,7 +3099,7 @@ async function stopTv(why = 'card') {
   tvInfoLast = null; void publishTv({ why: tvOffWhy(why) });               // viewers learn at once, and why (G10)                                      // viewers learn at once that the stream is gone
   await t.stop();
   if (!tv) { tvPreviewArmed = false; unloadPreview($('tvVideo')); $('tvQr').hidden = true; }    // unless a newer stream owns the card by now
-  syncWake(); toast(T.tvStopped, 5000);
+  syncWake(); toast(['no TV watching', 'encoder failed', 'picture stopped', 'relay dropped it'].includes(why) ? T.tvRemoteEnded(tvOffWhy(why)) : T.tvStopped, why === 'card' || why === 'toolbar' ? 5000 : 9000);   // a stream that ended itself says why (V2)
 }
 // ---- The reader makes the TV stream (0.9.110; decisions in tv-logic.js). The reader: a viewer's request (decrypted
 // by the Publisher) starts, answers or stops its stream; its `tv` message (retained) tells every viewer where the
@@ -3155,7 +3155,7 @@ async function tvRequest(v, from) {
     if (!(tv && tv.state.live)) why = failed ? 'failed' : 'cancelled';
   } else if (d.act === 'stop') await stopTv('a viewer');
   if (v.act === 'start' && !why && !(tv && tv.state.live)) why = 'failed';  // a start is never answered "off" without a reason (F5)
-  await publishTv({ nonce: v.nonce, why, started: started && !!(tv && tv.state.live) });
+  await publishTv({ nonce: v.nonce, why, started: started && !!(tv && tv.state.live) }, from || null);   // to the asker only: its nonce is what lets it stop the stream (V1); the room heard the plain broadcast
 }
 /** A viewer: the reader's stream is no longer there (its "off", or no word from the reader for over a minute). said =
  *  the reader's own off message: only then is a card closed here forgotten (G1); its reason is shown (G10). */
