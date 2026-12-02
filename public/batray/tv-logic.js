@@ -221,11 +221,11 @@ export const TV_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
  *  (G9); of (a stop): the nonce of the start it belongs to - only the request that started a stream may stop it (H1). */
 export const TV_RES = ['1280x720', '1920x1080'];
 export function tvReqValid(v) {
-  return !!v && typeof v === 'object' && (v.act === 'start' || v.act === 'stop') && typeof v.nonce === 'string' && /^[A-Za-z0-9]{1,32}$/.test(v.nonce) && (v.res === undefined || TV_RES.includes(v.res)) && (v.of === undefined || (typeof v.of === 'string' && /^[A-Za-z0-9]{1,32}$/.test(v.of)));
+  return !!v && typeof v === 'object' && (v.act === 'start' || v.act === 'stop') && typeof v.nonce === 'string' && /^[A-Za-z0-9]{1,32}$/.test(v.nonce) && (v.res === undefined || TV_RES.includes(v.res)) && (v.of === undefined || (typeof v.of === 'string' && /^[A-Za-z0-9]{1,32}$/.test(v.of))) && (v.pack === undefined || (typeof v.pack === 'string' && v.pack.length >= 1 && v.pack.length <= 64));
 }
 /** The reader's own facts about its TV stream: who started it, when, when a TV was last on it. Times are a monotonic
  *  clock (performance.now) in the app; a difference below 0 (a clock that went back) counts as elapsed. */
-export function tvReqState() { return { lastAt: 0, lastAct: '', by: null, startNonce: '', startedAt: 0, tvSeenAt: 0 }; }
+export function tvReqState() { return { lastAt: 0, lastAct: '', by: null, startNonce: '', pack: '', startedAt: 0, tvSeenAt: 0 }; }
 /** What the reader does with a viewer's request. act: ignore | answer (with the stream as it is) | wait (the stream is
  *  starting: answer when the start settles) | start | stop | refuse. Only a repeat of the same act within
  *  TV_REQ_MIN_MS is ignored: a stop right after a start is real (0.9.110 review F6), and the relay-side budget per
@@ -268,6 +268,16 @@ export const TV_TICK_GAP_MS = 5000;
 export function tvHeardAt(at, gapMs, canHear) { return canHear && gapMs >= 0 && gapMs <= TV_TICK_GAP_MS ? at : at + Math.max(0, gapMs); }
 /** Why the reader's stream ended, for the off message: the stop's own reason in a word the viewers can show. */
 export function tvOffWhy(stopWhy) { return ({ 'no TV watching': 'idle', 'a viewer': 'viewer', 'encoder failed': 'failed' })[stopWhy] || 'reader'; }
+/** A viewer: can the reader make the TV stream? Only 0.9.110 and later answer a request; an older reader page (not
+ *  reloaded since) would leave the viewer waiting 20 s for nothing (round 6, M3). Unknown version = ask. */
+export const TV_READER_MIN = [0, 9, 110];
+export function tvReaderCanMake(version) {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(version || ''));
+  if (!m) return true;
+  const v = [+m[1], +m[2], +m[3]];
+  for (let i = 0; i < 3; i++) if (v[i] !== TV_READER_MIN[i]) return v[i] > TV_READER_MIN[i];
+  return true;
+}
 /** A viewer: does the reader's message settle the ask waiting here? An answer under its nonce does; so does the
  *  broadcast that the stream is on, for a start (the reader broadcasts before it answers, F7), or off, for a stop. */
 export function tvAskSettled(ask, info) {
@@ -277,16 +287,16 @@ export function tvAskSettled(ask, info) {
 }
 /** The reader's message about its TV stream (retained slot 'tv'). Only the stream id goes: a viewer builds the links
  *  on its own origin from it, so a message can never point a TV anywhere else. */
-export function tvInfo(st, { by = null, nonce = '', why = '', started = false } = {}) {
+export function tvInfo(st, { by = null, nonce = '', why = '', started = false, pack = '' } = {}) {
   const on = !!(st && st.live && st.id);
   return { on, id: on ? st.id : null, by: on ? by : null, segs: on ? st.segs : 0, queue: on ? Math.max(0, st.uploading || 0) : 0, dropped: on ? (st.droppedRecent ?? st.dropped) || 0 : 0,
-    episodes: on ? st.episodes || 0 : 0, error: on && st.error ? String(st.error).slice(0, 120) : '', nonce, why, started: on && !!started };
+    episodes: on ? st.episodes || 0 : 0, error: on && st.error ? String(st.error).slice(0, 120) : '', nonce, why, started: on && !!started, pack: on ? String(pack || '').slice(0, 64) : '' };
 }
 /** A viewer's check of the reader's message: the shape, and an id that is only an id. */
 export function tvInfoValid(v) {
   if (!v || typeof v !== 'object' || typeof v.on !== 'boolean') return false;
   if (v.on && !(typeof v.id === 'string' && TV_ID_RE.test(v.id))) return false;
-  return ['nonce', 'why', 'error'].every((k) => v[k] === undefined || typeof v[k] === 'string') && (v.started === undefined || typeof v.started === 'boolean');
+  return ['nonce', 'why', 'error', 'pack'].every((k) => v[k] === undefined || typeof v[k] === 'string') && (v.started === undefined || typeof v.started === 'boolean');
 }
 /** The reader repeats the message when something a viewer shows changed, or every TV_INFO_EVERY_MS. */
 export function tvInfoDue(last, info, now) {

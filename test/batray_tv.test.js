@@ -309,7 +309,7 @@ test('a stream a viewer started ends 3 min after the last TV left it (or its sta
 test('the reader\'s TV message carries the stream id only (a viewer builds the links on its own origin), and a viewer refuses anything else', () => {
   const st = { live: true, id: 'fakeTvId0000000000000', url: 'https://evil.example/x.m3u8', segs: 7, uploading: 3, dropped: 2, episodes: 1, error: null };
   const i = tvInfo(st, { by: 'viewer', nonce: 'n1' });
-  assert.deepEqual(i, { on: true, id: 'fakeTvId0000000000000', by: 'viewer', segs: 7, queue: 3, dropped: 2, episodes: 1, error: '', nonce: 'n1', why: '', started: false });
+  assert.deepEqual(i, { on: true, id: 'fakeTvId0000000000000', by: 'viewer', segs: 7, queue: 3, dropped: 2, episodes: 1, error: '', nonce: 'n1', why: '', started: false, pack: '' });
   assert.equal(tvInfo(st, { by: 'viewer', nonce: 'n1', started: true }).started, true, 'the answer to the request that started it says so (round 4, H1)');
   assert.ok(!('url' in i) && tvInfoValid(i));
   assert.deepEqual(tvInfo(null, { why: 'off', nonce: 'n2' }).on, false);
@@ -332,4 +332,14 @@ test('the slow-upload note and the yield rule: the live readings first, a segmen
   assert.equal(tvUplinkNote({ queue: 2, dropped: 0 }, T), 'slow 2/0'); assert.equal(tvUplinkNote({ queue: 0, dropped: 4 }, T), 'slow 0/4');
   assert.equal(tvYieldDecision(0, 0), 'send'); assert.equal(tvYieldDecision(TV_YIELD_BYTES, 0), 'send');
   assert.equal(tvYieldDecision(TV_YIELD_BYTES + 1, 0), 'wait'); assert.equal(tvYieldDecision(TV_YIELD_BYTES + 1, TV_YIELD_MS), 'drop');
+});
+
+test('round 6: a request names the pack the viewer looks at; an older reader cannot make the stream (it is not asked)', async () => {
+  const { tvReaderCanMake } = await import('../public/batray/tv-logic.js');
+  assert.ok(tvReqValid({ act: 'start', nonce: 'a1', pack: 'm-00' }));
+  for (const pack of ['', 5, 'x'.repeat(65)]) assert.equal(tvReqValid({ act: 'start', nonce: 'a1', pack }), false, JSON.stringify(pack));
+  assert.equal(tvInfo({ live: true, id: 'abc', segs: 1 }, { pack: 's-01' }).pack, 's-01');
+  assert.equal(tvInfo(null, { pack: 's-01' }).pack, '');
+  for (const v of ['0.9.110', '0.9.111', '0.10.0', '1.0.0', '', 'junk']) assert.equal(tvReaderCanMake(v), true, v);
+  for (const v of ['0.9.108', '0.9.99', '0.8.200']) assert.equal(tvReaderCanMake(v), false, v);
 });

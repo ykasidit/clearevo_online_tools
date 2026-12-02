@@ -207,6 +207,12 @@ could then not stop its own stream - a tab whose ask was settled by that stream 
 a viewer that once unfolded the empty TV card got the next stream's video without a tap; a viewer that gives up after
 20 s without an answer tells the reader to stop that start (it would run for nobody).
 
+**Round 6** (tests in test/review/fable_r110r6_*): with two or more packs the TV showed the pack picked on the reader,
+not the one the asking viewer looked at - the request names the pack, the reader's stream draws it without touching its
+own chip, and the `tv` message names it so viewers draw the same one; the viewer's drawn picture stayed black (or froze)
+while the stream player was not playing; a reader page older than 0.9.110 (its version is in every hello) is no longer
+asked - the viewer makes the stream at once and says to reload BatRay on the reader.
+
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 
 - **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the
