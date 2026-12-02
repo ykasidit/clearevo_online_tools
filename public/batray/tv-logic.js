@@ -217,9 +217,10 @@ export const TV_ANSWER_MS = 20000;      // a viewer waits this long for the read
 export const TV_INFO_EVERY_MS = 30000;  // the reader repeats its TV message this often while the stream runs
 export const TV_INFO_STALE_MS = 75000;  // a viewer takes an older TV message for a stream that is gone (the reader closed)
 export const TV_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-/** A viewer's request, after decryption: { act: 'start' | 'stop', nonce }. */
+/** A viewer's request, after decryption: { act: 'start' | 'stop', nonce, res? } - res: the resolution the viewer picked (G9). */
+export const TV_RES = ['1280x720', '1920x1080'];
 export function tvReqValid(v) {
-  return !!v && typeof v === 'object' && (v.act === 'start' || v.act === 'stop') && typeof v.nonce === 'string' && /^[A-Za-z0-9]{1,32}$/.test(v.nonce);
+  return !!v && typeof v === 'object' && (v.act === 'start' || v.act === 'stop') && typeof v.nonce === 'string' && /^[A-Za-z0-9]{1,32}$/.test(v.nonce) && (v.res === undefined || TV_RES.includes(v.res));
 }
 /** The reader's own facts about its TV stream: who started it, when, when a TV was last on it. Times are a monotonic
  *  clock (performance.now) in the app; a difference below 0 (a clock that went back) counts as elapsed. */
@@ -258,6 +259,13 @@ export function tvIdleDecision(rs, { running, subs, pullAgeS, now }) {
 export function tvPreviewLink(url) { return url + (url.includes('?') ? '&' : '?') + 'preview=1'; }
 /** A viewer: the reader's last TV message is older than this (relay age at arrival + time since) = the stream is gone. */
 export function tvRemoteGone(ageAtArrivalMs, sinceMs) { return ageAtArrivalMs + Math.max(0, sinceMs) > TV_INFO_STALE_MS; }
+/** A viewer's clock on the reader's last TV message counts only time in which a message could have arrived: a tick
+ *  gap over TV_TICK_GAP_MS (a frozen or slept page) or a tick while this phone's socket is down moves the arrival
+ *  mark forward (G1: back in the tab after 2 min, a stream that never stopped was called ended). */
+export const TV_TICK_GAP_MS = 5000;
+export function tvHeardAt(at, gapMs, canHear) { return canHear && gapMs >= 0 && gapMs <= TV_TICK_GAP_MS ? at : at + Math.max(0, gapMs); }
+/** Why the reader's stream ended, for the off message: the stop's own reason in a word the viewers can show. */
+export function tvOffWhy(stopWhy) { return ({ 'no TV watching': 'idle', 'a viewer': 'viewer', 'encoder failed': 'failed' })[stopWhy] || 'reader'; }
 /** A viewer: does the reader's message settle the ask waiting here? An answer under its nonce does; so does the
  *  broadcast that the stream is on, for a start (the reader broadcasts before it answers, F7), or off, for a stop. */
 export function tvAskSettled(ask, info) {
@@ -269,7 +277,7 @@ export function tvAskSettled(ask, info) {
  *  on its own origin from it, so a message can never point a TV anywhere else. */
 export function tvInfo(st, { by = null, nonce = '', why = '' } = {}) {
   const on = !!(st && st.live && st.id);
-  return { on, id: on ? st.id : null, by: on ? by : null, segs: on ? st.segs : 0, queue: on ? Math.max(0, st.uploading || 0) : 0, dropped: on ? st.dropped || 0 : 0,
+  return { on, id: on ? st.id : null, by: on ? by : null, segs: on ? st.segs : 0, queue: on ? Math.max(0, st.uploading || 0) : 0, dropped: on ? (st.droppedRecent ?? st.dropped) || 0 : 0,
     episodes: on ? st.episodes || 0 : 0, error: on && st.error ? String(st.error).slice(0, 120) : '', nonce, why };
 }
 /** A viewer's check of the reader's message: the shape, and an id that is only an id. */
@@ -281,11 +289,12 @@ export function tvInfoValid(v) {
 /** The reader repeats the message when something a viewer shows changed, or every TV_INFO_EVERY_MS. */
 export function tvInfoDue(last, info, now) {
   if (!last) return true;
-  const key = (i) => `${i.on}|${i.id}|${i.episodes}|${i.error}|${i.queue >= 2}|${i.dropped}|${i.by}`;
+  const key = (i) => `${i.on}|${i.id}|${i.segs >= 3}|${i.episodes}|${i.error}|${i.queue >= 2}|${i.dropped}|${i.by}`;   // segs >= 3: viewers stop saying "starting" at once (G6)
   const el = now - last.at;
   return key(last.info) !== key(info) || el < 0 || el >= TV_INFO_EVERY_MS;
 }
 /** The slow-uplink line under the stream (owner: "warn slow upload, how many waiting, drop the old ones"). '' when fine. */
+export const TV_DROP_RECENT_MS = 60000;  // the card's "dropped" counts the last minute
 export function tvUplinkNote({ queue, dropped }, T) { return queue >= 2 || dropped > 0 ? T.tvSlow(queue, dropped) : ''; }
 /** Before a segment goes out on the reader: the live readings go first. 'send' | 'wait' | 'drop'. */
 export const TV_YIELD_BYTES = 32768, TV_YIELD_MS = 3000;

@@ -144,6 +144,9 @@ export default {
         assert.ok(/reqAdmit\(this\.reqGate[\s\S]{0,200}decrypt\(/.test(live) && !/this\.log\('live: a viewer request could not be decrypted/.test(live), 'requests are budgeted per viewer before the decrypt and drops are summarised (F4)');
         assert.ok(/if \(w\.cancelled \|\| tvS\.phase !== 'starting'\) return null/.test(app) && /function endAsk\(/.test(app), 'an ask that ended (Cancel, Stop, a newer ask) never runs on (F13)');
         assert.ok(!/now: Date\.now\(\) \}\) === 'stop'/.test(app) && /tvReqDecision\(tvReqS, \{[^}]*now \}/.test(app), 'the request and idle clocks are monotonic (F12)');
+        assert.ok(/pub\.backlog\(\) > xferBacklog\(!!\(tv && tv\.state\.live\)\)/.test(app), 'a history transfer paces itself under the TV\'s yield line while a TV stream runs (round 3, G3)');
+        const tvjs = h.strip(h.read('tv.js'));
+        assert.ok(/probe: \(\) => VideoEncoder\.isConfigSupported\(cfg\), late: \(s\) => sleep\(probeBy\.left\(\), s\)/.test(tvjs) && !/await VideoEncoder\.isConfigSupported/.test(tvjs), 'the codec probe is bounded and stoppable (round 3, G8)');
       });
       test('alerts.js: settings strings from storage are escaped in the form (a restored settings file must not script the page - Fable review 2026-11-01)', () => {
         const src = h.strip(h.read('alerts.js'));

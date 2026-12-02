@@ -184,6 +184,17 @@ reader's broadcast arrived before its answer and the viewer's success toast neve
 "keep this tab in front" showed for a stream this phone does not make; the stream ending while the TV list was open
 threw a TypeError; the request clocks were wall-clock sums; an old ask woke inside a newer one.
 
+**Round 3** (tests in test/review/fable_r110r3_*): a viewer back in the tab after over a minute away called a running
+stream ended - time in which no message could arrive (a frozen page, its own socket down) no longer counts; Close on a
+card that opened by itself told the reader to stop another viewer's stream - only the tab that asked for a stream
+(kept for the tab's life) may stop it, other viewers only close their card; a history transfer kept the share socket
+above the TV's yield line and every segment was dropped - while a TV stream runs the transfer paces itself at 16 KB;
+the "asking the reader phone" line was in a hidden element; a Start while this phone's own socket reopened made the
+stream here and called the reader offline - it waits up to 10 s for the link; viewers heard of the first segments
+only 30 s later; one dropped segment said "slow upload" for the whole stream - the card counts the last minute; the
+codec probe had no timeout or stop; the resolution picked on a viewer now goes with the request; a stream the reader
+ends tells the viewers why, and the 3 min rule is on the card.
+
 From the owner's viewer log of 2026-12-02 (Android 10, Chrome 158, mobile data, casting to a Google TV):
 
 - **The TV stopped after the phone left the tab and came back.** A hidden tab's timers fire on whole seconds, so the

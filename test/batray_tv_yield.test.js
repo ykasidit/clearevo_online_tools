@@ -49,3 +49,11 @@ test('with the share socket clear, segments go at once (the yield costs nothing)
     assert.equal(s.t.state.dropped, 0);
   } finally { await s.t.stop(); p.restore(); }
 });
+
+test('round 3 (G3): while a TV stream runs, a history transfer paces itself below the TV\'s yield line, so neither starves the other', async () => {
+  const { xferBacklog, XFER_BACKLOG } = await import('../public/batray/history-logic.js');
+  const { tvYieldDecision } = await import('../public/batray/tv-logic.js');
+  assert.ok(xferBacklog(true) < TV_YIELD_BYTES, 'the transfer parks the socket where every TV segment yields');
+  assert.equal(tvYieldDecision(xferBacklog(true), 0), 'send');
+  assert.equal(xferBacklog(false), XFER_BACKLOG, 'without a TV stream the transfer keeps its pace');
+});

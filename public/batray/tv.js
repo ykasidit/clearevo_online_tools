@@ -13,9 +13,9 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 
 import { Muxer, StreamTarget } from './mp4-muxer.js';
-import { BoxSplitter, takeSegments, tvLink, tvMp4Link, frameClock, frameClockRebuilt, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog, tvYieldDecision } from './tv-logic.js';
+import { BoxSplitter, takeSegments, tvLink, tvMp4Link, frameClock, frameClockRebuilt, frameStep, frameDelayMs, openSegmentS, lateLine, segLogState, segLog, tvYieldDecision, TV_DROP_RECENT_MS } from './tv-logic.js';
 import { drawTvFrame } from './tv-draw.js';
-import { Channel, select, sleep, every, isAbort, abortError } from './sync.js';
+import { Channel, select, sleep, every, isAbort, abortError, deadline } from './sync.js';
 
 const API = '/batray/api';
 // H.264 first (what a Chromecast / Android TV / smart-TV player expects in HLS);
@@ -57,7 +57,7 @@ export class TvStream {
     this.bitrate = o.bitrate || Math.round(this.width * this.height * 0.25);   // ~500 kbps at 1080p: a near-static picture needs far less
     this.model = o.model || (() => ({ waiting: true })); this.log = o.log || (() => {}); this.onState = o.onState || (() => {});
     this.codecs = o.codecs || TV_CODECS;
-    this.state = { live: false, url: null, mp4Url: null, id: null, codec: null, segs: 0, bytes: 0, hits: 0, pullAgeS: null, subs: 0, error: null, uploading: 0, dropped: 0 };
+    this.state = { live: false, url: null, mp4Url: null, id: null, codec: null, segs: 0, bytes: 0, hits: 0, pullAgeS: null, subs: 0, error: null, uploading: 0, dropped: 0, droppedRecent: 0 };
     this.onFrame = o.onFrame || (() => {});
     this.state = { ...this.state, episodes: 0 };
     this.frame = 0; this.n = 0; this.tick = 0; this.fc = frameClock(); this.pendingDurs = []; this.segLog = segLogState();
@@ -66,18 +66,31 @@ export class TvStream {
     this.lastErr = null; this.errRepeat = 0;
     this.uploadMs = o.uploadMs || UPLOAD_MS; this.queueMax = o.queueMax || QUEUE_MAX;
     this.yieldTo = o.yieldTo || null;                                    // the reader: bytes still queued on the share socket - the live readings go first (0.9.110)
-    this.q = new Channel(); this.ac = new AbortController(); this.task = null; this.startTask = null; this.sendTask = null; this.stopped = false; this.dropped = 0;
+    this.q = new Channel(); this.ac = new AbortController(); this.task = null; this.startTask = null; this.sendTask = null; this.stopped = false; this.dropped = 0; this.dropTimes = [];
     this.encErr = null; this.busySince = null; this.rebuilds = []; this.died = false;
   }
-  emit() { this.onState({ ...this.state }); }
+  emit() { this.recentDrops(); this.onState({ ...this.state }); }
+  /** A dropped segment: the total for the log, the last minute's for the card (G7: one drop said "slow upload" for hours). */
+  noteDrop() { this.dropped++; this.state.dropped = this.dropped; this.dropTimes.push(this.now()); this.recentDrops(); }
+  recentDrops() {
+    const now = this.now();
+    while (this.dropTimes.length && (now - this.dropTimes[0] > TV_DROP_RECENT_MS || this.dropTimes.length > 120)) this.dropTimes.shift();
+    this.state.droppedRecent = this.dropTimes.length;
+  }
 
   /** One start per stream: a second call gets the first one's promise (never a second relay stream). */
   start() { if (this.startTask === null) this.startTask = this.begin(); return this.startTask; }
   async begin() {
     if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') { const e = new Error('no WebCodecs'); e.code = 'nocodec'; throw e; }
+    const probeBy = deadline(RELAY_MS);                                    // all probes together: bounded and stoppable (G8)
     for (const c of this.codecs) {
       const cfg = this.encoderConfig(c);
-      try { const r = await VideoEncoder.isConfigSupported(cfg); this.log(`tv: codec ${c} ${r.supported ? 'supported' : 'not supported'}`); if (r.supported) { this.codec = c; break; } } catch (e) { this.log(`tv: codec ${c} probe failed: ${e.message}`); }
+      if (probeBy.left() <= 0) { this.log(`tv: codec ${c} not probed - the probes took over ${RELAY_MS / 1000} s`); continue; }
+      try {                                                                // a probe that never answers counts as "not supported"
+        const r = await select(this.ac.signal, { probe: () => VideoEncoder.isConfigSupported(cfg), late: (s) => sleep(probeBy.left(), s) });
+        if (r.key === 'late') { this.log(`tv: codec ${c} probe gave no answer`); continue; }
+        this.log(`tv: codec ${c} ${r.value.supported ? 'supported' : 'not supported'}`); if (r.value.supported) { this.codec = c; break; }
+      } catch (e) { if (isAbort(e)) throw e; this.log(`tv: codec ${c} probe failed: ${e.message}`); }
     }
     if (!this.codec) { const e = new Error('no supported video encoder'); e.code = 'nocodec'; throw e; }
     this.own();                                                           // stopped while the codecs were probed
@@ -193,7 +206,7 @@ export class TvStream {
       while (this.q.size >= this.queueMax) {
         const old = this.q.remove((x) => x !== END && x.path.startsWith('seg'));
         if (!old) break;
-        this.state.uploading--; this.dropped++; this.state.dropped = this.dropped;
+        this.state.uploading--; this.noteDrop();
         if (this.dropped === 1 || this.dropped % 50 === 0) this.log(`tv: the uplink is behind - dropped ${this.dropped} old segment${this.dropped > 1 ? 's' : ''} so far (queue ${this.queueMax})`);
       }
     }
@@ -239,7 +252,7 @@ export class TvStream {
       const d = tvYieldDecision(this.yieldTo(), this.now() - t0);
       if (d === 'send') return true;
       if (d === 'drop') {
-        this.dropped++; this.state.dropped = this.dropped;
+        this.noteDrop();
         if (this.dropped === 1 || this.dropped % 50 === 0) this.log(`tv: the live readings are using the uplink - dropped ${this.dropped} segment${this.dropped > 1 ? 's' : ''} so far`);
         return false;
       }

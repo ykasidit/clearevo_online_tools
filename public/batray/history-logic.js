@@ -26,6 +26,9 @@ export const XFER_CHUNK = 12 * 1024;            // gz bytes per envelope (16 KB 
 export const XFER_ROWS = 2000;                  // rows per transfer file (a viewer gets a day in a few files, each verified on its own)
 export const XFER_MAX_ROWS = 200000;            // per request, newest days first
 export const XFER_BACKLOG = 128 * 1024;         // send the next chunk only when the channels have less queued than this
+export const XFER_BACKLOG_TV = 16 * 1024;       // ... while the reader makes a TV stream: below its yield line (tv-logic TV_YIELD_BYTES), or no segment ever goes (0.9.110 review G3)
+/** The transfer's pacing line: a bulk transfer must not park the socket where the TV stream always yields. */
+export function xferBacklog(tvRunning) { return tvRunning ? XFER_BACKLOG_TV : XFER_BACKLOG; }
 export const HIST_REQ_MS = 10 * 60e3;           // a viewer asks again this often (it asks at once when the link comes up)
 export const GAP_REQ_MS = 5000;                 // ... and this soon after a live row shows a hole in its copy of today
 export const GAP_ASKS_MAX = 3;                  // unanswered 5 s gap requests before falling back to the 10 min rhythm (2026-09-22 log: asked every 5 s for 5 h)
