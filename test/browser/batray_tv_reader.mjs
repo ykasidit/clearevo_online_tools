@@ -133,7 +133,7 @@ await evalJs(`document.getElementById('demoBtn').click(); 1`); await sleep(2500)
 await evalJs(`localStorage.removeItem(window.__batrayTest.tabKey('share_last')); document.getElementById('share').click(); 1`); await sleep(300);
 await evalJs(`document.getElementById('shareGo').click(); 1`); await sleep(1500);
 await evalJs(helpers(`new URL(window.__batrayTest.pubLink()).hash.replace('#k=', '')`));
-const tvAnswers = `(async () => { const out = []; for (const m of window.__wsSent.filter((x) => x.type === 'd' && x.slot === 'tv')) out.push((await window.__dec(m.b)).v); return out; })()`;
+const tvAnswers = `(async () => { const out = []; for (const m of window.__wsSent.filter((x) => x.type === 'd' && (x.slot === 'tv' || x.to))) { const e = await window.__dec(m.b); if (e.k === 'tv') out.push({ ...e.v, to: m.to || null }); } return out; })()`;   // round 9: refusals and plain answers go to the asker only
 const ask = (act, nonce, of = '') => evalJs(`(async () => { window.__sock(/role=pub/).push({ type: 'req', from: 'viewer9', b: await window.__enc({ k: 'tv-req', p: { id: '*', name: '*' }, t: Date.now(), v: { act: '${act}', nonce: '${nonce}'${of ? `, of: '${of}'` : ''} } }) }); return 1; })()`);
 check('the reader\'s TV card has the setting, on by default', await evalJs(`!document.getElementById('tvViewersRow').hidden && document.getElementById('tvViewers').checked`));
 await ask('start', 'rq1'); await sleep(3500);
@@ -149,7 +149,7 @@ check('the viewer that asked can stop it: the reader stops and tells the room th
 await evalJs(`document.getElementById('tvViewers').click(); 1`);
 await sleep(2100); await ask('start', 'rq3'); await sleep(1200);
 rs = await evalJs(`({ st: window.__batrayTest.tvState(), off: localStorage.getItem('batray_tv_viewers') })`); ans = await evalJs(tvAnswers);
-check('switched off on the reader: a viewer\'s request is refused (why: off), nothing starts', rs.st === null && rs.off === '0' && ans.some((a) => a.nonce === 'rq3' && a.on === false && a.why === 'off'), { rs, ans: ans.slice(-1) });
+check('switched off on the reader: a viewer\'s request is refused (why: off), nothing starts', rs.st === null && rs.off === '0' && ans.some((a) => a.nonce === 'rq3' && a.on === false && a.why === 'off' && a.to === 'viewer9'), { rs, ans: ans.slice(-1) });
 await evalJs(`document.getElementById('tvViewers').click(); 1`);
 // a stream started on the reader is not stopped by a viewer
 await evalJs(`window.__batrayTest.startTv({ res: '640x360', codecs: ['vp09.00.10.08'] })`); await sleep(1500);
