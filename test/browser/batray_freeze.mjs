@@ -271,6 +271,8 @@ const qr = await evalJs(`(() => {
 check('the share link renders as a QR code', qr.ok === true && qr.w > 150 && qr.dark > 500, qr);
 
 const thrown = events.filter((e) => e.method === 'Runtime.exceptionThrown').map((e) => e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text);
+const lw = await evalJs(`({ shown: !document.getElementById('linkWarn').hidden, text: document.getElementById('linkWarn').textContent, drops: (window.__batrayTest.logLines ? window.__batrayTest.logLines() : []).filter((l) => /drop \\(/.test(l)).length })`);
+check('link quality (0.9.111): this test drops the Bluetooth link three times or more, and the reader then says "weak Bluetooth link to n11: N drops"', lw.drops >= 3 && lw.shown && new RegExp(`Weak Bluetooth link to n11: ${lw.drops} drops`).test(lw.text), lw);
 check('no page exceptions', thrown.length === 0, thrown);
 
 ws.close();

@@ -25,6 +25,7 @@
 
 
 export const STATUS_EVERY_MS = 60000;
+export const LINK_WINDOW_MS = 3600000, LINK_WEAK_DROPS = 3, LINK_MAX_EVENTS = 500;   // link quality: the last hour; weak from 3 drops (below)
 
 const mb = (b) => (typeof b === 'number' && b > 0 ? Math.round(b / 1048576) : null);
 
@@ -44,7 +45,7 @@ export function statusSnapshot({
     br: browser ? `${browser.name} ${browser.version}` : '', os: browser ? browser.os || '' : '',
     miss: [...missing], wake: !!wake, sharing: !!sharing, tone: String(tone || ''),   // the quiet tone (0.9.106): playing / off / tap / waiting / idle
     net: net ? { on: net.online !== false, type: net.type || '' } : null,
-    packs: packs.map((p) => ({ name: String(p.name || '').slice(0, 32), conn: !!p.connected, at: p.at || null, soc: p.soc ?? null, v: p.v ?? null, a: p.a ?? null })),
+    packs: packs.map((p) => ({ name: String(p.name || '').slice(0, 32), conn: !!p.connected, at: p.at || null, soc: p.soc ?? null, v: p.v ?? null, a: p.a ?? null, drops: p.drops ?? null, fails: p.fails ?? null })),   // drops / fails: the last hour (link quality)
     prev: prev ? { clean: !!prev.clean, at: prev.at || null } : null,
     setup: setup ? { ready: setup.ready, total: setup.total, missing: [...setup.missing], todo: [...setup.todo], off: [...(setup.off || [])] } : null,   // the reader checklist (0.9.72)
   };
@@ -54,7 +55,7 @@ export function statusSnapshot({
  *  step, a pack connecting or dropping, the history store falling back to memory, the network, the wake lock. */
 export function statusChanged(a, b) {
   if (!a || !b) return true;
-  const key = (s) => [s.vis, s.bat ? s.bat.chg : '-', s.bat ? Math.floor(s.bat.pct / 10) : '-', s.packs.map((p) => `${p.name}:${p.conn}`).join(','),
+  const key = (s) => [s.vis, s.bat ? s.bat.chg : '-', s.bat ? Math.floor(s.bat.pct / 10) : '-', s.packs.map((p) => `${p.name}:${p.conn}:${(p.drops || 0) >= LINK_WEAK_DROPS}`).join(','),
     s.hist ? s.hist.backend : '-', s.net ? s.net.on : '-', s.wake, s.sharing].join('|');   // the tone: its own log lines; the minute status carries it
   return key(a) !== key(b);
 }
@@ -103,7 +104,7 @@ export function offlineModel({ status = null, statusAt = null, gone = null, now 
 /** One log line of a status. A viewer reads statuses from a reader of any version, so a missing field reads '?'. */
 export function statusLine(s) {
   if (!s) return '-';
-  const packs = (Array.isArray(s.packs) ? s.packs : []).map((p) => `${p.name} ${p.conn ? 'on' : 'off'}${p.soc !== null ? ` ${p.soc}%` : ''}${p.v !== null ? ` ${p.v}V` : ''}${p.a !== null ? ` ${p.a}A` : ''}${p.at ? ` @${new Date(p.at).toISOString().slice(11, 19)}` : ''}`).join('; ') || 'no pack';
+  const packs = (Array.isArray(s.packs) ? s.packs : []).map((p) => `${p.name} ${p.conn ? 'on' : 'off'}${p.drops ? ` drops/h=${p.drops}` : ''}${p.fails ? ` fails/h=${p.fails}` : ''}${p.soc !== null ? ` ${p.soc}%` : ''}${p.v !== null ? ` ${p.v}V` : ''}${p.a !== null ? ` ${p.a}A` : ''}${p.at ? ` @${new Date(p.at).toISOString().slice(11, 19)}` : ''}`).join('; ') || 'no pack';
   return [
     `why=${s.why}`, `vis=${s.vis ? 'yes' : 'no'}`, `up=${s.up ?? '?'}s`,
     `phone=${s.bat ? `${s.bat.pct}%${s.bat.chg ? ' charging' : ' not charging'}` : '?'}`,
@@ -161,4 +162,30 @@ export function dropContext({ how, now, connectedAt = null, frames = 0, lastFram
     parts.push(`soc ${num(data.soc, 0)}% ${num(data.packV, 2)} V ${num(data.current, 2)} A`, `MOS ${num(data.tempMos, 1)} T1 ${num(data.temp1, 1)} T2 ${num(data.temp2, 1)} C`, `cell delta ${mv === null ? '-' : mv} mV`);
   }
   return `drop (${why}): ${parts.join(', ')}`;
+}
+
+// ---- Bluetooth link quality (owner 2026-12-03, after the n11 sea hut logs: 55 drops and 313 failed connects in a
+// day, seen only by reading logs): drops and failed reconnects in the last hour, per pack, shown on the reader and
+// sent to viewers in the status. Web Bluetooth gives no signal strength for a connected device, so counts are the
+// measure. Times are a monotonic clock on the reader; only the counts travel.
+export function linkQualityState() { return { drops: [], fails: [] }; }
+function linkPrune(list, now) {
+  while (list.length && (now - list[0] > LINK_WINDOW_MS || list[0] > now)) list.shift();   // a clock that went back forgets
+  if (list.length > LINK_MAX_EVENTS) list.splice(0, list.length - LINK_MAX_EVENTS);
+}
+/** A drop ('drops') or a failed reconnect round ('fails') at now. */
+export function linkEvent(lq, kind, now) {
+  const list = lq[kind];
+  if (!Array.isArray(list)) return;
+  list.push(now); linkPrune(list, now);
+}
+/** The last hour: { drops, fails, weak }. weak = LINK_WEAK_DROPS or more drops. */
+export function linkQuality(lq, now) {
+  linkPrune(lq.drops, now); linkPrune(lq.fails, now);
+  return { drops: lq.drops.length, fails: lq.fails.length, weak: lq.drops.length >= LINK_WEAK_DROPS };
+}
+/** The line to show for a pack, from the reader's own counts or a status's pack entry (any version: missing = none). */
+export function linkWarn(q) {
+  const drops = q && Number.isFinite(q.drops) ? q.drops : 0, fails = q && Number.isFinite(q.fails) ? q.fails : 0;
+  return drops >= LINK_WEAK_DROPS ? { drops, fails } : null;
 }

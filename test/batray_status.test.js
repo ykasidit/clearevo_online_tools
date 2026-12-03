@@ -182,3 +182,30 @@ test('dropContext: a link that gave no reading does not report the previous link
   assert.equal(l, 'drop (went quiet): up 25 s, 0 frames, no reading on this link');
   assert.match(dropContext({ how: 'down', now, connectedAt: now - 25000, lastFrameAt: now - 3600000, lastRxAt: now - 4000, data: d }), /no reading on this link, last notification 4.0 s before$/);
 });
+
+test('link quality (2026-12-03, n11 sea hut: 55 drops a day seen only in logs): drops and failed reconnects of the last hour, weak from 3 drops, sent to viewers and logged', async () => {
+  const { linkQualityState, linkEvent, linkQuality, linkWarn, LINK_WINDOW_MS, LINK_WEAK_DROPS, LINK_MAX_EVENTS } = await import('../public/batray/status-logic.js');
+  const lq = linkQualityState();
+  assert.deepEqual(linkQuality(lq, 0), { drops: 0, fails: 0, weak: false });
+  linkEvent(lq, 'drops', 1000); linkEvent(lq, 'drops', 2000); linkEvent(lq, 'fails', 2500);
+  assert.deepEqual(linkQuality(lq, 3000), { drops: 2, fails: 1, weak: false });
+  assert.equal(linkWarn(linkQuality(lq, 3000)), null, 'two drops is not weak');
+  linkEvent(lq, 'drops', 4000);
+  assert.deepEqual(linkQuality(lq, 5000), { drops: LINK_WEAK_DROPS, fails: 1, weak: true });
+  assert.deepEqual(linkWarn(linkQuality(lq, 5000)), { drops: 3, fails: 1 });
+  assert.deepEqual(linkQuality(lq, 1000 + LINK_WINDOW_MS + 1), { drops: 2, fails: 1, weak: false }, 'an hour later the first drop is forgotten');
+  assert.deepEqual(linkQuality(lq, 10 * LINK_WINDOW_MS), { drops: 0, fails: 0, weak: false }, 'a quiet hour clears it');
+  linkEvent(lq, 'drops', 50); assert.equal(linkQuality(lq, 10).drops, 0, 'a clock that went back forgets, never counts the future');
+  const many = linkQualityState(); for (let i = 0; i < 2000; i++) linkEvent(many, 'fails', i);
+  assert.ok(many.fails.length <= LINK_MAX_EVENTS, 'bounded on a reader that fails all day');
+  linkEvent(lq, 'bogus', 1); assert.ok(!('bogus' in lq), 'an unknown kind changes nothing');
+  for (const bad of [null, undefined, {}, { drops: 'x' }, { drops: NaN }, { drops: 2, fails: 99 }]) assert.equal(linkWarn(bad), null, JSON.stringify(bad));
+  // the status carries the counts; a weak link going weak is a change worth sending at once; the log line says it
+  const a = statusSnapshot({ now: 1, packs: [{ name: 'n11', connected: true, drops: 1, fails: 0 }] });
+  const b = statusSnapshot({ now: 2, packs: [{ name: 'n11', connected: true, drops: 3, fails: 5 }] });
+  assert.equal(b.packs[0].drops, 3); assert.equal(b.packs[0].fails, 5);
+  assert.ok(statusChanged(a, b), 'weak now: sent at once');
+  assert.ok(!statusChanged(b, statusSnapshot({ now: 3, packs: [{ name: 'n11', connected: true, drops: 4, fails: 6 }] })), 'still weak: the minute status carries the new count');
+  assert.match(statusLine(b), /n11 on drops\/h=3 fails\/h=5/);
+  assert.equal(statusSnapshot({ now: 1, packs: [{ name: 'x', connected: true }] }).packs[0].drops, null, 'an older reader: no counts, never a guess');
+});

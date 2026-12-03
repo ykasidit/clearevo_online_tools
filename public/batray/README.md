@@ -141,6 +141,18 @@ No store library or framework: the app has no build step beyond content
 hashing, and explicit `render…()` calls after each decision keep it obvious
 when the screen repaints.
 
+## 0.9.111 (2026-12-03): weak Bluetooth link, said on the reader and the viewers
+
+The n11 reader at the sea hut dropped its Bluetooth link 55 times in a day (313 failed reconnects, 81 min without
+readings), and nobody could see it without reading the logs. Every drop looked like the radio: the readings stop and the
+phone reports the link gone about 6 s later. The reader now counts its drops and failed reconnect rounds of the last
+hour per pack (`linkQualityState` / `linkEvent` / `linkQuality` / `linkWarn` in status-logic.js, monotonic clock, at
+most 500 times kept) and, from 3 drops in the hour, shows "Weak Bluetooth link to <pack>: N drops and M failed
+reconnects in the last hour. Move the reader phone closer to the BMS, with nothing metal between them." (EN/TH). The
+counts go into the reader's status (`packs[].drops/fails`, sent at once when a pack turns weak) and the log's status
+line, so a viewer shows the same line for the pack it shows. The reconnect timing is unchanged (owner: no faster
+reconnects). Web Bluetooth gives no signal strength for a connected device, so there is no signal bar.
+
 ## 0.9.110 (2026-12-02): Show on TV - the reader makes the stream, the TV keeps real time, the first Cast tap works
 
 **The reader makes the TV stream** (owner 2026-12-02: the viewer's phone got warm drawing, encoding and uploading

@@ -19,7 +19,7 @@ import { JkBms, decodeCellInfo, errorLabels, hex, FRAME_CELL_INFO } from './jkbm
 import { fmtWhen, stampLines, offlineLines, trendProgress, fmt, fmtWh, fmtSpan as fmtSpanT, fmtRuntime as fmtRuntimeT, socLevel, flowModel, etaModel, chipList as chipListT, cellsStat, ageLabel, buildTvModel, cutNote } from './view-logic.js';
 import { learnCut, cutSetting, viewerCut, effectiveCut, LEARN_DAYS, MIN_HOURS } from './cutoff-logic.js';
 import { detectBrowser, compatCheck, updateHelp, compatLogLine, canTryAnyway, fmtVersion } from './compat-logic.js';
-import { statusSnapshot, statusChanged, statusDue, statusLine, offlineModel, phonePowerState, phonePowerEvent, phoneWarn, dropContext } from './status-logic.js';
+import { statusSnapshot, statusChanged, statusDue, statusLine, offlineModel, phonePowerState, phonePowerEvent, phoneWarn, dropContext, linkQualityState, linkEvent, linkQuality, linkWarn } from './status-logic.js';
 import { parseIntent, intentEvent, resumePlan, resumeLine, RESUME_ON_KEY } from './resume-logic.js';
 import { checklist, checklistSummary, checklistLine, setupWarn, parseDone, toggleDone, SETUP_DONE_KEY } from './setup-logic.js';
 import { pushDecision, pushState, b64uBytes, awayDecision, AWAY_WAIT_MS } from './push-logic.js';
@@ -45,7 +45,7 @@ import { makeChart, drawChart } from './history-chart.js';
 import { TvStream } from './tv.js';
 import { drawTvFrame } from './tv-draw.js';
 
-export const APP_VERSION = '0.9.110';
+export const APP_VERSION = '0.9.111';
 
 // The boot trail (0.9.71): the inline script in index.html wrote stage 'html' before any module loaded; each later
 // stage is added here, so the next start can tell a page load that never finished (the owner's two blank tabs of
@@ -311,6 +311,7 @@ class Pack {
     this.offlineThunk = null; this.loadThunk = null; this.countThunk = null; this.dumped = false;
     this.remoteLive = false; this.lastRowAt = null;              // last stored row: readings closer than MIN_ROW_MS apart are shown, not stored
     this.iEma = new Ema(60);                                 // smoothed current for the time-to-go; readings go to the stored history
+    this.lq = linkQualityState();                            // Bluetooth drops and failed reconnects of the last hour (link quality)
     this.learn = null; this.learnV = null; this.learnAt = 0; this.learnLoading = false; this.cutLogged = null; this.cutCache = null; this.cutCacheV = null; this.cutCacheAt = 0; this.cutDirty = false; this.cutToday = null; this.cutNoteTxt = null;   // the learned voltage cut-off
     if (this.bms) this.wire();
   }
@@ -1695,6 +1696,7 @@ function tickAge() {
   const lines = active ? stampLines({ readerAt: active.readerAt, localAt: active.localAt, viewer: !!active.remote }, T) : [];
   $('updR').textContent = lines[0] || ''; $('updL').textContent = lines[1] || '';
   if (viewMode) renderReaderOff(); else renderSetupWarn();
+  renderLinkWarn();
   if (viewMode && active && active.remote && remoteState(active) === 'stream') { setRemoteStatus(active); refreshCard(); }   // the reconnect percentage moves
   fitCorner($('updR')); fitCorner($('updL'));
 }
@@ -1772,6 +1774,7 @@ function onConnected(p, dev) {
 // CONNECT_TRIES attempts per tap; this says when a round has failed for good.
 function onConnFailed(p, msg, origin) {
   if (p.isActive) setStatus(() => T.disconnectedFromWhy(p.label, msg), 'bad');
+  if (!cancelledError(msg) && origin !== 'chooser') { linkEvent(p.lq, 'fails', performance.now()); renderLinkWarn(); }   // a failed reconnect round
   if (!cancelledError(msg)) toast((origin === 'chooser' ? T.couldNot(msg) : T.reFailed(msg)) + T.oneAppToast, 9000);
   p.offlineThunk = () => T.offlineDrop(p.label);
 }
@@ -1784,7 +1787,7 @@ function onStalled(p, ageS) {
 }
 function onLinkDown(p, stalled, ageS, how, rxAt) {
   const ctx = dropContext({ how, now: Date.now(), connectedAt: p.cs.connectedAt, frames: p.frames, lastFrameAt: p.lastFrameAt, lastRxAt: rxAt ?? null, data: p.data });
-  if (ctx) p.plog(ctx);
+  if (ctx) { p.plog(ctx); linkEvent(p.lq, 'drops', performance.now()); renderLinkWarn(); }   // a drop counts for the link quality line
   p.offlineThunk = () => T.offlineDrop(p.label);
   // a link that went quiet says so, instead of a bare "disconnected"
   if (p.isActive) { setStatus(() => (stalled ? T.stalled(p.label, ageS) : T.disconnectedFrom(p.label)), 'bad'); $('oneApp').hidden = true; $('btNote').hidden = true; showFrontNote(false); }
@@ -1870,7 +1873,7 @@ async function compatGate(role) {
 // when it changes, and into the last-run record for the next start.
 const statusS = { last: null, sent: null, sentAt: 0, logged: null, loggedAt: 0, prevRun: null };
 function readerPacks() {
-  return [...packs.values()].filter((p) => !p.remote && !p.demo).map((p) => ({ name: p.label, connected: !!p.connected, at: p.lastFrameAt, soc: p.data ? p.data.soc : null, v: p.data && typeof p.data.packV === 'number' ? Math.round(p.data.packV * 100) / 100 : null, a: p.data && typeof p.data.current === 'number' ? Math.round(p.data.current * 100) / 100 : null }));
+  return [...packs.values()].filter((p) => !p.remote && !p.demo).map((p) => ({ name: p.label, connected: !!p.connected, at: p.lastFrameAt, soc: p.data ? p.data.soc : null, v: p.data && typeof p.data.packV === 'number' ? Math.round(p.data.packV * 100) / 100 : null, a: p.data && typeof p.data.current === 'number' ? Math.round(p.data.current * 100) / 100 : null, ...((q) => ({ drops: q.drops, fails: q.fails }))(linkQuality(p.lq, performance.now())) }));
 }
 function statusNow(why) {
   const ls = logSummary(logS.files), c = navigator.connection || {};
@@ -2555,6 +2558,21 @@ function renderPhoneWarn() {
   const w = viewMode && !away ? phoneWarn(readerS.status && readerS.status.bat) : null;
   el.hidden = !w; el.classList.toggle('low', !!(w && w.low));
   el.textContent = w ? T.phoneWarn(w.pct, w.low) : '';
+}
+/** The shown pack's Bluetooth link, when weak: the reader from its own counts, a viewer from the reader's status
+ *  (owner 2026-12-03: "weak Bluetooth link: 15 drops in the last hour", without anyone reading logs). */
+function renderLinkWarn() {
+  const el = $('linkWarn'); if (!el) return;
+  let w = null;
+  if (active && !active.demo) {
+    if (!viewMode && !active.remote) w = linkWarn(linkQuality(active.lq, performance.now()));
+    else if (viewMode && !(viewer && viewer.state.reader === false)) {
+      const st = readerS.status, e = st && Array.isArray(st.packs) ? st.packs.find((x) => x && x.name === active.label) : null;
+      w = linkWarn(e);
+    }
+  }
+  el.hidden = !w;
+  el.textContent = w ? T.linkWeak(active.label, w.drops, w.fails) : '';
 }
 /** Reader: this phone was unplugged (or plugged in) - say so here too, and the setup sign follows. */
 function onPhoneCharging(b) {
@@ -3304,7 +3322,7 @@ async function tellReaderStop(of) {
 if (window.__batrayTest) Object.assign(window.__batrayTest, {
   openSharePanel, beginShare, startTv, stopTv, castToTv, tvState: () => (tv ? tv.state : null), logLines: () => logLines.slice(), logHeaderLines, autoUpload, autoUpState: () => ({ ...autoUp }), logSeq: () => logSeq,
   wakeState: () => ({ lock: wakeS.held, drops: wakeS.drops, refusals: wakeS.refusals, video: wakeS.videoOn, mode: wakeS.mode }), castState: () => ({ ...castS }),
-  shareState: () => ({ ...shareS }), tvUiState: () => ({ ...tvS }), histState: () => ({ ...histS, pending: pendingRows(), plot: !!histMem.plot, series: histMem.series ? histMem.series.s.t.length : 0 }), logState: () => ({ ...logS, pending: logS.pending.length }), logSet: (k, v) => { logS[k] = v; }, logLine: (m) => log(m), flushLog, setLogKeep, logList: () => hist.logList(), logRead: (n) => hist.logRead(n), downloadLogs, clearLogs, backupSettings, restoreSettings, resetSettings, renderStorage, memTick, appState, openBrowse, browseDelete, browseState: () => ({ ...browseS }), histSeed: async (rows) => { const byDay = new Map(); for (const r of rows) { const d = dayKey(r.t); byDay.set(d, (byDay.get(d) || []).concat([r])); } let n = 0; for (const [d, rs] of byDay) { const info = await hist.info(d); let id = info.maxId; const r = await hist.insert(d, rs.map((x) => ({ ...x, id: x.id || ++id }))); n += r.inserted; if (d === histS.day) { histS.nextId = Math.max(histS.nextId, id + 1); histS.todayRows = Math.max(histS.todayRows, id); histS.contig = (await hist.info(d)).contig; } } histS.days = await hist.days(); histMem.series = null; return n; }, remoteTake: (name, d, t, row) => { const p = packs.get(`r-${name}`) || addPack(new Pack(`r-${name}`, name, { remote: true })); p.remoteLive = true; return p.take(d, t, row); }, flushHistory, backupHistory, restoreHistory, histRequest, requestHistory, storeReceived, renderKnown, tarParse, clearHistory: freshHistory, maintainHistory, histList: () => hist.days(), histInfo: (d) => hist.info(d), histRows: (d, after, limit) => hist.rows(d, after, limit), histQuery: (q) => hist.query(q), histSlow: (ms) => hist.slow(ms), castTimeouts: (ms, tvMs) => { if (ms) castFlowMs = ms; if (tvMs) castTvMs = tvMs; }, castFlow: () => ({ busy: castS.busy, phase: castS.phase, requestAt: castS.requestAt }), renderTv: () => renderTv(), tvInfoSeen, tvRequest, tvNow, tvReq: () => ({ ...tvReqS }), histSpin: (ms) => hist.spin(ms), histCorrupt: (day) => hist.corrupt(day), histRestart: () => hist.b.restart(), histStats: () => hist.statsLine(), histInsert: (d, rows) => hist.insert(d, rows), histTimeouts: (t) => Object.assign(hist.timeouts, t), histStuckSilent: (ms) => { hist.stuckSilentMs = ms; }, histStatsRaw: () => JSON.parse(JSON.stringify(hist.stats)), histExport: (d) => hist.exportDay(d), gzipBytes, packIds: () => [...packs.keys()], cutState: () => { const c = cutFor(active); return { pct: c.pct, mode: c.mode, v: c.v, learn: c.learn, from: cutSet().from, loading: active ? active.learnLoading : false }; }, helloCut: (v) => helloCutSeen(v), tab: () => ({ id: TAB.id, how: TAB.how, why: TAB.why, role: TAB.role }), tabKey: (name) => tk(name), hasStores: async () => hist.stores(), connState: () => (active && active.cs ? { ...active.cs } : null),
+  shareState: () => ({ ...shareS }), tvUiState: () => ({ ...tvS }), histState: () => ({ ...histS, pending: pendingRows(), plot: !!histMem.plot, series: histMem.series ? histMem.series.s.t.length : 0 }), logState: () => ({ ...logS, pending: logS.pending.length }), logSet: (k, v) => { logS[k] = v; }, logLine: (m) => log(m), flushLog, setLogKeep, logList: () => hist.logList(), logRead: (n) => hist.logRead(n), downloadLogs, clearLogs, backupSettings, restoreSettings, resetSettings, renderStorage, memTick, appState, openBrowse, browseDelete, browseState: () => ({ ...browseS }), histSeed: async (rows) => { const byDay = new Map(); for (const r of rows) { const d = dayKey(r.t); byDay.set(d, (byDay.get(d) || []).concat([r])); } let n = 0; for (const [d, rs] of byDay) { const info = await hist.info(d); let id = info.maxId; const r = await hist.insert(d, rs.map((x) => ({ ...x, id: x.id || ++id }))); n += r.inserted; if (d === histS.day) { histS.nextId = Math.max(histS.nextId, id + 1); histS.todayRows = Math.max(histS.todayRows, id); histS.contig = (await hist.info(d)).contig; } } histS.days = await hist.days(); histMem.series = null; return n; }, remoteTake: (name, d, t, row) => { const p = packs.get(`r-${name}`) || addPack(new Pack(`r-${name}`, name, { remote: true })); p.remoteLive = true; return p.take(d, t, row); }, flushHistory, backupHistory, restoreHistory, histRequest, requestHistory, storeReceived, renderKnown, tarParse, clearHistory: freshHistory, maintainHistory, histList: () => hist.days(), histInfo: (d) => hist.info(d), histRows: (d, after, limit) => hist.rows(d, after, limit), histQuery: (q) => hist.query(q), histSlow: (ms) => hist.slow(ms), castTimeouts: (ms, tvMs) => { if (ms) castFlowMs = ms; if (tvMs) castTvMs = tvMs; }, castFlow: () => ({ busy: castS.busy, phase: castS.phase, requestAt: castS.requestAt }), renderTv: () => renderTv(), tvInfoSeen, tvRequest, tvNow, tvReq: () => ({ ...tvReqS }), activeLabel: () => (active ? active.label : null), histSpin: (ms) => hist.spin(ms), histCorrupt: (day) => hist.corrupt(day), histRestart: () => hist.b.restart(), histStats: () => hist.statsLine(), histInsert: (d, rows) => hist.insert(d, rows), histTimeouts: (t) => Object.assign(hist.timeouts, t), histStuckSilent: (ms) => { hist.stuckSilentMs = ms; }, histStatsRaw: () => JSON.parse(JSON.stringify(hist.stats)), histExport: (d) => hist.exportDay(d), gzipBytes, packIds: () => [...packs.keys()], cutState: () => { const c = cutFor(active); return { pct: c.pct, mode: c.mode, v: c.v, learn: c.learn, from: cutSet().from, loading: active ? active.learnLoading : false }; }, helloCut: (v) => helloCutSeen(v), tab: () => ({ id: TAB.id, how: TAB.how, why: TAB.why, role: TAB.role }), tabKey: (name) => tk(name), hasStores: async () => hist.stores(), connState: () => (active && active.cs ? { ...active.cs } : null),
   uiState: () => ({ ...uiS }), openSheet, closeSheet, setKeepAwake, rxHistFile, compatState: () => compatS, browserInfo: () => browserInfo, histLockOut: () => hist.lockOut(1000, new Error('test')), histOffState: () => ({ off: histOff(), text: $('histOff').textContent, grey: $('trendCard').classList.contains('histoff'), cardShown: !$('trendCard').hidden }), statusState: () => ({ ...statusS }), statusTick, pubLink: () => (publisher ? publisher.link : null), readerState: () => ({ ...readerS, gone: viewer ? viewer.state.gone : null, reader: viewer ? viewer.state.reader : null }), packData: () => (active ? active.data : null),
   tvFrame: (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; drawTvFrame(c.getContext('2d'), w, h, { tick: 3, ...tvModel() }); return c.toDataURL('image/png'); },
 });

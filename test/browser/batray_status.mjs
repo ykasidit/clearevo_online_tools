@@ -240,12 +240,12 @@ check('"Use the reader\'s" goes back to 46 V', cu.v && cu.volts === '46' && cu.f
 
 // ---- 7. the reader PHONE's battery (0.9.80, owner: the seahut reader phone died, its charger was not connected) ----
 // viewer side: the reader's statuses, as the room delivers them, say charging, then not, then low, then charging again
-const sendStatus = (bat) => evalJs(`(async () => {
+const sendStatus = (bat, packs = []) => evalJs(`(async () => {
   const L = await import('/batray/live-logic.js');
   const key = await L.importKey('${KEY}');
   const sock = window.__wsAll[window.__wsAll.length - 1];
   const now = Date.now();
-  const v = { why: 'charging', t: now, up: 600, ver: '0.9.80', sid: 'r1d2', vis: true, bat: ${JSON.stringify(bat)}, mem: null, sto: { used: 26, quota: 60000 }, hist: null, log: null, br: 'chrome 141', os: 'android', miss: [], wake: true, sharing: true, net: { on: true, type: 'wifi' }, packs: [], prev: null, setup: null };
+  const v = { why: 'charging', t: now, up: 600, ver: '0.9.80', sid: 'r1d2', vis: true, bat: ${JSON.stringify(bat)}, mem: null, sto: { used: 26, quota: 60000 }, hist: null, log: null, br: 'chrome 141', os: 'android', miss: [], wake: true, sharing: true, net: { on: true, type: 'wifi' }, packs: ${JSON.stringify(packs)}, prev: null, setup: null };
   sock.push({ type: 'status', viewers: 1, live: true });
   const b = await L.encrypt(key, { k: 'status', p: { id: '*', name: '*' }, t: now, v });
   let s = ''; for (const x of b) s += String.fromCharCode(x);
@@ -275,6 +275,20 @@ for (const [w, h] of [[500, 900], [1440, 900]]) {
   check(`${w}px: the reader-phone line fits`, r.h > 10 && r.left >= 0 && r.right <= r.vw && r.sw <= r.vw, r);
 }
 await send('Emulation.clearDeviceMetricsOverride');
+
+// link quality (0.9.111, owner 2026-12-03 after the n11 sea hut logs): the reader's status names the drops and failed
+// reconnects of the last hour per pack; a viewer showing that pack says so when the link is weak
+await evalJs(`(() => { const T = window.__batrayTest; if (!T.activeLabel()) T.remoteTake('n11', { soc: 50, packV: 52, current: 1, power: 52, cells: [{ v: 3.25 }, { v: 3.26 }] }, Date.now(), null); return 1; })()`); await sleep(300);   // the viewer shows a pack of the reader
+const name = await evalJs(`window.__batrayTest.activeLabel()`);
+const linkNow = () => evalJs(`({ shown: !document.getElementById('linkWarn').hidden, text: document.getElementById('linkWarn').textContent })`);
+await sendStatus({ pct: 90, chg: true }, [{ name, conn: true, at: Date.now(), soc: 50, v: 52, a: 1, drops: 2, fails: 4 }]); await sleep(1500);
+let lk = await linkNow();
+check('viewer: two drops in the hour - no link line', !lk.shown, { lk, name });
+await sendStatus({ pct: 90, chg: true }, [{ name, conn: true, at: Date.now(), soc: 50, v: 52, a: 1, drops: 15, fails: 40 }]); await sleep(1500);
+lk = await linkNow();
+check(`viewer: the reader says 15 drops and 40 failed reconnects in the hour for ${name} - the viewer shows "weak Bluetooth link"`, lk.shown && new RegExp(`Weak Bluetooth link to ${name}: 15 drops and 40 failed reconnects in the last hour`).test(lk.text), { lk, name });
+await sendStatus({ pct: 90, chg: true }, [{ name, conn: true, at: Date.now(), soc: 50, v: 52, a: 1 }]); await sleep(1500);
+check('viewer: a status without counts (an older reader) shows no link line', !(await linkNow()).shown);
 
 // reader side: the phone running the reader is unplugged - it says so itself, and the setup sign shows
 await send('Page.navigate', { url: `${BASE}/batray/?test&power=1` }); await sleep(1500);
