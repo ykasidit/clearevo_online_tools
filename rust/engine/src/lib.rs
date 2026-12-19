@@ -209,6 +209,9 @@ mod review_log22_tests;
 mod view_tests;
 
 #[cfg(test)]
+mod review_p3_tests;
+
+#[cfg(test)]
 #[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod golden_tests;
 
