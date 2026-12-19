@@ -29,6 +29,8 @@ mod pvt_fix;
 #[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod gsv_signals;
 pub mod view;
+#[cfg(any(test, feature = "vectors"))]
+pub mod view_replay;
 
 use std::collections::{HashMap, VecDeque};
 use serde_json::Value;
