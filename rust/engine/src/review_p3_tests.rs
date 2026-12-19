@@ -1,5 +1,5 @@
 // Phase 3 review (Fable; bluetooth_gnss docs/phase3_spec.md). Inputs the recorded drives never carry.
-// Each file in vectors/view_review_p3/ was written by Bluetooth GNSS's Dart code
+// Each file in vectors/view/ was written by Bluetooth GNSS's Dart code
 // (its test/review_p3_view_test.dart feeds the inputs through the real handler and records what the
 // Dart view state gives); the view module must give the same. Findings P3-1..P3-7 fail today, P3-8
 // (the rings at their caps) and the fuzz pass. P3-11 is about view_json itself.
@@ -8,7 +8,7 @@ use crate::view_replay::replay_file;
 use serde_json::{Map, Value};
 
 fn replay(name: &str) {
-	let p = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/vectors/view_review_p3")).join(format!("{name}.ndjson.gz"));
+	let p = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/vectors/view")).join(format!("{name}.ndjson.gz"));
 	if let Err(e) = replay_file(&p) {
 		panic!("{name}: Dart gave another view state:\n{e}");
 	}
@@ -87,7 +87,7 @@ fn near(a: f64, b: f64, what: &str) {
 /// samples). The same 36100 fixes as Dart's test; its last snapshot is p3_8_samples_wrap.json.
 #[test]
 fn p3_8_the_samples_ring_past_its_cap() {
-	let want: Value = serde_json::from_str(include_str!("../vectors/view_review_p3/p3_8_samples_wrap.json")).unwrap();
+	let want: Value = serde_json::from_str(include_str!("../vectors/view/p3_8_samples_wrap.json")).unwrap();
 	let t0 = 1_700_000_000_000i64;
 	let mut v = view_new();
 	for i in 0..36100i64 {
@@ -148,8 +148,12 @@ fn p3_11_view_json_carries_the_samples_the_spec_names() {
 	let j = view_json(&v);
 	assert_eq!(j["samples"]["n"], 1);
 	let s = j["samples"].as_object().unwrap();
-	for k in ["last", "all", "min1"] {
-		assert!(s.contains_key(k), "view_json's samples has no \"{k}\": {}", j["samples"]);
+	assert!(s.contains_key("last"), "view_json's samples has no \"last\": {}", j["samples"]);
+	// fixed after review: the window statistics are asked for while the plot is open (36000
+	// samples are not summed for every view state at 10 Hz): view_stats_json, compared by the replay
+	let st = view_stats_json(&v);
+	for k in ["all", "min1"] {
+		assert!(st[k].is_object(), "view_stats_json has no \"{k}\": {st}");
 	}
 }
 
@@ -207,6 +211,12 @@ fn p3_12_the_recorded_vectors_carry_what_the_view_reads() {
 			hit("out.samples.n", out["samples"]["n"] == 36000);
 			hit("out.samples.all.by_fix", out["samples"]["all"]["by_fix"][4].as_i64().unwrap_or(0) > 0);
 		}
+	}
+	// the ring past its cap is Dart's last snapshot of 36100 fixes (a file of every snapshot would be
+	// hundreds of MB), compared by p3_8_the_samples_ring_past_its_cap
+	let wrap: Value = serde_json::from_str(include_str!("../vectors/view/p3_8_samples_wrap.json")).unwrap();
+	if wrap["samples"]["n"] == 36000 {
+		seen.insert("out.samples.n at its cap 36000", true);
 	}
 	let missing: Vec<&str> = seen.iter().filter(|(_, v)| !**v).map(|(k, _)| *k).collect();
 	assert!(missing.is_empty(), "no recorded vector carries:\n{}", missing.join("\n"));

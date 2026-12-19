@@ -20,7 +20,7 @@ fn untag(v: &Value) -> T {
 		Value::Null => T::Null,
 		Value::Bool(b) => T::B(*b),
 		Value::Number(n) if n.is_f64() => T::F(n.as_f64().unwrap()),
-		Value::Number(n) => T::I(n.as_i64().expect("an int that fits i64")),
+		Value::Number(n) => n.as_i64().map(T::I).unwrap_or_else(|| T::F(n.as_f64().unwrap_or(f64::NAN))), // an int past i64 cannot come from Dart
 		Value::String(s) => T::S(s.clone()),
 		Value::Array(a) => T::L(a.iter().map(untag).collect()),
 		Value::Object(m) => {
@@ -53,6 +53,15 @@ fn to_value(t: &T) -> Value {
 	}
 }
 
+fn has_nonfinite(t: &T) -> bool {
+	match t {
+		T::F(f) => !f.is_finite(),
+		T::L(l) => l.iter().any(has_nonfinite),
+		T::M(m) => m.iter().any(|(_, x)| has_nonfinite(x)),
+		_ => false,
+	}
+}
+
 fn from_value(v: &Value) -> T {
 	untag(v)
 }
@@ -62,10 +71,6 @@ fn get<'a>(t: &'a T, k: &str) -> &'a T {
 		T::M(m) => m.iter().find(|(x, _)| x == k).map(|(_, v)| v).unwrap_or(&T::Null),
 		_ => &T::Null,
 	}
-}
-
-fn opt(v: Option<f64>) -> T {
-	v.map(T::F).unwrap_or(T::Null)
 }
 
 fn m(pairs: Vec<(&str, T)>) -> T {
@@ -128,74 +133,49 @@ pub fn english_mock_line(l: &MockLine) -> String {
 	}
 }
 
-fn stats(s: Option<PlotStats>) -> T {
-	let Some(s) = s else { return T::Null };
-	m(vec![
-		("n", T::I(s.n as i64)),
-		("span_ms", T::I(s.span_ms)),
-		("mean_lat", T::F(s.mean_lat)),
-		("mean_lon", T::F(s.mean_lon)),
-		("mean_alt", opt(s.mean_alt)),
-		("n_alt", T::I(s.n_alt as i64)),
-		("sd_e", opt(s.sd_e)),
-		("sd_n", opt(s.sd_n)),
-		("sd_u", opt(s.sd_u)),
-		("drms", opt(s.drms)),
-		("cep50", opt(s.cep50)),
-		("cep95", opt(s.cep95)),
-		("max_h", T::F(s.max_h)),
-		("ell_a", opt(s.ell_a)),
-		("ell_b", opt(s.ell_b)),
-		("ell_deg", opt(s.ell_deg)),
-		("by_fix", T::L(s.by_fix.iter().map(|x| T::I(*x)).collect())),
-	])
-}
-
-/// The snapshot test/support/view_recorder.dart viewSnapshot takes, from the view.
+/// The snapshot test/support/view_recorder.dart viewSnapshot takes, built from the contract's own
+/// output (view_json, view_stats_json), so the vectors prove what a panel is given (review P3-11).
 fn snapshot(v: &View) -> T {
-	let (s, age) = v.send;
-	let last = v.track.pts.back().map(|p| T::L(vec![T::F(p.lat), T::F(p.lon), T::I(p.ms), T::B(p.new_seg)])).unwrap_or(T::Null);
-	let sl = samples_last(&v.samples).map(|(a, b, c, d, e)| T::L(vec![T::F(a), T::F(b), T::F(c), T::I(d as i64), T::F(e)])).unwrap_or(T::Null);
+	let j = view_json(v);
+	let st = view_stats_json(v);
+	let line = match j["mock_line"]["kind"].as_str() {
+		Some("noFix") => MockLine::NoFix,
+		Some("demoLocal") => MockLine::DemoLocal,
+		Some("off") => MockLine::Off,
+		Some("notTaken") => MockLine::NotTaken,
+		Some("sent") => MockLine::Sent {
+			ago_s: j["mock_line"]["ago_s"].as_f64().unwrap_or(f64::NAN),
+			expired: j["mock_line"]["expired"] == true,
+			held: j["mock_line"]["held"] == true,
+		},
+		_ => MockLine::Waiting,
+	};
+	// view_json has no NaN: the samples' unknown height is null there, NaN in Dart's ring
+	let mut samples = from_value(&j["samples"]);
+	if let T::M(ref mut m) = samples {
+		for (k, x) in m.iter_mut() {
+			if k == "last" {
+				if let T::L(l) = x {
+					if matches!(l.get(2), Some(T::Null)) {
+						l[2] = T::F(f64::NAN);
+					}
+				}
+			}
+		}
+		m.push(("all".into(), from_value(&st["all"])));
+		m.push(("min1".into(), from_value(&st["min1"])));
+	}
 	m(vec![
-		("send", m(vec![("state", T::S(s.name().into())), ("age_s", T::F(age)), ("live", T::B(send_is_live(s))), ("values_live", T::B(values_live(s, age))), ("fix_word_live", T::B(fix_word_live(s, age))), ("pvt_off", T::S(v.pvt_off.clone()))])),
-		("mock_line", T::S(english_mock_line(&v.mock_line))),
-		("held_kmh", T::I(v.held_kmh)),
-		("position_live", T::B(position_is_live(s, age))),
-		(
-			"sats",
-			m(vec![
-				(
-					"list",
-					T::L(v.sats.iter().map(|x| m(vec![("sys", T::S(x.sys.clone())), ("prn", T::I(x.prn)), ("el", opt(x.el)), ("az", opt(x.az)), ("cn0", opt(x.cn0)), ("used", T::B(x.used)), ("sigs", T::L(x.sigs.iter().map(|g| T::L(vec![T::I(g.0), T::F(g.1)])).collect()))])).collect()),
-				),
-				("stale", T::B(v.sats_stale)),
-				("used_prns", T::L(v.used_prns.iter().map(|(s, l)| T::L(vec![T::S(s.clone()), T::L(l.iter().map(|x| T::I(*x)).collect())])).collect())),
-				("no_gsv", T::B(v.no_gsv)),
-			]),
-		),
-		(
-			"pos",
-			m(vec![
-				("marker", v.marker.map(|p| T::L(vec![T::F(p.0), T::F(p.1)])).unwrap_or(T::Null)),
-				("antenna", v.antenna.map(|p| T::L(vec![T::F(p.0), T::F(p.1)])).unwrap_or(T::Null)),
-				("by_sys", T::M(v.pos_by_sys.iter().map(|(k, p)| (k.clone(), T::L(vec![T::F(p.0), T::F(p.1)]))).collect())),
-			]),
-		),
-		("params", T::M(v.params.iter().map(|(k, x)| (k.clone(), from_value(x))).collect())),
-		("track", m(vec![("n", T::I(v.track.pts.len() as i64)), ("segments", T::I(track_segments(&v.track.pts) as i64)), ("last", last)])),
-		(
-			"trip",
-			m(vec![
-				("distance_m", T::F(v.trip.distance_m)),
-				("session_ms", T::I(v.trip.session_ms)),
-				("moving_ms", T::I(v.trip.moving_ms)),
-				("avg_moving_speed", opt(trip_avg_moving_speed(&v.trip))),
-				("max_speed", T::F(v.trip.max_speed)),
-				("ascent_m", T::F(v.trip.ascent_m)),
-				("descent_m", T::F(v.trip.descent_m)),
-			]),
-		),
-		("samples", m(vec![("n", T::I(v.samples.len as i64)), ("last", sl), ("all", stats(plot_stats(&v.samples, 0, -1))), ("min1", stats(plot_stats(&v.samples, 60000, -1)))])),
+		("send", from_value(&j["send"])),
+		("mock_line", T::S(english_mock_line(&line))),
+		("held_kmh", from_value(&j["held_kmh"])),
+		("position_live", from_value(&j["position_live"])),
+		("sats", from_value(&j["sats"])),
+		("pos", from_value(&j["pos"])),
+		("params", from_value(&j["params"])),
+		("track", from_value(&j["track"])),
+		("trip", from_value(&j["trip"])),
+		("samples", samples),
 	])
 }
 
@@ -257,12 +237,17 @@ pub fn replay_file_with(path: &std::path::Path, mut each: impl FnMut(&View, &Val
 		};
 		match get(&input, "kind") {
 			T::S(k) if k == "event" => {
+				if has_nonfinite(get(&input, "ev")) {
+					return Err(format!("line {}: a NaN / infinite input: the shell writes them as null (view_feed)", i + 1));
+				}
 				let Value::Object(ev) = to_value(get(&input, "ev")) else { return Err(format!("line {}: no ev", i + 1)) };
 				view_event(&mut v, &ev, now);
 			}
 			T::S(k) if k == "tick" => view_tick(&mut v, now),
 			T::S(k) if k == "reset_status" => view_reset_status(&mut v),
 			T::S(k) if k == "reset_plot" => view_reset_plot(&mut v),
+			T::S(k) if k == "clear_track" => view_clear_track(&mut v),
+			T::S(k) if k == "clear_samples" => view_clear_samples(&mut v),
 			other => return Err(format!("line {}: kind {other:?}", i + 1)),
 		}
 		each(&v, &row["out"]);

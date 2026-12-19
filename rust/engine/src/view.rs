@@ -126,7 +126,7 @@ fn fresh_for_opt(gap: Option<i64>) -> i64 {
 
 /// sendGapStep: (time kept, last gap, interval to judge by).
 pub fn send_gap_step(last_sent: i64, last_gap: i64, sent: i64, judged: Option<i64>) -> (i64, i64, Option<i64>) {
-	let gap = if last_sent > 0 { sent - last_sent } else { 0 };
+	let gap = if last_sent > 0 { sent.wrapping_sub(last_sent) } else { 0 };
 	if gap <= 0 || gap > SEND_RHYTHM_MAX_MS {
 		return (sent, last_gap, if last_sent > 0 { judged } else { None });
 	}
@@ -141,8 +141,8 @@ pub fn send_state(ev: &Map<String, Value>, now: i64) -> (SendState, f64) {
 	let gap = ev.get("send_gap_ms");
 	if status_invalid(ev) {
 		if let Some(shown) = is_int(ev.get("shown_ms")) {
-			if now - shown >= send_fresh_for(gap) {
-				return (SendState::Waiting, (now - shown) as f64 / 1000.0);
+			if now.wrapping_sub(shown) >= send_fresh_for(gap) {
+				return (SendState::Waiting, now.wrapping_sub(shown) as f64 / 1000.0);
 			}
 		}
 		return (SendState::NoFix, 0.0);
@@ -151,8 +151,8 @@ pub fn send_state(ev: &Map<String, Value>, now: i64) -> (SendState, f64) {
 	if demo || is_true(ev.get("mock_send_off")) {
 		let at = is_int(ev.get("mock_location_system_ts")).or_else(|| is_int(ev.get("shown_ms")));
 		if let Some(at) = at {
-			if now - at >= send_fresh_for(gap) {
-				return (SendState::ShownStale, (now - at) as f64 / 1000.0);
+			if now.wrapping_sub(at) >= send_fresh_for(gap) {
+				return (SendState::ShownStale, now.wrapping_sub(at) as f64 / 1000.0);
 			}
 		}
 		return (if demo { SendState::DemoLocal } else { SendState::Off }, 0.0);
@@ -163,12 +163,12 @@ pub fn send_state(ev: &Map<String, Value>, now: i64) -> (SendState, f64) {
 	if ts == 0 {
 		let shown = is_int(ev.get("shown_ms"));
 		return match shown {
-			Some(s) if now - s >= send_fresh_for(gap) => (SendState::NotSent, (now - s) as f64 / 1000.0),
+			Some(s) if now.wrapping_sub(s) >= send_fresh_for(gap) => (SendState::NotSent, now.wrapping_sub(s) as f64 / 1000.0),
 			_ => (SendState::NotSent, 0.0),
 		};
 	}
 	let sent = is_int(ev.get("mock_location_system_ts")).unwrap_or(ts);
-	let age = (now - sent) as f64 / 1000.0;
+	let age = now.wrapping_sub(sent) as f64 / 1000.0;
 	(if age * 1000.0 < send_fresh_for(gap) as f64 { SendState::Sending } else { SendState::Stale }, age)
 }
 
@@ -216,7 +216,7 @@ fn mock_status_for(ev: &Map<String, Value>, now: i64, gap: Option<Option<i64>>) 
 		return Some(MockLine::NotTaken);
 	}
 	let sent = is_int(ev.get("mock_location_system_ts")).unwrap_or(ts);
-	let ago = (now - sent) as f64 / 1000.0;
+	let ago = now.wrapping_sub(sent) as f64 / 1000.0;
 	// gapMs ?? ev["send_gap_ms"]: an explicit null gap falls back to the event's own key
 	let fresh = match gap {
 		Some(Some(g)) => fresh_for_opt(Some(g)),
@@ -292,8 +292,8 @@ pub fn parse_sats(v: Option<&Value>) -> Option<Vec<Sat>> {
 		}
 		let Value::Object(e) = e else { continue };
 		let (Some(sys), Some(prn)) = (is_str(e.get("sys")), is_int(e.get("prn"))) else { continue };
-		if !SYS_ORDER.contains(&sys) || prn <= 0 || prn > 999 {
-			continue;
+		if !SYS_ORDER.contains(&sys) || prn <= 0 || prn > 999 || out.iter().any(|x: &Sat| x.sys == sys && x.prn == prn) {
+			continue; // a repeated satellite: the first is kept (then the order does not hang on the sort)
 		}
 		out.push(Sat {
 			sys: sys.to_string(),
@@ -343,7 +343,7 @@ pub fn parse_pos_by_sys(v: Option<&Value>) -> Option<BTreeMap<String, (f64, f64)
 	let mut out = BTreeMap::new();
 	for (k, p) in m {
 		let Value::Array(p) = p else { continue };
-		if k.chars().count() != 2 || p.len() != 2 {
+		if k.encode_utf16().count() != 2 || p.len() != 2 { // Dart String.length counts UTF-16 units
 			continue;
 		}
 		if let (Some(la), Some(lo)) = (num_in(p.first(), -90.0, 90.0), num_in(p.get(1), -180.0, 180.0)) {
@@ -409,7 +409,8 @@ fn fix_quality_of(ev: &Map<String, Value>) -> Option<&Value> {
 fn hold_kmh_of(v: Option<&Value>) -> i64 {
 	let n = match v {
 		Some(Value::Number(n)) => n.as_f64(),
-		Some(Value::String(s)) => s.trim().parse::<f64>().ok().filter(|_| dart_num_parse_ok(s)),
+		// num.tryParse: an int form first (hex included), then a double
+		Some(Value::String(s)) => dart_int_parse(s).map(|i| i as f64).or_else(|| s.trim().parse::<f64>().ok().filter(|_| dart_num_parse_ok(s))),
 		None | Some(Value::Null) => None,
 		Some(other) => other.to_string().parse::<f64>().ok(),
 	};
@@ -479,8 +480,9 @@ pub fn fix_index(q: Option<&Value>) -> i64 {
 		_ => -1,
 	}
 }
-/// int.tryParse: optional sign, decimal digits, or 0x hex; no blanks.
+/// int.tryParse: surrounding blanks, an optional sign, decimal digits or 0x hex.
 fn dart_int_parse(s: &str) -> Option<i64> {
+	let s = s.trim(); // int.tryParse takes surrounding blanks
 	let (neg, body) = match s.strip_prefix('-') {
 		Some(b) => (true, b),
 		None => (false, s.strip_prefix('+').unwrap_or(s)),
@@ -539,7 +541,7 @@ fn track_add(s: &mut Track, lat: f64, lon: f64, ms: i64) -> bool {
 	if !is_lat_lon(lat, lon) {
 		return false;
 	}
-	let step = if s.last_fix_ms >= 0 && ms > s.last_fix_ms { ms - s.last_fix_ms } else { 0 };
+	let step = if s.last_fix_ms >= 0 && ms > s.last_fix_ms { ms.wrapping_sub(s.last_fix_ms) } else { 0 };
 	let gap = s.last_fix_ms < 0 || ms < s.last_fix_ms || step > fix_break_for(s.prev_dt, s.prev2_dt);
 	s.last_fix_ms = ms;
 	s.prev2_dt = s.prev_dt;
@@ -547,7 +549,7 @@ fn track_add(s: &mut Track, lat: f64, lon: f64, ms: i64) -> bool {
 	s.no_fix_since = false;
 	if !gap {
 		if let Some(last) = s.pts.back() {
-			let dt = ms - last.ms;
+			let dt = ms.wrapping_sub(last.ms);
 			if dt < TRACK_MIN_GAP_MS {
 				return false;
 			}
@@ -593,7 +595,7 @@ fn fix_time_step(raw: i64, since: i64, ts: i64, now: i64) -> (i64, i64, i64) {
 	if ts != raw {
 		return (ts, now, ts);
 	}
-	(raw, since, if now - since >= FIX_TIME_STUCK_MS { now } else { ts })
+	(raw, since, if now.wrapping_sub(since) >= FIX_TIME_STUCK_MS { now } else { ts })
 }
 
 fn fix_clock_step(c: &mut FixClock, ts: i64, now: i64) -> i64 {
@@ -602,13 +604,13 @@ fn fix_clock_step(c: &mut FixClock, ts: i64, now: i64) -> i64 {
 	let first = since == now;
 	c.raw = raw;
 	c.since = since;
-	let passed = if now > c.last_now { now - c.last_now } else { 0 };
-	if c.any && (phone != c.phone || (!phone && first && use_ + c.off - c.last_use > passed + FIX_TIME_JUMP_MS)) {
-		c.off = c.last_use + passed - use_;
+	let passed = if now > c.last_now { now.wrapping_sub(c.last_now) } else { 0 };
+	if c.any && (phone != c.phone || (!phone && first && use_.wrapping_add(c.off).wrapping_sub(c.last_use) > passed.wrapping_add(FIX_TIME_JUMP_MS))) {
+		c.off = c.last_use.wrapping_add(passed).wrapping_sub(use_);
 	}
 	c.phone = phone;
 	c.any = true;
-	let out = use_ + c.off;
+	let out = use_.wrapping_add(c.off);
 	if phone || first {
 		c.last_use = out;
 		c.last_now = now;
@@ -876,15 +878,15 @@ fn trip_step(s: &mut Trip, t: i64, lat: f64, lon: f64, alt: Option<f64>, speed: 
 	if t == s.last_ms {
 		return;
 	}
-	let step_ms = if s.last_ms >= 0 && t > s.last_ms { t - s.last_ms } else { 0 };
+	let step_ms = if s.last_ms >= 0 && t > s.last_ms { t.wrapping_sub(s.last_ms) } else { 0 };
 	let gap = s.last_ms < 0 || t < s.last_ms || step_ms > fix_break_for(s.prev_dt, s.prev2_dt);
 	s.prev2_dt = s.prev_dt;
 	s.prev_dt = if s.no_fix { 0 } else { step_ms };
 	s.no_fix = false;
 	if s.last_ms >= 0 && t > s.last_ms {
-		s.session_ms += t - s.last_ms;
+		s.session_ms = s.session_ms.wrapping_add(t.wrapping_sub(s.last_ms));
 	}
-	let dt = if gap { 0 } else { t - s.last_ms };
+	let dt = if gap { 0 } else { t.wrapping_sub(s.last_ms) };
 	s.last_ms = t;
 	let sp = ok(speed).filter(|v| *v >= 0.0 && *v <= TRIP_SPEED_MAX);
 	if gap {
@@ -907,12 +909,12 @@ fn trip_step(s: &mut Trip, t: i64, lat: f64, lon: f64, alt: Option<f64>, speed: 
 	if let Some(sp) = sp {
 		s.pend_ms = 0;
 		if sp > TRIP_MOVING_MS {
-			s.moving_ms += dt;
+			s.moving_ms = s.moving_ms.wrapping_add(dt);
 		}
 	} else {
-		s.pend_ms += dt;
+		s.pend_ms = s.pend_ms.wrapping_add(dt);
 		if counted {
-			s.moving_ms += if d * 1000.0 > TRIP_MOVING_MS * s.pend_ms as f64 { s.pend_ms } else { dt };
+			s.moving_ms = s.moving_ms.wrapping_add(if d * 1000.0 > TRIP_MOVING_MS * s.pend_ms as f64 { s.pend_ms } else { dt });
 			s.pend_ms = 0;
 		}
 	}
@@ -1082,7 +1084,7 @@ pub fn no_gsv_step(run_at: i64, n: i64, fix: bool, gsv_seen: bool, now: i64, gap
 	if run_at == 0 || now < run_at {
 		return (now, now, 1, false);
 	}
-	(run_at, now, n + 1, n + 1 >= 3 && now - run_at >= no_gsv_after_for(gap))
+	(run_at, now, n.wrapping_add(1), n.wrapping_add(1) >= 3 && now.wrapping_sub(run_at) >= no_gsv_after_for(gap))
 }
 
 fn plot_feed(v: &mut View, ev: &Map<String, Value>, now: i64) {
@@ -1163,16 +1165,16 @@ pub fn view_event(v: &mut View, ev: &Map<String, Value>, now: i64) {
 	for (k, val) in ev {
 		if let Some(i) = is_int(Some(val)) {
 			if k.ends_with("_GGA_count") {
-				gga += i;
+				gga = gga.wrapping_add(i);
 				has_gga = true;
 			} else if k.ends_with("_RMC_count") {
-				rmc += i;
+				rmc = rmc.wrapping_add(i);
 				has_rmc = true;
 			} else if i > 0 && k.ends_with("_GSV_count") {
 				has_gsv = true;
 			}
 		}
-		v.params.insert(k.clone(), val.clone());
+		set_param(&mut v.params, k, val.clone());
 	}
 	// _noGsvEvent
 	if has_gsv || v.sats_at > 0 {
@@ -1197,10 +1199,10 @@ pub fn view_event(v: &mut View, ev: &Map<String, Value>, now: i64) {
 		}
 	}
 	if has_gga {
-		v.params.insert("ALL_GGA_count".into(), Value::from(gga));
+		set_param(&mut v.params, "ALL_GGA_count", Value::from(gga));
 	}
 	if has_rmc {
-		v.params.insert("ALL_RMC_count".into(), Value::from(rmc));
+		set_param(&mut v.params, "ALL_RMC_count", Value::from(rmc));
 	}
 	let pvt_off = is_str(ev.get("pvt_off")).filter(|s| !s.is_empty()).map(str::to_string);
 	let gga_only = gga > 0 && rmc == 0;
@@ -1219,6 +1221,16 @@ pub fn view_event(v: &mut View, ev: &Map<String, Value>, now: i64) {
 	}
 }
 
+/// paramMap's ValueNotifier: a new value == the old one (Dart: 1 == 1.0) leaves the old one, type included.
+fn set_param(p: &mut BTreeMap<String, Value>, k: &str, val: Value) {
+	if let (Some(Value::Number(o)), Value::Number(n)) = (p.get(k), &val) {
+		if o.as_f64().is_some() && o.as_f64() == n.as_f64() && (o.is_f64() || n.is_f64() || o.as_i64() == n.as_i64()) {
+			return;
+		}
+	}
+	p.insert(k.to_string(), val);
+}
+
 fn no_rmc_seen(v: &mut View, now: i64) {
 	let (a, g, j) = send_gap_step(v.no_rmc_at, v.no_rmc_gap, now, v.no_rmc_judge);
 	v.no_rmc_at = a;
@@ -1235,10 +1247,10 @@ fn held_from(v: &mut View, ev: &Map<String, Value>) {
 /// The 2 s state check (mockStatusTick).
 pub fn view_tick(v: &mut View, now: i64) {
 	// satsTick
-	let st = v.sats_at > 0 && now - v.sats_at > sats_stale_for(v.sats_judge);
+	let st = v.sats_at > 0 && now.wrapping_sub(v.sats_at) > sats_stale_for(v.sats_judge);
 	v.sats_stale = st;
 	// rateTick
-	if v.rate_at != 0 && now - v.rate_at > rate_stale_for(v.params.get("rx_rate_hz")) {
+	if v.rate_at != 0 && now.wrapping_sub(v.rate_at) > rate_stale_for(v.params.get("rx_rate_hz")) {
 		v.rate_at = 0;
 		for k in ["rx_rate_hz", "rx_bytes_per_s"] {
 			if let Some(p) = v.params.get_mut(k) {
@@ -1247,7 +1259,7 @@ pub fn view_tick(v: &mut View, now: i64) {
 		}
 	}
 	// noGsvTick
-	if v.no_gsv && now - v.fix_last_at > fresh_for_opt(v.sent_judge) {
+	if v.no_gsv && now.wrapping_sub(v.fix_last_at) > fresh_for_opt(v.sent_judge) {
 		v.fix_run_at = 0;
 		v.fix_last_at = 0;
 		v.fix_run_n = 0;
@@ -1255,8 +1267,8 @@ pub fn view_tick(v: &mut View, now: i64) {
 	}
 	if v.last_mock_ev.is_empty() {
 		let (s, age) = v.send;
-		if (s == SendState::NoRmc && now - v.no_rmc_at > no_rmc_stale_for(v.no_rmc_judge)) || (s == SendState::Waiting && age > 0.0) {
-			let a = if v.sent_at > 0 && now > v.no_rmc_at { (now - v.no_rmc_at) as f64 / 1000.0 } else { 0.0 };
+		if (s == SendState::NoRmc && now.wrapping_sub(v.no_rmc_at) > no_rmc_stale_for(v.no_rmc_judge)) || (s == SendState::Waiting && age > 0.0) {
+			let a = if v.sent_at > 0 && now > v.no_rmc_at { now.wrapping_sub(v.no_rmc_at) as f64 / 1000.0 } else { 0.0 };
 			set_send(v, (SendState::Waiting, a));
 			v.pvt_off = String::new();
 		}
@@ -1267,6 +1279,32 @@ pub fn view_tick(v: &mut View, now: i64) {
 	}
 	let s = send_state(&v.last_mock_ev, now);
 	set_send(v, s);
+}
+
+/// The map's Clear track (session_plot.dart sessionTrackClear).
+pub fn view_clear_track(v: &mut View) {
+	v.track = track_new();
+}
+
+/// The position plot's Clear (sessionSamplesClear).
+pub fn view_clear_samples(v: &mut View) {
+	v.samples.start = 0;
+	v.samples.len = 0;
+}
+
+fn stats_json(s: Option<PlotStats>) -> Value {
+	let Some(s) = s else { return Value::Null };
+	serde_json::json!({
+		"n": s.n, "span_ms": s.span_ms, "mean_lat": s.mean_lat, "mean_lon": s.mean_lon, "mean_alt": opt_f(s.mean_alt), "n_alt": s.n_alt,
+		"sd_e": opt_f(s.sd_e), "sd_n": opt_f(s.sd_n), "sd_u": opt_f(s.sd_u), "drms": opt_f(s.drms), "cep50": opt_f(s.cep50), "cep95": opt_f(s.cep95),
+		"max_h": s.max_h, "ell_a": opt_f(s.ell_a), "ell_b": opt_f(s.ell_b), "ell_deg": opt_f(s.ell_deg), "by_fix": s.by_fix,
+	})
+}
+
+/// The plot's statistics, asked for while the plot is open (36000 samples: not part of every
+/// view state): the whole session ("all") and the last minute ("min1"), each null without samples.
+pub fn view_stats_json(v: &View) -> Value {
+	serde_json::json!({"all": stats_json(plot_stats(&v.samples, 0, -1)), "min1": stats_json(plot_stats(&v.samples, 60000, -1))})
 }
 
 /// mockStatusReset: connect, link lost.
@@ -1333,7 +1371,7 @@ fn opt_f(v: Option<f64>) -> Value {
 }
 
 /// The view state (v1): values and keys, no sentences. Plot statistics are not in it: they are
-/// asked for with [plot_stats] while the plot is open.
+/// asked for with [view_stats_json] while the plot is open.
 pub fn view_json(v: &View) -> Value {
 	let (s, age) = v.send;
 	let sats: Vec<Value> = v
@@ -1357,6 +1395,6 @@ pub fn view_json(v: &View) -> Value {
 		"params": v.params.iter().map(|(k, x)| (k.clone(), x.clone())).collect::<Map<String, Value>>(),
 		"track": {"n": v.track.pts.len(), "segments": track_segments(&v.track.pts), "last": last},
 		"trip": {"distance_m": v.trip.distance_m, "session_ms": v.trip.session_ms, "moving_ms": v.trip.moving_ms, "avg_moving_speed": trip_avg_moving_speed(&v.trip), "max_speed": v.trip.max_speed, "ascent_m": v.trip.ascent_m, "descent_m": v.trip.descent_m},
-		"samples": {"n": v.samples.len},
+		"samples": {"n": v.samples.len, "last": samples_last(&v.samples).map(|(a, b, c, d, e)| serde_json::json!([a, b, opt_f(Some(c)), d, e]))},
 	})
 }
