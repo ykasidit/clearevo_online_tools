@@ -1,0 +1,24 @@
+[package]
+name = "clearevo_engine"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "ClearEvo engine: GNSS receiver parsers (NMEA, UBX, Qstarz, RaceBox) and, as a feature, the JK BMS decoder. Shared by Bluetooth GNSS (JNI glue in its repo) and the browser tools."
+repository = "https://github.com/ykasidit/clearevo_online_tools"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = ["gnss"]
+# the receiver parsers; always built today, a feature so a BMS-only build can drop them later
+gnss = []
+jkbms = ["dep:jkbms"]
+
+[dependencies]
+binrw = "0.14"
+serde_json = "1.0.109"
+nmea = { version = "0.7.0", features = ["serde"] }
+anyhow = "1.0.89"
+jkbms = { path = "../jkbms", optional = true }
