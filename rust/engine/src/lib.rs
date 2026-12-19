@@ -2,21 +2,31 @@
 //! with the `jkbms` feature, the JK BMS decoder. Pure Rust: no JNI, no wasm-bindgen, no IO;
 //! the app's glue (JNI in bluetooth_gnss, wasm beside it) owns the threads and the calls.
 #![forbid(unsafe_code)]
-#![allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 
 #[cfg(feature = "jkbms")]
 pub use jkbms;
 
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod qstarz_parser;
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod gnss_parser;
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod nmea_parser;
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod utils;
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 pub mod protocol;
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod ubx_parser;
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 pub mod parser;
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 pub mod diag;
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod status_fields;
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod pvt_fix;
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod gsv_signals;
 
 use std::collections::{HashMap, VecDeque};
@@ -73,135 +83,179 @@ pub fn feed_guarded(ctx: &mut State, data: &[u8], hint: ProtocolHint, parse: imp
 }
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod robustness_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod longrun_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_jr1_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_jr2_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_jr3_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_jr4_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod diag_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log1_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log2_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log3_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log4_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log5_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log6_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log7_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log8_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log9_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log10_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log11_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log12_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log13_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log14_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log15_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log16_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log17_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log18_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log19_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log20_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log21_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log22_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod golden_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod sky_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod status_fields_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_r11c_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod gsv_signals_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_r12c_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_r13c_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_r17c_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_r20b_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_r21b_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_r22b_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_r23b_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_r30b_tests;
 
 #[cfg(test)]
+#[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_r40_tests;
 
 #[cfg(all(test, feature = "jkbms"))]
