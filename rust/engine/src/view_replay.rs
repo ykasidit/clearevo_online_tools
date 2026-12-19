@@ -238,6 +238,12 @@ fn diff(want: &T, got: &T, path: &str, out: &mut Vec<String>) {
 }
 
 pub fn replay_file(path: &std::path::Path) -> Result<usize, String> {
+	replay_file_with(path, |_, _| {})
+}
+
+/// [replay_file], and after each input [each] gets the view and the file's own (Dart) snapshot:
+/// an app checks its panels' words against what the Dart screen showed.
+pub fn replay_file_with(path: &std::path::Path, mut each: impl FnMut(&View, &Value)) -> Result<usize, String> {
 	let mut text = String::new();
 	std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(std::fs::File::open(path).map_err(|e| format!("{e}"))?), &mut text).map_err(|e| format!("{e}"))?;
 	let mut v = view_new();
@@ -259,6 +265,7 @@ pub fn replay_file(path: &std::path::Path) -> Result<usize, String> {
 			T::S(k) if k == "reset_plot" => view_reset_plot(&mut v),
 			other => return Err(format!("line {}: kind {other:?}", i + 1)),
 		}
+		each(&v, &row["out"]);
 		let want = untag(&row["out"]);
 		let mut out = Vec::new();
 		diff(&want, &snapshot(&v), "", &mut out);
