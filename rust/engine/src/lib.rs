@@ -28,6 +28,7 @@ mod status_fields;
 mod pvt_fix;
 #[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod gsv_signals;
+pub mod view;
 
 use std::collections::{HashMap, VecDeque};
 use serde_json::Value;
@@ -201,6 +202,9 @@ mod review_log21_tests;
 #[cfg(test)]
 #[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log22_tests;
+
+#[cfg(test)]
+mod view_tests;
 
 #[cfg(test)]
 #[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup

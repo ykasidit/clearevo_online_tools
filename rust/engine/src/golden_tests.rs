@@ -2,6 +2,8 @@
 // phase 2) must leave every scenario's output unchanged, byte for byte after canonicalisation.
 // Canonical form: one line per output object, keys sorted, wall-clock milliseconds masked.
 // Regenerate only on purpose: GOLDEN_WRITE=1 cargo test golden -- then review the diff in rust/engine/golden/.
+// 2026-12-19 regenerated once: serde_json float_roundtrip (phase 3) reads this canonical form exactly;
+// 424 floats moved by one ulp in the files, the parser output did not change.
 use crate::parser::feed_and_parse;
 use crate::protocol::ProtocolHint;
 use crate::State;
