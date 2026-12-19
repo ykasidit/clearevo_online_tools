@@ -15,6 +15,8 @@
 #   batray_push.mjs  - the "reader stopped" push: sign-up while sharing (stubbed push service), the real service worker shows it, a stop forgets it
 #   batray_histoff.mjs - no location ever (header, zero calls, nothing sent) and the greyed History card when nothing can be kept
 #   batray_tabs.mjs - one store per tab: two tabs store at once, a reopened reader adopts its closed store, Browse lists and deletes every tab's
+#   dicom_3d.mjs  - the DICOM viewer's 3D panel: layout (left / below), orientation, tap-to-slice, All series,
+#                   Cancel / Continue, the 3D button, a series switch mid-build, not-a-stack
 #   clinician.mjs - 24-scenario DICOM viewer suite (measure landing under
 #                   zoom/pan/rotate/flip/hi-DPI, wheel/keys/slider, cine,
 #                   multi-frame US, tags, capture-with-overlay)
@@ -30,7 +32,7 @@
 # Needs: google-chrome/chromium, node >= 22, python3 + pydicom + numpy (test data gen).
 set -e
 cd "$(dirname "$0")"
-[ -f data/ct1.dcm ] || python3 gen_dicom.py
+[ -f data/vol_sag_29.dcm ] || python3 gen_dicom.py
 CHROME=$(command -v google-chrome || command -v chromium-browser || command -v chromium)
 PROFILE=""; CHROME_PID=""
 # a fresh Chrome profile: the tab-store tests (resume, tabs, log) read every tab record and store on the origin, and
@@ -56,6 +58,7 @@ sleep 3
 rc=0
 node smoke.mjs || rc=1
 node clinician.mjs || rc=1
+node dicom_3d.mjs || rc=1
 node batray_freeze.mjs || rc=1
 node batray_history.mjs || rc=1
 node batray_tv.mjs || rc=1

@@ -16,11 +16,13 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
+import { dsNums, volumeBudget, stackInfo, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange, toNorm, placeSlice, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, clampPitch, clampZoom3d, rayMatrix, viewHalf, slicePlane, pickPoint, slicePick, axisLabels, isTap, texToPatient } from './vol-logic.js';
+import { volCreate, volAlloc, volSync, volFit, volDraw, volFree } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
 // App identity - the <title> is version-free (stable SERP snippet); bump APP_VERSION alone.
 const APP_NAME = 'DICOM Viewer by ClearEvo.com';
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const APP_TITLE = `${APP_NAME} v${APP_VERSION}`;
 $('titleText').textContent = APP_TITLE;
 $('aboutVer').textContent = `v${APP_VERSION}`;
@@ -48,6 +50,7 @@ function applyLang(code) {
   $('pngLbl').textContent = T.pngPrompt; $('pngOk').textContent = T.pngSave; $('pngCancel').textContent = T.pngCancel;
   if (!frame && !series.length) drawEmpty();
   if (curSourceLabel) setSource(source, curSourceLabel, remoteUrl);
+  v3Lang();
 }
 $('lang') && ($('lang').innerHTML = '<option value="en">EN</option><option value="th">ไทย</option>');
 function detectLang() {
@@ -188,6 +191,7 @@ async function openRun(src, signal) {
   stopCine();
   for (const f of cache.values()) if (f.bitmap) f.bitmap.close();
   cache.clear(); inflight.clear(); frame = null; cur = null; series = []; items = []; bannerMeta = null;
+  v3Reset();
   $('serieslist').replaceChildren(); drawEmpty(); setBrowseLock(false);
   setSource(src.url ? 'remote' : 'local', sourceLabel(src), src.url);
   const all = await listEntries(src, signal);
@@ -526,6 +530,7 @@ async function selectSeries(s) {
   nameIdx = new Map(s.instances.map((it, i) => [it.name, i]));
   series.forEach((x) => x.el && x.el.classList.toggle('on', x === s));
   $('slice').max = s.instances.length - 1; $('slice').value = start;
+  v3Sync();
   await show(start);
 }
 async function show(i) {
@@ -660,6 +665,7 @@ function render() {
   $('edgeT').textContent = eo ? eo.top : ''; $('edgeB').textContent = eo ? eo.bottom : '';
   $('edgeL').textContent = eo ? eo.left : ''; $('edgeR').textContent = eo ? eo.right : '';
   drawBufBar();
+  if (v3.grid) v3Draw();
 }
 
 // series previews, decoded after the stack is on screen: DL_CONCURRENCY readers over one queue, then the ones
@@ -693,6 +699,371 @@ async function decodePreviews(signal) {
     oks.forEach((ok, i) => { if (!ok) failed.push(batch[i]); });
   }
 }
+
+// ---- the 3D panel ----
+// One volume of the current series ("This series") or of every series of the scan that can join it ("All series"),
+// placed in patient space (vol-logic.js), drawn by one WebGL 2 ray march (vol.js). The build is one loop per volume
+// under one AbortController (v3.job): a series switch, a new open, Cancel or the 3D button aborts it. A cancelled
+// build keeps what it placed; Continue reads only the slices it had not placed yet.
+const v3 = {
+  on: localStorage.getItem('ce_3d') !== '0', src: localStorage.getItem('ce_3d_src') === 'all' ? 'all' : 'this',
+  vs: null, glTried: false, job: null, key: null, grid: null, buf: null, stacks: new Map(), set: [], chosen: [], plan: [], placed: null,
+  isCT: false, looks: [], look: 0, level: 0, cut: true, view: { ...DEFAULT_VIEW }, raf: 0, dragging: false,
+  done: 0, skipped: 0, ref: null, otsuT: 64, confirmed: false, range: null, rangeKey: null,
+};
+function v3Panel() { return $('vol3d'); }
+function v3SetProg(txt, frac) {
+  const p = $('vProg');
+  if (txt == null) { p.hidden = true; return; }
+  p.hidden = false; $('vProgTxt').textContent = txt; $('vProgBar').style.width = `${Math.round((frac || 0) * 100)}%`;
+}
+function v3SetMsg(txt, go) {
+  const m = $('vMsg');
+  if (txt == null) { m.hidden = true; return; }
+  m.hidden = false; $('vMsgTxt').textContent = txt;
+  $('vGo').hidden = !go; if (go) $('vGo').textContent = go;
+}
+// the series index of the current series, its stack (header numbers of its first and last slice, read once)
+function seriesIndex(s) { return series.indexOf(s); }
+async function headOf(inst) {
+  const ds = parseHead(await inst.item.getBytes(65536));
+  if (!ds) return null;
+  return {
+    iop: dsNums(ds.string('x00200037'), 6), ipp: dsNums(ds.string('x00200032'), 3), spacing: spacingOf(ds),
+    thickness: firstNum(ds.string('x00180050')), cols: ds.uint16('x00280011'), rows: ds.uint16('x00280010'),
+    frameUID: ds.string('x00200052') || null, modality: (ds.string('x00080060') || '').trim(),
+    samples: ds.uint16('x00280002') || 1, frames: firstNum(ds.string('x00280008')) || 1,
+  };
+}
+async function stackOf(k, signal) {
+  if (v3.stacks.has(k)) return v3.stacks.get(k);
+  const s = series[k];
+  let st = null;
+  if (s.instances.length >= 2 && !s.expanded) {
+    try { st = stackInfo(await headOf(s.instances[0]), await headOf(s.instances[s.instances.length - 1]), s.instances.length); }
+    catch (e) { if (isAbort(e)) throw e; st = null; }
+  }
+  signal.throwIfAborted();
+  v3.stacks.set(k, st);
+  return st;
+}
+function v3Free() {
+  if (v3.job) { v3.job.abort(); v3.job = null; }
+  if (v3.vs) volFree(v3.vs);
+  v3.key = null; v3.grid = null; v3.buf = null; v3.plan = []; v3.placed = null; v3.set = []; v3.done = 0; v3.skipped = 0; v3.range = null; v3.rangeKey = null;
+  v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = '';
+}
+// a new open: everything about the old scan goes
+function v3Reset() { v3Free(); v3.stacks = new Map(); v3.view = { ...DEFAULT_VIEW }; v3.confirmed = false; v3Show(); }
+function v3Show() {
+  const vis = v3.on && !!cur;
+  v3Panel().hidden = !vis;
+  $('b3d').classList.toggle('on', v3.on);
+  $('b3d').setAttribute('aria-pressed', String(v3.on));
+  return vis;
+}
+// what the panel should hold now; start a build when that changed
+function v3Sync() {
+  if (!v3Show()) { if (v3.job) { v3.job.abort(); v3.job = null; } return; }
+  if (!v3.vs && !v3.glTried) {
+    v3.glTried = true;
+    try { v3.vs = volCreate($('vcv'), v3GlLost); } catch (e) { v3.vs = null; v3SetMsg(T.v3Failed(e.message)); return; }
+  }
+  if (!v3.vs) { v3SetMsg(T.v3NoWebgl); return; }
+  const k = seriesIndex(cur);
+  const key = v3.src === 'all' && v3.key && v3.key.startsWith('all:') ? v3.key : `${v3.src}:${k}`;
+  if (key === v3.key) { v3Draw(); return; }
+  v3Free();
+  v3.key = key;
+  v3Start(k, v3.src === 'all');
+}
+function v3Start(k, all) {
+  const ac = new AbortController(); v3.job = ac;
+  void v3Run(k, all, ac);
+}
+async function v3Run(k, all, ac) {
+  const signal = ac.signal;
+  try {
+    v3SetMsg(null); v3SetProg(T.v3Preparing, 0);
+    const ref = await stackOf(k, signal);
+    signal.throwIfAborted();
+    if (!ref) { v3SetProg(null); v3SetMsg(T.v3NoStack); return; }
+    v3.isCT = (ref.modality || series[k].modality) === 'CT';
+    if (all) {
+      for (let j = 0; j < series.length; j++) await stackOf(j, signal);
+      signal.throwIfAborted();
+    }
+    const stacks = series.map((_, j) => v3.stacks.get(j) || null);
+    v3.set = all ? mergeSet(stacks, k, v3.isCT) : [k];
+    v3.ref = k;
+    v3.grid = planGrid(v3.set.map((j) => stacks[j]), volumeBudget(navigator.deviceMemory));
+    v3.chosen = v3.set.map((j) => chooseSlices(v3.grid, stacks[j]));
+    v3.plan = buildPlan(v3.chosen.map((c) => c.list));
+    v3.placed = new Uint8Array(v3.plan.length);
+    v3.done = 0; v3.skipped = 0;
+    v3.buf = volumeBuffers(v3.grid.dims);
+    volAlloc(v3.vs, v3.grid.dims, v3.buf.vol);
+    v3SetInfo();
+    if (source === 'remote' && !v3.confirmed) {
+      const bytes = v3.plan.reduce((a, e) => a + (series[v3.set[e.s]].instances[e.i].item.usize || 0), 0);
+      v3SetProg(null);
+      v3SetMsg(T.v3Remote(v3.plan.length, Math.max(1, Math.round(bytes / 1048576))), T.v3Build);
+      return;
+    }
+    await v3Fill(ac);
+  } catch (e) {
+    if (isAbort(e)) return;
+    v3SetProg(null); v3SetMsg(T.v3Failed(e.message));
+  } finally { if (v3.job === ac) v3.job = null; }
+}
+// place every planned slice not placed yet: two readers over one queue, coarse to fine
+async function v3Fill(ac) {
+  const signal = ac.signal;
+  // the stored range: fixed on a CT, else the first slice's own window
+  const first = v3.plan.find((_, j) => !v3.placed[j]);
+  if (!first) { v3Finish(); return; }
+  if (!v3.range || v3.rangeKey !== v3.key) {
+    let r = storeRange(true);
+    if (!v3.isCT) {
+      const fr = await v3Decode(first);
+      signal.throwIfAborted();
+      r = storeRange(false, fr && fr.wc0, fr && fr.ww0);
+      if (fr && fr.px) v3.otsuT = otsu(frameHistogram(fr.px, fr.slope, fr.icept, r));
+    }
+    v3.range = r; v3.rangeKey = v3.key;
+    v3SetLooks();
+  }
+  const queue = v3.plan.map((e, j) => j).filter((j) => !v3.placed[j]);
+  const total = v3.plan.length;
+  let dz0 = Infinity, dz1 = -Infinity, lastSync = 0;
+  const flush = () => {
+    if (dz1 > dz0) volSync(v3.vs, dz0, dz1);
+    dz0 = Infinity; dz1 = -Infinity; lastSync = performance.now();
+    v3Draw();
+  };
+  v3SetProg(T.v3Building(v3.done, total), v3.done / total);
+  async function reader() {
+    for (;;) {
+      const j = queue.shift();
+      if (j === undefined) return;
+      const e = v3.plan[j];
+      const fr = await v3Decode(e);
+      signal.throwIfAborted();
+      const st = v3.stacks.get(v3.set[e.s]);
+      if (fr && fr.px && fr.samples === 1 && fr.cols === st.cols && fr.rows === st.rows) {
+        const own = fr.ds && dsNums(fr.ds.string('x00200032'), 3);
+        const pos = own || slicePos(st, e.i);
+        const half = (v3.chosen[e.s].spacing * e.reach) / 2 + v3.grid.voxel * 0.01;
+        const z = placeSlice(v3.grid, v3.buf, st, pos, fr.px, fr.slope, fr.icept, v3.range, half, v3.isCT ? CT_PAD : -Infinity);
+        if (z) { dz0 = Math.min(dz0, z[0]); dz1 = Math.max(dz1, z[1]); }
+      } else {
+        v3.skipped++;
+      }
+      v3.placed[j] = 1;
+      v3.done++;
+      v3SetProg(T.v3Building(v3.done, total), v3.done / total);
+      if (performance.now() - lastSync > 250) flush();
+    }
+  }
+  try { await Promise.all([reader(), reader()]); }
+  catch (e) {
+    flush();   // a cancelled build keeps what it placed: the last layers still go to the GPU
+    throw e;
+  }
+  signal.throwIfAborted();
+  flush();
+  v3Finish();
+}
+async function v3Decode(e) {
+  const inst = series[v3.set[e.s]].instances[e.i];
+  const hit = cache.get(inst.name);
+  if (hit) return hit;
+  try { return await decodeInstance(inst); }
+  catch (err) { if (isAbort(err)) throw err; return null; }
+}
+function v3Finish() {
+  v3SetProg(null); v3SetMsg(null);
+  v3SetInfo();
+  v3Draw();
+}
+function v3SetInfo() {
+  if (!v3.grid) { $('vInfo').textContent = ''; return; }
+  const d = v3.grid.dims, s = series[v3.ref];
+  const head = v3.set.length > 1 ? T.v3Joined(v3.set.length) : `S${s.num ?? '?'} ${s.modality} ${(s.desc || '').slice(0, 28)}`;
+  $('vInfo').textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${v3.grid.voxel.toFixed(2)} mm${v3.skipped ? `\n${T.v3Skipped(v3.skipped)}` : ''}`;
+}
+function v3SetLooks() {
+  const prev = v3.looks[v3.look] && v3.looks[v3.look].key;
+  v3.looks = looks(v3.isCT, v3.otsuT);
+  const keep = v3.looks.findIndex((l) => l.key === prev);
+  const sel = $('vLook');
+  sel.replaceChildren(...v3.looks.map((l, j) => new Option(T.v3Look[l.key], String(j))));
+  v3.look = keep >= 0 ? keep : 0;
+  sel.value = String(v3.look);
+  if (keep < 0) v3.level = v3.looks[v3.look].level;
+  v3SetLevelUi();
+}
+function v3SetLevelUi() {
+  const l = v3.looks[v3.look]; if (!l) return;
+  const r = levelRange(l.kind, v3.isCT);
+  $('vLevelName').textContent = l.kind === 'surface' ? T.v3LevelSurface : T.v3LevelBright;
+  $('vLevel').value = String(Math.round(((v3.level - r.min) / (r.max - r.min)) * 1000));
+  $('vLevelTxt').textContent = levelText(l.kind, v3.isCT, v3.level);
+}
+function v3GlLost(lost) {
+  if (lost) { v3SetMsg(T.v3Lost); return; }
+  if (v3.grid && v3.buf) volAlloc(v3.vs, v3.grid.dims, v3.buf.vol);
+  v3SetMsg(null); v3Draw();
+}
+// the current 2D slice as a plane in the volume (null when the current series is not a stack)
+function v3Plane() {
+  const st = v3.stacks.get(seriesIndex(cur));
+  if (!st || !v3.grid) return null;
+  const own = frame && frame.ds && dsNums(frame.ds.string('x00200032'), 3);
+  return slicePlane(v3.grid, own || slicePos(st, idx), st.N, v3.view);
+}
+function v3Draw() {
+  if (v3.raf) return;
+  v3.raf = requestAnimationFrame(() => { v3.raf = 0; v3Paint(); });
+}
+const V3_COLOR = { skin: [0.93, 0.78, 0.68], bone: [0.96, 0.94, 0.86], surface: [0.86, 0.83, 0.80] };
+const KIND = { surface: 0, mip: 1, xray: 2 };
+function v3Paint() {
+  if (!v3.vs || !v3.grid || v3Panel().hidden || !v3.looks.length) return;
+  const c = $('vcv'), w = c.clientWidth, h = c.clientHeight;
+  if (!w || !h) return;
+  const dpr = (window.devicePixelRatio || 1) * ((document.body.style.zoom && parseFloat(document.body.style.zoom) / 100) || 1);
+  volFit(v3.vs, w, h, dpr, (navigator.deviceMemory || 4) <= 4 ? 420000 : 900000);
+  const l = v3.looks[v3.look], g = v3.grid, r = v3.range || storeRange(true);
+  const pl = v3Plane();
+  const lo = frame && !frame.bitmap ? toNorm(wc - ww / 2, r) : 0, hi = frame && !frame.bitmap ? toNorm(wc + ww / 2, r) : 1;
+  volDraw(v3.vs, {
+    A: rayMatrix(g, v3.view), half: viewHalf(w / h, v3.view.zoom), kind: KIND[l.kind], level: v3.level,
+    plane: pl || { n: [0, 0, 1], c: -10 }, cut: v3.cut && !!pl && l.kind === 'surface',
+    face: v3.isCT ? toNorm(-500, r) : Math.max(8, v3.otsuT * 0.6) / 255,
+    step: (g.voxel / g.radius) * (v3.dragging ? 1.6 : 0.7), color: V3_COLOR[l.key] || V3_COLOR.surface,
+    win: [lo, Math.max(hi, lo + 1e-3)], air: toNorm(-1000, r), mmPerUnit: g.radius, huSpan: r.hi - r.lo,
+  });
+  // orientation letters on a ring inside the panel
+  const R = Math.min(w, h) / 2 - 16;
+  $('vAxes').replaceChildren(...axisLabels(v3.view).filter((a) => a.show).map((a) => {
+    const sp = document.createElement('span'); sp.textContent = a.t; sp.className = a.front ? '' : 'back';
+    sp.style.left = `${w / 2 + a.x * R}px`; sp.style.top = `${h / 2 - a.y * R}px`;
+    return sp;
+  }));
+}
+// input: drag turns, two fingers / wheel zoom, a tap goes to the slice under the finger, a double tap resets
+const v3pts = new Map();
+let v3pinch = 0, v3down = null, v3lastTap = 0;
+$('vcv').addEventListener('pointerdown', (e) => {
+  $('vcv').setPointerCapture(e.pointerId);
+  v3pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (v3pts.size === 1) v3down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 };
+  if (v3pts.size === 2) { const [a, b] = [...v3pts.values()]; v3pinch = Math.hypot(a.x - b.x, a.y - b.y); if (v3down) v3down.moved = 99; }
+  $('vHint').hidden = true;
+});
+$('vcv').addEventListener('pointermove', (e) => {
+  const p = v3pts.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  if (v3pts.size === 2) {
+    const [a, b] = [...v3pts.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (v3pinch) v3.view.zoom = clampZoom3d(v3.view.zoom * (d / v3pinch));
+    v3pinch = d; v3Draw(); return;
+  }
+  if (v3down) v3down.moved += Math.abs(dx) + Math.abs(dy);
+  v3.dragging = true;
+  v3.view.yaw += dx * 0.008; v3.view.pitch = clampPitch(v3.view.pitch + dy * 0.008);
+  v3Draw();
+});
+function v3Up(e) {
+  v3pts.delete(e.pointerId);
+  if (v3pts.size) return;
+  v3.dragging = false; v3pinch = 0; v3Draw();
+  const d = v3down; v3down = null;
+  if (!d || !isTap(performance.now() - d.t, d.moved)) return;
+  const now = performance.now();
+  if (now - v3lastTap < 350) { v3.view = { ...DEFAULT_VIEW }; v3lastTap = 0; v3Draw(); return; }
+  v3lastTap = now;
+  void v3Tap(e.clientX, e.clientY);
+}
+$('vcv').addEventListener('pointerup', v3Up);
+$('vcv').addEventListener('pointercancel', (e) => { v3pts.delete(e.pointerId); v3down = null; v3.dragging = false; v3Draw(); });
+$('vcv').addEventListener('wheel', (e) => { e.preventDefault(); v3.view.zoom = clampZoom3d(v3.view.zoom * Math.exp(-e.deltaY * 0.0015)); v3Draw(); }, { passive: false });
+// the tap: the same march as the shader, on the CPU copy; then the slice (and the series, in "All series") there
+async function v3Tap(cx, cy) {
+  if (!v3.grid || !v3.buf || !ready) return;
+  const c = $('vcv'), r = c.getBoundingClientRect(), w = c.clientWidth, h = c.clientHeight;
+  const half = viewHalf(w / h, v3.view.zoom);
+  const sx = (((cx - r.left) / r.width) * 2 - 1) * half[0], sy = (1 - ((cy - r.top) / r.height) * 2) * half[1];
+  const l = v3.looks[v3.look], pl = v3Plane();
+  const p = pickPoint(v3.buf.vol, v3.grid.dims, rayMatrix(v3.grid, v3.view), sx, sy, {
+    kind: l.kind, level: v3.level, step: (v3.grid.voxel / v3.grid.radius) * 0.7, cut: v3.cut && !!pl && l.kind === 'surface',
+    plane: pl, faceLevel: v3.isCT ? toNorm(-500, v3.range) : Math.max(8, v3.otsuT * 0.6) / 255,
+  });
+  if (!p) return;
+  const stacks = series.map((_, j) => v3.stacks.get(j) || null);
+  const pick = slicePick(stacks, seriesIndex(cur), texToPatient(v3.grid, p));
+  if (!pick) return;
+  if (series[pick.s] !== cur) {
+    await selectSeries(series[pick.s]);
+    if (!cur || series[pick.s] !== cur) return;
+  }
+  await show(pick.i);
+}
+$('b3d').onclick = () => {
+  v3.on = !v3.on; localStorage.setItem('ce_3d', v3.on ? '1' : '0');
+  if (!v3.on) v3Free();
+  v3Sync(); render();
+};
+$('vSrc').onchange = () => {
+  v3.src = $('vSrc').value === 'all' ? 'all' : 'this'; localStorage.setItem('ce_3d_src', v3.src);
+  v3Free(); v3Sync();
+};
+$('vLook').onchange = () => { v3.look = +$('vLook').value; v3.level = v3.looks[v3.look].level; v3SetLevelUi(); v3Draw(); };
+$('vLevel').oninput = () => {
+  const l = v3.looks[v3.look]; if (!l) return;
+  const r = levelRange(l.kind, v3.isCT);
+  v3.level = r.min + (+$('vLevel').value / 1000) * (r.max - r.min);
+  $('vLevelTxt').textContent = levelText(l.kind, v3.isCT, v3.level); v3Draw();
+};
+$('vCut').onclick = () => { v3.cut = !v3.cut; $('vCut').classList.toggle('on', v3.cut); $('vCut').setAttribute('aria-pressed', String(v3.cut)); v3Draw(); };
+$('vReset').onclick = () => { v3.view = { ...DEFAULT_VIEW }; v3Draw(); };
+$('vSave').onclick = () => {
+  if (!v3.grid) return;
+  v3Paint();
+  const a = document.createElement('a'); a.href = $('vcv').toDataURL('image/png');
+  a.download = `${defaultPngName().replace(/\.png$/i, '')}_3d.png`; a.click();
+  toast(T.v3Saved);
+};
+$('vCancel').onclick = () => {
+  if (!v3.job) return;
+  v3.job.abort(); v3.job = null;
+  v3SetProg(null); v3SetMsg(T.v3Stopped(v3.done, v3.plan.length), T.v3Continue);
+};
+$('vGo').onclick = () => {
+  if (!v3.grid || !v3.plan.length) { v3Free(); v3Sync(); return; }
+  v3.confirmed = true;
+  const ac = new AbortController(); v3.job = ac;
+  v3SetMsg(null);
+  void v3Resume(ac);
+};
+async function v3Resume(ac) {
+  try { await v3Fill(ac); }
+  catch (e) { if (!isAbort(e)) { v3SetProg(null); v3SetMsg(T.v3Failed(e.message)); } }
+  finally { if (v3.job === ac) v3.job = null; }
+}
+function v3Lang() {
+  $('b3d').querySelector('.lbl').textContent = T.v3; $('b3d').title = T.v3Title;
+  $('vSrc').replaceChildren(new Option(T.v3This, 'this'), new Option(T.v3All, 'all')); $('vSrc').value = v3.src;
+  $('vCut').textContent = T.v3Cut; $('vCut').title = T.v3CutTitle; $('vReset').textContent = T.v3Reset; $('vSave').textContent = T.v3Save;
+  $('vCancel').textContent = T.v3Cancel; $('vHint').textContent = T.v3Hint;
+  if (v3.looks.length) v3SetLooks();
+}
+new ResizeObserver(() => { v3Draw(); }).observe(v3Panel());
+// test hook (?test): the 3D state for the browser tests
+if (/[?&]test\b/.test(location.search)) /** @type {any} */ (window).__dicom3d = { v3, get cur() { return cur; }, get idx() { return idx; }, get frame() { return frame; }, series: () => series, plane: () => v3Plane() };
+new ResizeObserver(() => { if (frame) render(); }).observe(vp);
 
 // ---- input wiring ----
 const presetSel = $('preset');

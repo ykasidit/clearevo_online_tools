@@ -23,22 +23,22 @@ export default {
   typedSkip: [],
   globals: { dicomParser: 'readonly', OpenJPEGWASM: 'readonly' },
   // the viewer's paint functions: a call to one of these after an await needs a re-check first (ui-after-await)
-  uiExtra: ['stat', 'busy', 'show', 'render', 'drawEmpty', 'renderSeriesList', 'seriesLabel', 'setSource', 'setBrowseLock', 'setCineUI', 'showGesture', 'hideGesture', 'patientBanner', 'selectSeries', 'drawBufBar'],
+  uiExtra: ['stat', 'busy', 'show', 'render', 'drawEmpty', 'renderSeriesList', 'seriesLabel', 'setSource', 'setBrowseLock', 'setCineUI', 'showGesture', 'hideGesture', 'patientBanner', 'selectSeries', 'drawBufBar', 'v3SetProg', 'v3SetMsg', 'v3Draw', 'v3Paint', 'v3SetInfo', 'v3SetLooks', 'v3SetLevelUi', 'v3Finish', 'v3Show', 'v3Sync', 'v3Free'],
   i18n: 'i18n.js',
   typecheck: {
     allow2339: /on type '(HTMLElement|Element|\{\}|Error|Uint8Array<ArrayBuffer>|Int16Array<ArrayBuffer>|Uint16Array<ArrayBuffer>)'/,
-    ceilings: { 'app.js': [0, ''], 'logic.js': [0, ''], 'i18n.js': [0, ''], 'sync.js': [0, ''] },
+    ceilings: { 'app.js': [0, ''], 'logic.js': [0, ''], 'i18n.js': [0, ''], 'sync.js': [0, ''], 'vol-logic.js': [0, ''], 'vol.js': [0, ''] },
     mustCover: 'app.js',
   },
   house: {
-    shells: ['app.js'],
+    shells: ['app.js', 'vol.js'],
     then: {},
     asyncCb: { 'app.js': [3, 'the three range readers (readRange over fetch / File.slice / a whole file) are async arrows handed to the pure archive readers, not callbacks'] },
     promise: { 'app.js': [1, 'the JPEG 2000 decoder <script> load: a platform onload/onerror pair'] },
     timers: { 'app.js': [2, 'toast and gesture-hint auto-hide'] },
     innerHtml: {},
-    logic: (f) => f === 'logic.js' || f === 'i18n.js',
-    logicMin: 2,
+    logic: (f) => f === 'logic.js' || f === 'i18n.js' || f === 'vol-logic.js',
+    logicMin: 3,
     sync: 'sync.js',
     custom(test, h) {
       test('the open flow is one loop under one AbortController: a new open aborts the previous, every await in the chain is followed by a signal check, no generation counters remain', () => {

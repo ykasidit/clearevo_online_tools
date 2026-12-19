@@ -83,7 +83,27 @@ button,select,input{font-family:inherit}
 body.simple .adv{display:none!important}
 .title-bar-controls{position:fixed;top:8px;right:12px;display:flex;align-items:center;z-index:999}
 .title-bar .fontbtn{width:24px;height:18px;font:bold 10px Tahoma,sans-serif;color:#cdd9e5;background:#183350;border:1px solid #2aa9e0;border-radius:4px;cursor:pointer;padding:0;margin-left:3px}
-@media (max-width:700px){#main{flex-direction:column}#serieslist{flex:0 0 92px;display:flex;overflow-x:auto;overflow-y:hidden;border-right:none;border-bottom:1px solid #1c3550}.ser{flex:0 0 150px}.tbtn .lbl{display:none}.tbtn{min-width:38px;padding:5px 7px}}
+#vol3d{flex:1 1 0;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column;background:#070f18;border-right:1px solid #1c3550}
+#vol3d[hidden]{display:none!important}
+#vcv{flex:1;min-height:0;width:100%;display:block;touch-action:none;cursor:grab}
+#vAxes{position:absolute;inset:0 0 auto 0;height:0;pointer-events:none}
+#vAxes span{position:absolute;font:bold 13px 'DejaVu Sans Mono',monospace;color:#ffd24a;text-shadow:0 1px 3px #000;transform:translate(-50%,-50%)}
+#vAxes span.back{opacity:.45}
+#vInfo{top:6px;left:9px}
+#vHint{position:absolute;left:50%;transform:translateX(-50%);bottom:52px;font:11px Tahoma,sans-serif;color:#7fb0d8;background:rgba(7,15,24,.7);padding:2px 8px;border-radius:8px;pointer-events:none;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis}
+#vProg,#vMsg{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);background:rgba(9,22,36,.94);border:1px solid #2f6a8f;border-radius:10px;padding:12px 16px;color:#cfe8fb;font:13px Tahoma,sans-serif;text-align:center;width:min(320px,86%);box-sizing:border-box;display:flex;flex-direction:column;gap:9px;align-items:center}
+#vProg[hidden],#vMsg[hidden],#vGo[hidden]{display:none!important}
+.vbar{width:100%;height:8px;background:#12283f;border:1px solid #26476a;border-radius:4px;overflow:hidden}
+#vProgBar{height:100%;width:0;background:#2aa9e0}
+#vCtl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;background:#0d1f33;border-top:1px solid #1c3550}
+#vCtl select{background:#12283f;color:#cdd9e5;border:1px solid #26476a;border-radius:5px;padding:4px 6px;font-size:11px;max-width:150px}
+#vLevelLbl{display:flex;align-items:center;gap:5px;color:#a7bccf;font-size:11px;flex:1 1 150px;min-width:0;white-space:nowrap}
+#vLevel{flex:1;min-width:60px;accent-color:#2aa9e0}
+#vLevelTxt{font:11px 'DejaVu Sans Mono',monospace;color:#7fb0d8;min-width:58px;text-align:right}
+.vbtn{background:#12283f;color:#cdd9e5;border:1px solid #26476a;border-radius:5px;padding:4px 9px;cursor:pointer;font-size:11px}
+.vbtn:hover{background:#183350}
+.vbtn.on{background:#0d3a5c;border-color:#2aa9e0;color:#8fd8ff}
+@media (max-width:700px){#main{flex-direction:column}#serieslist{flex:0 0 92px;display:flex;overflow-x:auto;overflow-y:hidden;border-right:none;border-bottom:1px solid #1c3550}.ser{flex:0 0 150px}.tbtn .lbl{display:none}.tbtn{min-width:38px;padding:5px 7px}#vol3d{order:3;border-right:none;border-top:1px solid #1c3550}#viewport{flex:1 1 0;min-height:0}#vHint{bottom:78px;font-size:10px}#vCtl{padding:5px 6px;gap:5px}#vCtl select{max-width:120px}.vbtn{padding:6px 8px}#vLevelName{display:none}}
 </style>
 </head>
 <body>
@@ -93,6 +113,8 @@ body.simple .adv{display:none!important}
   <div class="toolbar">
     <button class="tbtn" id="bZip" ><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><text x="12" y="17" text-anchor="middle" font-size="6" font-family="Tahoma,sans-serif" font-weight="bold" fill="currentColor" stroke="none">ZIP</text></svg><span class="lbl"></span></button>
     <button class="tbtn" id="bDir" title="an unzipped CD folder"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.6"/><path d="M12 3a9 9 0 0 1 9 9" opacity=".45"/><path d="M6.5 17.5A7.7 7.7 0 0 1 4.3 12" opacity=".45"/></svg><span class="lbl"></span></button>
+    <div class="tsep"></div>
+    <button class="tbtn" id="b3d"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg><span class="lbl"></span></button>
     <div class="tsep"></div>
     <button class="tbtn" id="tWL" title="drag left-right = window width, up-down = level (PACS default)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor" stroke="none"/></svg><span class="lbl"></span></button>
     <button class="tbtn" id="tBrowse" title="drag/swipe to scroll slices (wheel always scrolls)"><svg viewBox="0 0 24 24"><path d="M4 9l8-4 8 4-8 4z"/><path d="M4 13l8 4 8-4"/></svg><span class="lbl"></span></button>
@@ -119,6 +141,22 @@ body.simple .adv{display:none!important}
   </div>
   <div id="main">
     <div id="serieslist"></div>
+    <div id="vol3d" hidden>
+      <canvas id="vcv"></canvas>
+      <div id="vAxes"></div>
+      <div class="ov" id="vInfo"></div>
+      <div id="vHint"></div>
+      <div id="vProg" hidden><div id="vProgTxt"></div><div class="vbar"><div id="vProgBar"></div></div><button id="vCancel" class="linkbtn" type="button"></button></div>
+      <div id="vMsg" hidden><div id="vMsgTxt"></div><button id="vGo" class="demobtn" type="button" hidden></button></div>
+      <div id="vCtl">
+        <select id="vSrc"></select>
+        <select id="vLook"></select>
+        <label id="vLevelLbl"><span id="vLevelName"></span> <input type="range" id="vLevel" min="0" max="1000" value="500"> <span id="vLevelTxt"></span></label>
+        <button id="vCut" class="vbtn on" type="button" aria-pressed="true"></button>
+        <button id="vReset" class="vbtn" type="button"></button>
+        <button id="vSave" class="vbtn" type="button"></button>
+      </div>
+    </div>
     <div id="viewport">
       <canvas id="cv"></canvas>
       <div class="ov" id="ovTL"></div><div class="ov" id="ovTR"></div>
@@ -177,7 +215,7 @@ body.simple .adv{display:none!important}
       <li><a href="https://github.com/cornerstonejs/dicomParser" target="_blank" rel="noopener">dicom-parser</a> 1.8.12 - MIT License, &copy; Chris Hafey (DICOM / DICOMDIR parsing)</li>
       <li><a href="https://github.com/rii-mango/JPEGLosslessDecoderJS" target="_blank" rel="noopener">jpeg-lossless-decoder-js</a> - MIT License, by rii-mango (JPEG Lossless pixel decoding)</li>
       <li><a href="https://github.com/cornerstonejs/codec-openjpeg" target="_blank" rel="noopener">@cornerstonejs/codec-openjpeg</a> - MIT License, &copy; Open Health Imaging Foundation (JPEG 2000 decoding, <a href="https://github.com/uclouvain/openjpeg" target="_blank" rel="noopener">OpenJPEG</a> compiled to WebAssembly, BSD 2-clause)</li>
-      <li>Native browser APIs, no third-party code: <b>DecompressionStream</b> (Zip inflate), <b>createImageBitmap</b> (baseline JPEG), Canvas 2D.</li>
+      <li>Native browser APIs, no third-party code: <b>DecompressionStream</b> (Zip inflate), <b>createImageBitmap</b> (baseline JPEG), Canvas 2D, <b>WebGL 2</b> (the 3D view, our own ray-marching shader).</li>
     </ul>
     <p style="margin-top:12px;font-size:12px;color:#8fb3cf">The MIT-licensed components above are used unmodified; the MIT license permits their use within this GPL-v2 program.</p>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:18px"><button id="aboutShare" class="linkbtn"></button><button id="aboutClose" class="demobtn" style="padding:8px 18px">Close</button></div>
