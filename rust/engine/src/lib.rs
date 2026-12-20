@@ -210,6 +210,8 @@ mod review_log22_tests;
 mod pmtiles_tests;
 #[cfg(test)]
 mod review_r2_pmtiles_tests;
+#[cfg(test)]
+mod review_r3_pmtiles_tests;
 
 #[cfg(test)]
 mod review_r2_view_tests;
