@@ -402,7 +402,7 @@ pub fn leaves_needed(h: &Header, dir: &[Entry], ids: &[u64]) -> Vec<(u64, u64)> 
         if let Some(e) = find(dir, id) {
             if e.run_length == 0 {
                 if let Some(r) = leaf_at(h, &e) {
-                    if out.last() != Some(&r) && !out.contains(&r) {
+                    if out.last() != Some(&r) {
                         out.push(r);
                     }
                 }
@@ -410,6 +410,7 @@ pub fn leaves_needed(h: &Header, dir: &[Entry], ids: &[u64]) -> Vec<(u64, u64)> 
         }
     }
     out.sort_unstable();
+    out.dedup();
     out
 }
 
@@ -543,6 +544,15 @@ pub fn layout(
             run_length: 1,
         });
     }
+    // distinct blobs that overlap are a damaged or hostile file: written apart they could be far more
+    // bytes than were fetched (R3-P1)
+    let mut spans: Vec<(u64, u32)> = data.clone();
+    spans.sort_unstable();
+    for p in spans.windows(2) {
+        if p[0].0.saturating_add(p[0].1 as u64) > p[1].0 {
+            return Err("tiles overlap in this file".into());
+        }
+    }
     let comp = src.internal_compression;
     let pack = |b: Vec<u8>| if comp == COMP_GZIP { gzip(&b) } else { b };
     let mut root = pack(dir_bytes(&entries));
@@ -622,7 +632,8 @@ pub struct Extract {
     root: Vec<Entry>,
     ids: Vec<u64>,
     leaves: BTreeMap<u64, Vec<Entry>>,
-    asked: Vec<(u64, u64)>,
+    asked: std::collections::BTreeSet<(u64, u64)>,
+    kept: usize,
 }
 
 /// How deep leaves may nest (the spec writers use one level; a file that nests more is refused).
@@ -648,7 +659,8 @@ pub fn extract_open(first: &[u8], r: Region) -> Result<Extract, String> {
         root,
         ids,
         leaves: BTreeMap::new(),
-        asked: Vec::new(),
+        asked: std::collections::BTreeSet::new(),
+        kept: 0,
     })
 }
 
@@ -666,7 +678,7 @@ pub fn extract_leaves_needed(x: &Extract) -> Vec<(u64, u64)> {
                     match x.leaves.get(&r.0) {
                         Some(l) => dir = l,
                         None => {
-                            if !need.contains(&r) && !x.asked.contains(&r) {
+                            if !x.asked.contains(&r) {
                                 need.push(r);
                             }
                             break;
@@ -678,15 +690,43 @@ pub fn extract_leaves_needed(x: &Extract) -> Vec<(u64, u64)> {
         }
     }
     need.sort_unstable();
+    need.dedup(); // collected then deduplicated: never a scan per tile (R3-P3)
     need
+}
+
+/// Entries one extract keeps over all its leaves (only those its wanted ids reach: R3-P2).
+pub const EXTRACT_ENTRIES_MAX: usize = 4 * TILES_MAX as usize;
+
+/// The entries of a directory that a wanted id can reach: an entry covers ids from its own up to the
+/// next entry's (a leaf) or its run (a tile). `ids` sorted.
+fn reached(e: Vec<Entry>, ids: &[u64]) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for (i, x) in e.iter().enumerate() {
+        let hi = if x.run_length == 0 {
+            e.get(i + 1).map_or(u64::MAX, |n| n.tile_id)
+        } else {
+            x.tile_id.saturating_add(x.run_length as u64)
+        };
+        let j = ids.partition_point(|&id| id < x.tile_id);
+        if j < ids.len() && ids[j] < hi {
+            out.push(*x);
+        }
+    }
+    out
 }
 
 pub fn extract_add_leaf(x: &mut Extract, offset: u64, stored: &[u8]) -> Result<(), String> {
     if x.leaves.len() >= 100_000 {
         return Err("more than 100000 leaf directories".into());
     }
-    let e = dir_parse(stored, x.header.internal_compression)?;
-    x.asked.push((offset, stored.len() as u64));
+    let e = reached(dir_parse(stored, x.header.internal_compression)?, &x.ids);
+    x.kept = x.kept.saturating_add(e.len());
+    if x.kept > EXTRACT_ENTRIES_MAX {
+        return Err(format!(
+            "more than {EXTRACT_ENTRIES_MAX} directory entries for one area"
+        ));
+    }
+    x.asked.insert((offset, stored.len() as u64));
     x.leaves.insert(offset, e);
     Ok(())
 }
