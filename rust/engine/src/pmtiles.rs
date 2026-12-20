@@ -597,14 +597,38 @@ pub fn layout(
     if h.min_zoom > h.max_zoom {
         (h.min_zoom, h.max_zoom) = (r.min_zoom, r.max_zoom);
     }
-    h.min_lon_e7 = e7(r.min_lon).max(src.min_lon_e7);
-    h.max_lon_e7 = e7(r.max_lon).min(src.max_lon_e7);
-    if h.min_lon_e7 > h.max_lon_e7 {
+    // a source box that is empty or outside the world on an axis (a writer that left 0/0/0/0) is unknown: the
+    // region's own box is used for that axis (R7S-1)
+    let lon_known = src.min_lon_e7 < src.max_lon_e7
+        && src.min_lon_e7 >= -1_800_000_000
+        && src.max_lon_e7 <= 1_800_000_000;
+    let lat_known = src.min_lat_e7 < src.max_lat_e7
+        && src.min_lat_e7 >= -900_000_000
+        && src.max_lat_e7 <= 900_000_000;
+    h.min_lon_e7 = if lon_known {
+        e7(r.min_lon).max(src.min_lon_e7)
+    } else {
+        e7(r.min_lon)
+    };
+    h.max_lon_e7 = if lon_known {
+        e7(r.max_lon).min(src.max_lon_e7)
+    } else {
+        e7(r.max_lon)
+    };
+    if h.min_lon_e7 >= h.max_lon_e7 {
         (h.min_lon_e7, h.max_lon_e7) = (e7(r.min_lon), e7(r.max_lon));
     }
-    h.min_lat_e7 = e7(r.min_lat).max(src.min_lat_e7);
-    h.max_lat_e7 = e7(r.max_lat).min(src.max_lat_e7);
-    if h.min_lat_e7 > h.max_lat_e7 {
+    h.min_lat_e7 = if lat_known {
+        e7(r.min_lat).max(src.min_lat_e7)
+    } else {
+        e7(r.min_lat)
+    };
+    h.max_lat_e7 = if lat_known {
+        e7(r.max_lat).min(src.max_lat_e7)
+    } else {
+        e7(r.max_lat)
+    };
+    if h.min_lat_e7 >= h.max_lat_e7 {
         (h.min_lat_e7, h.max_lat_e7) = (e7(r.min_lat), e7(r.max_lat));
     }
     h.center_zoom = h.min_zoom.max(src.center_zoom.min(h.max_zoom));
