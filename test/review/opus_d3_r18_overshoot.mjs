@@ -67,13 +67,16 @@ const ray = () => evalJs(`(() => { const c = ${H}.v3.cam, P = ${JSON.stringify(P
 const r0 = await ray();
 check('premise: a long press aims, Fly down flies there, a second tap pauses it, the wheel takes the turning point past the point\'s height with the point straight ahead of the eye',
   ok && !!P && near && paused && past > thr && r0.ahead > 0 && r0.off < 1, JSON.stringify({ P, near, paused, past, thr, R, r0 }));
-// go on (Fly down again)
-await click('vFly');
-await until(`!${H}.v3.fly`, 20000);
+// go on (Fly down again) - unless the wheel move itself already reached the point (since the round 18 fix every move
+// of the eye while the point waits is checked, so the pause comes there)
+if (!(await evalJs(`!!${H}.v3.flyAt && ${H}.v3.flyAt.passed`))) {
+  await click('vFly');
+  await until(`!${H}.v3.fly`, 20000);
+}
 await settle();
 const said = await evalJs(`document.getElementById('toast').textContent`);
 const r1 = await ray();
-check('premise: the flight goes on and pauses at once', /aimed point/i.test(said) && await evalJs(`${H}.v3.flyPaused && !!${H}.v3.flyAt && ${H}.v3.flyAt.passed`), said);
+check('premise: the flight (or the move past the point) pauses there', /aimed point/i.test(said) && await evalJs(`${H}.v3.flyPaused && !!${H}.v3.flyAt && ${H}.v3.flyAt.passed`), said);
 check('the pause says the aimed point is "beside it" only when it is off the line the eye looks along',
   !/beside/.test(said) || r1.off > thr,
   `the toast says "${said}" with the aimed point ${r1.off.toFixed(2)} mm off the centre line, ${r1.ahead.toFixed(1)} mm straight ahead of the eye (the turning point ${past.toFixed(1)} mm below its height)`);
