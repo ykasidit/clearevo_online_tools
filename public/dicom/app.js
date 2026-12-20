@@ -1306,7 +1306,8 @@ $('vDetail').onclick = () => {
   // tapped again while it asks (over HTTP): no - the whole scan stays as it is, nothing read
   if (v3.detailAsk && v3.msg && v3.msg.detail) { v3.detailAsk = null; v3SetMsg(null); return; }
   v3.detailAsk = null;   // a question no longer on screen is no question
-  if (v3.detail) { v3.camNext = v3.cam && { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: null, eye: null }; v3.detail = null; v3DetailButton(); v3Sync(); return; }
+  // in a Detail box: back to the whole scan - unless a long press has just aimed somewhere: a new box there
+  if (v3.detail && !(v3.aimP && v3.aimP.cam === v3.cam)) { v3.camNext = v3.cam && { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: null, eye: null }; v3.detail = null; v3DetailButton(); v3Sync(); return; }
   if (!v3.grid || !v3.buf || !v3.done || !v3.cam) { toast(T.v3NothingYet); return; }
   const c = $('vcv'), ray = v3Ray(c.clientWidth, c.clientHeight);
   if (!(v3.op3 > 0)) { toast(T.v3DetailNeeds3d); return; }
@@ -1716,17 +1717,18 @@ let pinchD = 0, browseAcc = 0;
 // Fly down then go there)
 const PRESS_MS = 550, PRESS_SLOP = 8;
 let press = null;
-function pressStop() { if (press) { press.abort(); press = null; } }
+function pressStop() { if (press) { press.ac.abort(); press = null; } }
 async function pressRun(signal, x, y) {
   try { await sleep(PRESS_MS, signal); } catch { return; }
-  if (signal.aborted || press === null || press.signal !== signal) return;
+  if (signal.aborted || press === null || press.ac.signal !== signal) return;
   press = null;
   v3AimAt(x, y);
 }
 function v3AimAt(x, y) {
   if (v3Panel().hidden || !v3.grid || !v3.done || !frame || !lastTf || !cur) return;
   const k = seriesIndex(cur), st = v3.stacks.get(k);
-  if (!st || !v3.set.includes(k) || !st.oriented) { toast(T.v3AimOther); return; }
+  // a stack without orientation tags is aimed on the same made-up axes its volume was built on
+  if (!st || !v3.set.includes(k)) { toast(T.v3AimOther); return; }
   const r = vp.getBoundingClientRect(), lp = clickToLocal(x, y, r, vp.clientWidth, vp.clientHeight), q = scr2img(lp.x, lp.y);
   const cols = frame.cols || st.cols, rows = frame.rows || st.rows;
   if (!(q.x >= 0 && q.y >= 0 && q.x <= cols && q.y <= rows)) return;
@@ -1764,7 +1766,7 @@ vp.addEventListener('pointerdown', (e) => {
     measure.push(scr2img(lp.x, lp.y)); render();
   }
   pressStop();
-  if (pts.size === 1 && tool !== 'measure' && tool !== 'angle') { const ac = new AbortController(); press = ac; void pressRun(ac.signal, e.clientX, e.clientY); }
+  if (pts.size === 1 && tool !== 'measure' && tool !== 'angle') { const ac = new AbortController(); press = { ac, x0: e.clientX, y0: e.clientY }; void pressRun(ac.signal, e.clientX, e.clientY); }
   // double-tap: photo-app zoom toggle
   const now = performance.now();
   if (pts.size === 1 && dblTapZooms(tool, now - lastTap)) { zoom = dblTapZoomToggle(zoom); if (zoom === 1) { panX = panY = 0; } render(); }
@@ -1777,8 +1779,8 @@ vp.addEventListener('pointermove', (e) => {
   if (!p) return;
   const k = localScale(vp.getBoundingClientRect(), vp.clientWidth);
   const dx = (e.clientX - p.x) * k, dy = (e.clientY - p.y) * k;
-  p.moved += Math.hypot(e.clientX - p.x, e.clientY - p.y);
-  if (p.moved > PRESS_SLOP) pressStop();
+  // a held finger jitters: the press ends only once it is that far from where it came down
+  if (press && Math.hypot(e.clientX - press.x0, e.clientY - press.y0) > PRESS_SLOP) pressStop();
   if (pts.size === 2) {
     p.x = e.clientX; p.y = e.clientY;
     const [a2, b2] = [...pts.values()];

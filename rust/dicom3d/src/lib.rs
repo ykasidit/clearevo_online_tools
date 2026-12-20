@@ -2459,8 +2459,25 @@ pub fn cam_turn(cam: Cam, dyaw: f64, dpitch: f64) -> Cam {
         cam.target,
         cam.dist,
         cam.yaw + dyaw,
-        (cam.pitch + dpitch).clamp(-CAM_PITCH_MAX, CAM_PITCH_MAX),
+        turn_pitch(cam.pitch, dpitch),
     )
+}
+// a drag stops at straight up / down; a pose past it (cam_face on a tilted slice: the picture upside down from the
+// head's top) is kept and turns on from there, and stops again once back within
+fn turn_pitch(p: f64, d: f64) -> f64 {
+    if p.abs() <= CAM_PITCH_MAX {
+        return (p + d).clamp(-CAM_PITCH_MAX, CAM_PITCH_MAX);
+    }
+    wrap_pi(p + d)
+}
+fn wrap_pi(a: f64) -> f64 {
+    let t = std::f64::consts::TAU;
+    let r = (a + std::f64::consts::PI).rem_euclid(t) - std::f64::consts::PI;
+    if r <= -std::f64::consts::PI {
+        r + t
+    } else {
+        r
+    }
 }
 // the scan box's span along each patient axis (LPS), patient mm: [lo, hi] for x, y, z
 fn box_span(grid: &Grid) -> [[f64; 2]; 3] {
@@ -2514,21 +2531,29 @@ pub fn cam_face(grid: &Grid, cam: &Cam, p: V3, nrm: V3, up: V3) -> Option<Cam> {
     if dot(w, sub(cam.pos, p)) < 0.0 {
         w = scale(w, -1.0);
     }
-    let pitch = w[2]
-        .clamp(-1.0, 1.0)
-        .asin()
-        .clamp(-CAM_PITCH_MAX, CAM_PITCH_MAX);
-    let yaw = if w[2].abs() > 0.99 {
-        // r[1] (the picture's up) is sin(pitch) (sin yaw, cos yaw, 0) there
-        let k = if pitch >= 0.0 { 1.0 } else { -1.0 };
-        let (ux, uy) = (up[0] * k, up[1] * k);
-        if ux.abs() + uy.abs() > 1e-9 {
-            ux.atan2(uy)
+    let pi = std::f64::consts::PI;
+    let h = js_hypot(&[w[0], w[1]]);
+    let (yaw, pitch) = if h > 1e-9 {
+        // two poses look along w (the picture's left-right stays level): the one whose up is nearer the image's up,
+        // past straight up / down where the slice is tilted that way
+        let (y0, p0) = ((-w[0]).atan2(-w[1]), w[2].atan2(h));
+        let alt = (wrap_pi(y0 + pi), wrap_pi(pi - p0));
+        let fit = |(y, q): (f64, f64)| dot(view_rotation(y, q)[1], up);
+        if fit(alt) > fit((y0, p0)) {
+            alt
         } else {
-            std::f64::consts::PI
+            (y0, p0)
         }
     } else {
-        (-w[0]).atan2(-w[1])
+        // straight along the head's axis: the picture's up, sin(pitch) (sin yaw, cos yaw, 0), is the image's up
+        let k = if w[2] >= 0.0 { 1.0 } else { -1.0 };
+        let (ux, uy) = (up[0] * k, up[1] * k);
+        let y = if ux.abs() + uy.abs() > 1e-9 {
+            ux.atan2(uy)
+        } else {
+            pi
+        };
+        (y, k * CAM_PITCH_MAX)
     };
     let d = cam_default(
         grid,
@@ -2565,11 +2590,17 @@ pub fn cam_aim(grid: &Grid, yaw: f64, pitch: f64, target: Option<V3>, eye: Optio
         .filter(|e| e.iter().all(|v| v.is_finite()))
         .map(|e| len(sub(e, t)))
         .unwrap_or(f64::INFINITY);
+    // a pose past straight up / down (cam_face) stays as it was
+    let pitch = if pitch.is_finite() && pitch.abs() > CAM_PITCH_MAX {
+        wrap_pi(pitch)
+    } else {
+        d.pitch
+    };
     cam_at(
         t,
         d.dist.min(near).max(CAM_NEAR * grid.radius),
         d.yaw,
-        d.pitch,
+        pitch,
     )
 }
 /// Has the eye passed below the bottom of the scan (the fly-through is over)?

@@ -847,7 +847,7 @@ fn a_long_press_on_the_slice_turns_the_eye_to_face_it_at_that_point() {
     let c0 = cam_default(&g, DEFAULT_VIEW);
     let at = [5.0, -3.0, 2.0];
     // a coronal slice (normal along y): seen from the front, where the eye is now, centred on the point
-    let c = cam_face(&g, &c0, at, [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]).unwrap();
+    let c = cam_face(&g, &c0, at, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]).unwrap();
     assert!((c.pitch).abs() < 1e-9 && c.target == at, "{c:?}");
     let to = sub(c.pos, at);
     assert!(
@@ -878,4 +878,37 @@ fn a_long_press_on_the_slice_turns_the_eye_to_face_it_at_that_point() {
         [0.0, 1.0, 0.0]
     )
     .is_none());
+}
+
+#[test]
+fn a_tilted_slice_is_faced_along_its_normal_with_its_up_on_top() {
+    let (_, g, _) = ball();
+    let at = [5.0, -3.0, 2.0];
+    for tdeg in [1.0f64, 5.0, 8.0, 12.0, 25.0, -12.0] {
+        let t = tdeg.to_radians();
+        let (y, n) = ([0.0, t.cos(), t.sin()], [0.0, -t.sin(), t.cos()]);
+        let up = scale(y, -1.0);
+        for side in [500.0, -500.0] {
+            let mut c0 = cam_default(&g, DEFAULT_VIEW);
+            c0.pos = [0.0, 40.0, side];
+            let c = cam_face(&g, &c0, at, n, up).unwrap();
+            let r = view_rotation(c.yaw, c.pitch);
+            assert!(
+                dot(r[2], n).abs() > 0.99999,
+                "{tdeg} {side}: off the normal {:?}",
+                r[2]
+            );
+            assert!(dot(r[1], up) > 0.99999, "{tdeg} {side}: up {:?}", r[1]);
+            // a drag goes on from that pose, a Detail rebuild keeps it
+            let d = cam_turn(c, 0.0, 0.01);
+            assert!(
+                (d.pitch - c.pitch).abs() < 0.0101,
+                "{} -> {}",
+                c.pitch,
+                d.pitch
+            );
+            let a = cam_aim(&g, c.yaw, c.pitch, Some(at), Some(c.pos));
+            assert!((a.pitch - c.pitch).abs() < 1e-12 && (a.yaw - c.yaw).abs() < 1e-12);
+        }
+    }
 }
