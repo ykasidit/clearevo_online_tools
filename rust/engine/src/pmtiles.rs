@@ -484,3 +484,82 @@ pub fn layout(src: &Header, metadata_stored: &[u8], want: &[Want], r: &Region) -
 	head.extend_from_slice(&leaf_blob);
 	Ok(Layout { head, data, tiles: w.len() as u64 })
 }
+
+// ---------------------------------------------------------------- one extract, step by step
+
+/// One region extract as the shell runs it: `extract_open` with the file's first FIRST_READ bytes,
+/// then fetch `extract_leaves_needed` and give each to `extract_add_leaf` until none are left (a leaf
+/// can point at leaves again), then fetch `extract_ranges` and write `extract_layout`'s head followed
+/// by its data blobs. Holds the directories and the wanted tiles, never tile data.
+#[derive(Debug)]
+pub struct Extract {
+	pub header: Header,
+	pub region: Region,
+	root: Vec<Entry>,
+	ids: Vec<u64>,
+	leaves: BTreeMap<u64, Vec<Entry>>,
+	asked: Vec<(u64, u64)>,
+}
+
+/// How deep leaves may nest (the spec writers use one level; a file that nests more is refused).
+pub const LEAF_DEPTH_MAX: usize = 4;
+
+pub fn extract_open(first: &[u8], r: Region) -> Result<Extract, String> {
+	let header = header_parse(first)?;
+	if header.root_offset.checked_add(header.root_length).is_none_or(|end| end > first.len() as u64) {
+		return Err("the root directory is not within the first read".into());
+	}
+	let root = dir_parse(&first[header.root_offset as usize..(header.root_offset + header.root_length) as usize], header.internal_compression)?;
+	let ids = region_ids(&r)?;
+	Ok(Extract { header, region: r, root, ids, leaves: BTreeMap::new(), asked: Vec::new() })
+}
+
+/// The leaf directories still to fetch (absolute ranges), none already given.
+pub fn extract_leaves_needed(x: &Extract) -> Vec<(u64, u64)> {
+	let mut need = Vec::new();
+	for &id in &x.ids {
+		let mut dir = &x.root;
+		for _ in 0..LEAF_DEPTH_MAX {
+			match find(dir, id) {
+				Some(e) if e.run_length == 0 => {
+					let off = x.header.leaf_offset + e.offset;
+					match x.leaves.get(&off) {
+						Some(l) => dir = l,
+						None => {
+							let r = (off, e.length as u64);
+							if !need.contains(&r) && !x.asked.contains(&r) {
+								need.push(r);
+							}
+							break;
+						}
+					}
+				}
+				_ => break,
+			}
+		}
+	}
+	need.sort_unstable();
+	need
+}
+
+pub fn extract_add_leaf(x: &mut Extract, offset: u64, stored: &[u8]) -> Result<(), String> {
+	if x.leaves.len() >= 100_000 {
+		return Err("more than 100000 leaf directories".into());
+	}
+	let e = dir_parse(stored, x.header.internal_compression)?;
+	x.asked.push((offset, stored.len() as u64));
+	x.leaves.insert(offset, e);
+	Ok(())
+}
+
+pub fn extract_wants(x: &Extract) -> Vec<Want> {
+	resolve(&x.header, &x.root, &x.leaves, &x.ids)
+}
+
+pub fn extract_ranges(x: &Extract) -> Vec<(u64, u64)> {
+	fetch_ranges(&extract_wants(x))
+}
+
+pub fn extract_layout(x: &Extract, metadata_stored: &[u8]) -> Result<Layout, String> {
+	layout(&x.header, metadata_stored, &extract_wants(x), &x.region)
+}

@@ -205,3 +205,30 @@ fn positions_map_to_their_tiles() {
 	assert_eq!(tile_of(180.0, -85.06, 3), (7, 7), "the edges clamp into the grid");
 	assert_eq!(tile_of(100.5018, 13.7563, 10), (797, 472)); // the slippy-map formula in Python: (797, 472)
 }
+
+#[test]
+fn the_step_by_step_extract_gives_the_same_file() {
+	let r = Region { min_lon: -10.0, min_lat: 35.0, max_lon: 30.0, max_lat: 60.0, min_zoom: 2, max_zoom: 8 };
+	let (want, _, _) = extract(&r);
+	let mut x = extract_open(&FIX[..FIRST_READ], r).unwrap();
+	let mut rounds = 0;
+	loop {
+		let need = extract_leaves_needed(&x);
+		if need.is_empty() {
+			break;
+		}
+		for (o, l) in need {
+			extract_add_leaf(&mut x, o, range(FIX, o, l)).unwrap();
+		}
+		rounds += 1;
+		assert!(rounds < 5);
+	}
+	let h = x.header.clone();
+	let lay = extract_layout(&x, range(FIX, h.metadata_offset, h.metadata_length)).unwrap();
+	let mut out = lay.head;
+	for (o, l) in lay.data {
+		out.extend_from_slice(range(FIX, o, l as u64));
+	}
+	assert_eq!(out, want);
+	assert!(extract_open(&FIX[..200], r).is_err(), "a first read without the root");
+}
