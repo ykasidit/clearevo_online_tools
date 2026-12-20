@@ -1282,13 +1282,18 @@ async function v3FlyRun(signal, resume, aim) {
     // at the height of the aimed point the flight pauses once: the person looks there (and at the slice view)
     if (v3.flyAt && !v3.flyAt.passed) {
       // the point the view turns around reaches it: the aimed point is under the centre mark, a drag looks around it
-      const dz = v3.cam.target[2] - v3.flyAt.p[2];
+      const P = v3.flyAt.p, t = v3.cam.target, dz = t[2] - P[2];
       if (dz <= 0) {
         v3.flyAt.passed = true;
-        if (v3.fly && v3.fly.signal === signal) { v3.fly = null; v3.flyPaused = true; v3FlyButton(); toast(T.v3FlyAtPoint); }
+        // under the centre mark only if the flight was not steered off it; else it says how far beside it went
+        const beside = Math.hypot(t[0] - P[0], t[1] - P[1], t[2] - P[2]);
+        const at = beside <= Math.max(1, 1.5 * v3.grid.voxel);
+        if (v3.fly && v3.fly.signal === signal) { v3.fly = null; v3.flyPaused = true; v3FlyButton(); toast(at ? T.v3FlyAtPoint : T.v3FlyBeside(Math.round(beside))); }
         return;
       }
-      if (Math.round(dz) !== v3.flyAt.shown) { v3.flyAt.shown = Math.round(dz); v3SetInfo(); }
+      // the line says how far below the eye the point is (what the person can picture), the pause is on the turning point
+      const below = Math.round(v3.cam.pos[2] - P[2]);
+      if (below !== v3.flyAt.shown) { v3.flyAt.shown = below; v3SetInfo(); }
     }
     // the end: below the scan, or held where it can go no further for a second
     const moved = Math.hypot(v3.cam.pos[0] - before[0], v3.cam.pos[1] - before[1], v3.cam.pos[2] - before[2]);

@@ -38,10 +38,11 @@ await hold(x, y);
 const P = await aimed();
 await evalJs(`(window.__r17 = null, ${H}.v3.flyTest = 2, 1)`);
 await click('vFly');
-// the first moment the line says 5 mm or less: what it says, and where the eye is
+// the last line shown before the flight pauses (5 mm or less, or the last one: since round 17 the line counts from
+// the eye, which stops a turning distance above the point): what it says, and where the eye is
 await until(`(() => { const t = document.getElementById('vInfo').textContent, m = /aimed point: (\\d+) mm below/.exec(t);
-  if (m && +m[1] <= 5 && !window.__r17) window.__r17 = { n: +m[1], eye: ${H}.v3.cam.pos[2], line: m[0] };
-  return !!window.__r17 || !${H}.v3.fly; })()`, 60000);
+  if (m && !(window.__r17 && window.__r17.n <= 5)) window.__r17 = { n: +m[1], eye: ${H}.v3.cam.pos[2], line: m[0] };
+  return (!!window.__r17 && window.__r17.n <= 5) || !${H}.v3.fly; })()`, 60000);
 const seen = await evalJs(`window.__r17`);
 const vox = await evalJs(`Math.max(...${H}.v3.grid.vox)`);
 await evalJs(`(${H}.v3.flyTest = 0, 1)`);

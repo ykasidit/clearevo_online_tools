@@ -2493,10 +2493,14 @@ fn box_span(grid: &Grid) -> [[f64; 2]; 3] {
     }
     sp
 }
-/// Can a flight come down over this point and reach it: inside the scan box's span (cam_top keeps the eye over it).
+/// Can a flight come down over this point and reach it: inside the scan box (cam_top keeps the eye over its span).
 pub fn fly_reaches(grid: &Grid, p: V3) -> bool {
-    let sp = box_span(grid);
-    (0..3).all(|k| p[k].is_finite() && p[k] >= sp[k][0] && p[k] <= sp[k][1])
+    // in the box itself (its own axes: a tilted series' box is smaller than its span along the patient's axes)
+    p.iter().all(|v| v.is_finite())
+        && match inv_affine(&grid.m) {
+            Ok(mi) => apply4(&mi, p, 1.0).iter().all(|v| (0.0..=1.0).contains(v)),
+            Err(_) => false,
+        }
 }
 /// The fly-through's start: the eye just above the top of the scan looking straight down, the face toward the top of
 /// the picture and the patient's left on the left (as seen from above); over the point the eye looks at now (aim
