@@ -175,6 +175,9 @@ fn dispatch(s: &mut State, f: &str, a: &[Value]) -> R {
             let st = stack(a, 0)?;
             let ipps: Vec<Option<Vec<Option<f64>>>> = arg(a, 1)?;
             let ipps: Vec<Option<d::V3>> = ipps.into_iter().map(|p| d::finite3(&p)).collect();
+            // the instance numbers, when given, travel with the stack (they tell which file of a position is missing)
+            let inst: Option<Vec<Option<f64>>> = arg(a, 2)?;
+            let st = d::Stack { inst, ..st };
             to_json(&d::with_positions(&st, &ipps))
         }
         "readAllPositions" => {

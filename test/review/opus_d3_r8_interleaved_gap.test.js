@@ -40,7 +40,7 @@ for (let k = 0; k < 12; k++)
 const ipps = images.map((im) => [-47, -47, zOf(im.k)]);
 const n = images.length;
 const st0 = stackInfo(head({ ipp: ipps[0] }), head({ ipp: ipps[n - 1] }), n, head({ ipp: ipps[1] }), head({ ipp: ipps[n - 2] }));
-const st = withPositions(st0, ipps);
+const st = withPositions(st0, ipps, images.map((im) => im.instance));   // the page passes each file's instance number
 
 test('a tap from an interleaved b1000 image whose b0 is missing stays on b1000', () => {
   const cur = images.findIndex((im) => im.k === 5 && im.b === 1000);

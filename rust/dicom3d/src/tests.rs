@@ -620,3 +620,36 @@ fn a_missing_image_does_not_change_the_kind() {
         Some(Pick { s: 0, i: 5 })
     );
 }
+
+#[test]
+fn instance_numbers_tell_which_file_is_missing() {
+    // interleaved b0, b1000 at 0, 2, 4, 6 mm; the b0 of 4 mm (instance 5) is missing
+    let zs = [0.0, 0.0, 2.0, 2.0, 4.0, 6.0, 6.0];
+    let inst = [1.0, 2.0, 3.0, 4.0, 6.0, 7.0, 8.0];
+    let ipps: Vec<Option<V3>> = zs.iter().map(|&z| Some([0.0, 0.0, z])).collect();
+    let mut st = with_positions(&even(zs.len()), &ipps).unwrap();
+    st.inst = Some(inst.iter().map(|&x| Some(x)).collect());
+    let stacks = [Some(st.clone())];
+    // from the b1000 of 4 mm (index 4, alone at its position): b1000 at 6 mm (index 6), b1000 at 0 mm (index 1)
+    assert_eq!(
+        slice_pick(&stacks, 0, [8.0, 8.0, 6.0], None, 0.0, Some(4)),
+        Some(Pick { s: 0, i: 6 })
+    );
+    assert_eq!(
+        slice_pick(&stacks, 0, [8.0, 8.0, 0.0], None, 0.0, Some(4)),
+        Some(Pick { s: 0, i: 1 })
+    );
+    // from b0 at 2 mm (index 2) a tap at 4 mm, where b0 is missing: b0 of the next position, not the b1000 there
+    let p = slice_pick(&stacks, 0, [8.0, 8.0, 4.0], None, 0.0, Some(2)).unwrap();
+    assert!(p.i == 2 || p.i == 5, "{p:?}");
+    // numbering by twos is no slot count: the file order decides (and a full series keeps its kinds)
+    let zs = [0.0, 0.0, 2.0, 2.0, 4.0, 4.0];
+    let ipps: Vec<Option<V3>> = zs.iter().map(|&z| Some([0.0, 0.0, z])).collect();
+    let mut st = with_positions(&even(zs.len()), &ipps).unwrap();
+    st.inst = Some((0..6).map(|i| Some(1.0 + 2.0 * i as f64)).collect());
+    let stacks = [Some(st)];
+    assert_eq!(
+        slice_pick(&stacks, 0, [8.0, 8.0, 4.0], None, 0.0, Some(3)),
+        Some(Pick { s: 0, i: 5 })
+    );
+}

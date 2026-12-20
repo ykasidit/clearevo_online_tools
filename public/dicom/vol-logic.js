@@ -70,8 +70,9 @@ export function dsNums(s, count) { return call('dsNums', s == null ? null : Stri
 export function volumeBudget(deviceMemory) { return call('volumeBudget', deviceMemory || null); }
 export function stackInfo(hFirst, hLast, n, hSecond = null, hPenult = null) { return call('stackInfo', hFirst, hLast, n, hSecond, hPenult); }
 export function slicePos(st, i) { return st.pos && st.pos[i] ? st.pos[i] : call('slicePos', st, i); }
-export function withPositions(st, ipps) {
-  const r = call('withPositions', st, ipps);
+// insts: each image's instance number (or null), in file order; they tell which file of a position is missing
+export function withPositions(st, ipps, insts = null) {
+  const r = call('withPositions', st, ipps, insts && Array.from(insts, (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null)));
   return r && { ...st, ...r, use: r.use ? Uint8Array.from(r.use) : null };
 }
 export function readAllPositions(st, remote) { return call('readAllPositions', st || null, !!remote); }

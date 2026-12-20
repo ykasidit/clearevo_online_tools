@@ -798,7 +798,7 @@ async function stackOf(k, signal) {
       }
       await Promise.all([reader(), reader(), reader()]);
       signal.throwIfAborted();
-      st = withPositions(st, ipps);
+      st = withPositions(st, ipps, s.instances.map((x) => x.instance));
     }
   }
   signal.throwIfAborted();
