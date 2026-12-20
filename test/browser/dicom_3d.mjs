@@ -123,7 +123,7 @@ await sleep(500);
 check('moving the slider moves the slice plane in 3D', (await evalJs(`JSON.stringify(${H}.plane())`)) !== plane0);
 
 // ---- All series: the three series of one scan in one volume; Cancel keeps what it placed; Continue finishes ----
-await evalJs(`(() => { const s = document.getElementById('vSrc'); s.value = 'all'; s.dispatchEvent(new Event('change')); return 1; })()`);
+await evalJs(`(() => { ${H}.v3.testDelay = 40; const s = document.getElementById('vSrc'); s.value = 'all'; s.dispatchEvent(new Event('change')); return 1; })()`);   // a slow device: Cancel lands mid-build
 await until(`${H}.v3.plan.length > 0 && ${H}.v3.done > 3`, 30000);
 await evalJs(`document.getElementById('vCancel').click()`);
 const stopped = await evalJs(`({ done: ${H}.v3.done, n: ${H}.v3.plan.length, set: ${H}.v3.set.length, msg: document.getElementById('vMsg').hidden ? '' : document.getElementById('vMsgTxt').textContent, go: document.getElementById('vGo').hidden ? '' : document.getElementById('vGo').textContent })`);
@@ -131,7 +131,7 @@ check('All series joins the three series of the scan', stopped.set === 3, JSON.s
 check('Cancel stops the build part-way and offers Continue', stopped.done < stopped.n && /stopped/i.test(stopped.msg) && stopped.go === 'Continue', JSON.stringify(stopped));
 await sleep(800);
 check('nothing more is placed after Cancel', (await evalJs(`${H}.v3.done`)) === stopped.done);
-await evalJs(`document.getElementById('vGo').click()`);
+await evalJs(`(() => { ${H}.v3.testDelay = 0; document.getElementById('vGo').click(); return 1; })()`);
 check('Continue finishes the rest, and only the rest', await until(built, 60000) && (await evalJs(`${H}.v3.placed.every((x) => x === 1)`)), await evalJs(`${H}.v3.done + '/' + ${H}.v3.plan.length`));
 const span = await evalJs(`(() => { const g = ${H}.v3.grid; return g.dims.nz * g.vox[2]; })()`);
 check('the joined volume spans all three (neck bottom -81 mm to the sagittal top +64 mm)', span > 140 && span < 150, `${span.toFixed(1)} mm`);

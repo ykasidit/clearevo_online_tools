@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange, toNorm, placeSlice, slabFor, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, clampPitch, clampZoom3d, rayMatrix, viewHalf, slicePlane, pickPoint, slicePick, axisLabels, isTap, texToPatient } from './vol-logic.js';
+import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, clampPitch, clampZoom3d, rayMatrix, viewHalf, slicePlane, pickPoint, slicePick, axisLabels, isTap, texToPatient } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -710,7 +710,7 @@ const v3 = {
   on: localStorage.getItem('ce_3d') !== '0', src: localStorage.getItem('ce_3d_src') === 'all' ? 'all' : 'this',
   vs: null, glTried: false, job: null, key: null, grid: null, buf: null, stacks: new Map(), set: [], chosen: [], plan: [], placed: null,
   isCT: false, looks: [], look: 0, level: 0, cut: true, view: { ...DEFAULT_VIEW }, raf: 0, dragging: false,
-  done: 0, skipped: 0, ref: null, otsuT: 64, agreedBytes: 0, planBytes: 0, range: null, rangeKey: null,
+  done: 0, skipped: 0, missing: 0, ref: null, otsuT: 64, agreed: new Set(), planBytes: 0, testDelay: 0, range: null, rangeKey: null,
   noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null,
 };
 function v3Panel() { return $('vol3d'); }
@@ -733,7 +733,9 @@ function v3SetMsg(spec) {
 // the series index of the current series, its stack (header numbers of its first and last slice, read once)
 function seriesIndex(s) { return series.indexOf(s); }
 async function headOf(inst) {
-  const ds = parseHead(await inst.item.getBytes(65536));
+  // 16 KB holds the position tags of nearly every file; the rare longer header gets a second, 64 KB read
+  let ds = parseHead(await inst.item.getBytes(16384));
+  if (!ds || !ds.string('x00200032')) ds = parseHead(await inst.item.getBytes(65536));
   if (!ds) return null;
   return {
     iop: dsNums(ds.string('x00200037'), 6), ipp: dsNums(ds.string('x00200032'), 3), spacing: spacingOf(ds),
@@ -752,16 +754,29 @@ async function stackOf(k, signal) {
     try { st = stackInfo(await at(0), await at(n - 1), n, n >= 4 ? await at(1) : null, n >= 4 ? await at(n - 2) : null); }
     catch (e) { if (isAbort(e)) throw e; st = null; }
     signal.throwIfAborted();
-    if (st && st.uneven) {
-      // the slices do not advance evenly: read every slice's position (index first, the pixels later)
-      const ipps = [];
-      for (let i = 0; i < n; i++) {
-        let h = null;
-        try { h = await at(i); } catch (e) { if (isAbort(e)) throw e; }
-        signal.throwIfAborted();
-        ipps.push(h && h.ipp);
-        if (i % 8 === 0) v3SetProg({ t: 'v3Positions', a: [i + 1, n] }, (i + 1) / n);
+    if (st && st.uneven && source === 'remote' && !v3.agreed.has(`pos:${k}`)) {
+      // over HTTP every slice's header costs a read: asked first (v3Run), not stored, read after a yes
+      signal.throwIfAborted();
+      return { ...st, needsPositions: true };
+    }
+    if (readAllPositions(st, source === 'remote')) {
+      // every slice's position first (index first, the pixels later): from a local file always, over HTTP for an
+      // uneven stack after a yes - spacing that changes mid-series and missing slices are seen only this way
+      const ipps = new Array(n).fill(null), queue = [...Array(n).keys()];
+      let got = 0;
+      async function reader() {
+        for (;;) {
+          const i = queue.shift();
+          if (i === undefined) return;
+          let h = null;
+          try { h = await at(i); } catch (e) { if (isAbort(e)) throw e; }
+          signal.throwIfAborted();
+          ipps[i] = h && h.ipp;
+          if (++got % 8 === 0) v3SetProg({ t: 'v3Positions', a: [got, n] }, got / n);
+        }
       }
+      await Promise.all([reader(), reader(), reader()]);
+      signal.throwIfAborted();
       st = withPositions(st, ipps);
     }
   }
@@ -776,7 +791,7 @@ function v3Free() {
   v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = ''; $('vAxes').replaceChildren();
 }
 // a new open: everything about the old scan goes
-function v3Reset() { v3Free(); v3.stacks = new Map(); v3.view = { ...DEFAULT_VIEW }; v3.agreedBytes = 0; v3.noStacks = false; v3Show(); }
+function v3Reset() { v3Free(); v3.stacks = new Map(); v3.view = { ...DEFAULT_VIEW }; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
 // why the 3D view cannot be had at all here (no WebGL 2, or a CD without a single stack), else null
 function v3Unavailable() { return v3.noGl ? 'v3NoWebgl' : v3.noStacks ? 'v3NoStackAny' : null; }
 function v3Show() {
@@ -819,6 +834,11 @@ async function v3Run(k, all, ac) {
     v3SetMsg(null); v3SetProg({ t: 'v3Preparing' }, 0);
     const ref = await stackOf(k, signal);
     signal.throwIfAborted();
+    if (ref && ref.needsPositions) {
+      v3SetProg(null);
+      v3SetMsg({ t: 'v3RemotePositions', a: [ref.n, Math.max(1, Math.round((ref.n * 16384) / 1048576))], go: 'v3Build', pos: k });
+      return;
+    }
     if (!ref) {
       // is there a stack anywhere on this CD? If not, the panel steps aside instead of asking for one
       for (let j = 0; j < series.length; j++) await stackOf(j, signal);
@@ -833,7 +853,8 @@ async function v3Run(k, all, ac) {
       for (let j = 0; j < series.length; j++) await stackOf(j, signal);
       signal.throwIfAborted();
     }
-    const stacks = series.map((_, j) => v3.stacks.get(j) || null);
+    // an uneven series of another stack, over HTTP, not read yet: it stays out of "All series" (no surprise reads)
+    const stacks = series.map((_, j) => { const x = v3.stacks.get(j); return x && !x.needsPositions ? x : null; });
     v3.set = all ? mergeSet(stacks, k, v3.isCT) : [k];
     v3.ref = k;
     v3.grid = planGrid(v3.set.map((j) => stacks[j]), volumeBudget(navigator.deviceMemory));
@@ -844,10 +865,10 @@ async function v3Run(k, all, ac) {
     v3.buf = volumeBuffers(v3.grid.dims);
     volAlloc(v3.vs, v3.grid.dims, v3.buf.vol);
     v3SetInfo();
-    // over HTTP, ask before reading: again whenever a build would read more than the person agreed to before
+    // over HTTP, ask before reading: every volume once (a yes is for this volume, not for the next series)
     const bytes = v3.plan.reduce((a, e) => a + (series[v3.set[e.s]].instances[e.i].item.usize || 0), 0);
     v3.planBytes = bytes;
-    if (source === 'remote' && bytes > v3.agreedBytes * 1.1) {
+    if (source === 'remote' && !v3.agreed.has(v3.key)) {
       v3SetProg(null);
       v3SetMsg({ t: 'v3Remote', a: [v3.plan.length, Math.max(1, Math.round(bytes / 1048576))], go: 'v3Build' });
       return;
@@ -876,6 +897,7 @@ async function v3Fill(ac) {
     v3SetLooks();
   }
   const queue = v3.plan.map((e, j) => j).filter((j) => !v3.placed[j]);
+  v3.missing = 0;
   const total = v3.plan.length;
   let dz0 = Infinity, dz1 = -Infinity, lastSync = 0;
   const flush = () => {
@@ -891,10 +913,12 @@ async function v3Fill(ac) {
       const e = v3.plan[j];
       const fr = await v3Decode(e);
       signal.throwIfAborted();
+      if (v3.testDelay) await sleep(v3.testDelay, signal);   // ?test only: a slow device or link
+      if (fr === null) { v3.missing++; continue; }          // a read that failed: left for Continue (retry)
       const st = v3.stacks.get(v3.set[e.s]);
       if (fr && fr.px && fr.samples === 1 && fr.cols === st.cols && fr.rows === st.rows) {
         const pos = fr.ipp || slicePos(st, e.i);
-        const c = v3.chosen[e.s], slab = slabFor(c.spacings ? c.spacings[e.j] : c.spacing, e.reach, v3.grid.voxel);
+        const slab = slabOf(v3.chosen[e.s], e.j, e.reach, v3.grid.voxel);
         const z = placeSlice(v3.grid, v3.buf, st, pos, fr.px, fr.slope, fr.icept, v3.range, slab.half, v3.isCT ? CT_PAD : -Infinity, slab.final);
         if (z) { dz0 = Math.min(dz0, z[0]); dz1 = Math.max(dz1, z[1]); }
       } else {
@@ -912,6 +936,13 @@ async function v3Fill(ac) {
     throw e;
   }
   signal.throwIfAborted();
+  if (v3.missing) {
+    // reads failed (a dropped connection): what is in stays, and the panel offers to read the rest again
+    flush();
+    v3SetProg(null);
+    v3SetMsg({ t: 'v3Missing', a: [v3.missing], go: 'v3Retry' });
+    return;
+  }
   // every slice is in: what only a coarse stand-in reached goes back to "no data"
   if (finishVolume(v3.buf)) { dz0 = 0; dz1 = v3.grid.dims.nz; }
   flush();
@@ -952,6 +983,8 @@ function v3SetLevelUi() {
   const l = v3.looks[v3.look]; if (!l) return;
   const r = levelRange(l.kind, v3.isCT);
   $('vLevelName').textContent = l.kind === 'surface' ? T.v3LevelSurface : T.v3LevelBright;
+  $('vLevel').setAttribute('aria-label', l.kind === 'surface' ? T.v3LevelSurface : T.v3LevelBright);
+  $('vLevel').setAttribute('aria-valuetext', levelText(l.kind, v3.isCT, v3.level));
   $('vLevel').value = String(Math.round(((v3.level - r.min) / (r.max - r.min)) * 1000));
   $('vLevelTxt').textContent = levelText(l.kind, v3.isCT, v3.level);
 }
@@ -1029,12 +1062,35 @@ function v3Up(e) {
   const d = v3down; v3down = null;
   if (!d || !isTap(performance.now() - d.t, d.moved)) return;
   const now = performance.now();
+  if (v3tapWait) { v3tapWait.abort(); v3tapWait = null; }
   if (now - v3lastTap < 350) { v3.view = { ...DEFAULT_VIEW }; v3lastTap = 0; v3Draw(); return; }
   v3lastTap = now;
-  void v3Tap(e.clientX, e.clientY);
+  // a tap goes to its slice only once no second tap followed (a double tap only resets the view)
+  const ac = new AbortController(); v3tapWait = ac;
+  void v3TapLater(e.clientX, e.clientY, ac.signal);
+}
+let v3tapWait = null;
+async function v3TapLater(x, y, signal) {
+  try { await sleep(350, signal); } catch { return; }
+  if (signal.aborted) return;
+  v3tapWait = null;
+  await v3Tap(x, y);
 }
 $('vcv').addEventListener('pointerup', v3Up);
 $('vcv').addEventListener('pointercancel', (e) => { v3pts.delete(e.pointerId); v3down = null; v3.dragging = false; v3Draw(); });
+// keys on the focused 3D view: arrows turn, + / - zoom, 0 resets (the slice keys stay with the slice view)
+$('vcv').addEventListener('keydown', (e) => {
+  const k = e.key, step = 0.12;
+  if (k === 'ArrowLeft') v3.view.yaw -= step;
+  else if (k === 'ArrowRight') v3.view.yaw += step;
+  else if (k === 'ArrowUp') v3.view.pitch = clampPitch(v3.view.pitch - step);
+  else if (k === 'ArrowDown') v3.view.pitch = clampPitch(v3.view.pitch + step);
+  else if (k === '+' || k === '=') v3.view.zoom = clampZoom3d(v3.view.zoom * 1.2);
+  else if (k === '-' || k === '_') v3.view.zoom = clampZoom3d(v3.view.zoom / 1.2);
+  else if (k === '0' || k === 'Home') v3.view = { ...DEFAULT_VIEW };
+  else return;
+  e.preventDefault(); e.stopPropagation(); v3Draw();
+});
 $('vcv').addEventListener('wheel', (e) => { e.preventDefault(); v3.view.zoom = clampZoom3d(v3.view.zoom * Math.exp(-e.deltaY * 0.0015)); v3Draw(); }, { passive: false });
 // the tap: the same march as the shader, on the CPU copy; then the slice (and the series, in "All series") there
 async function v3Tap(cx, cy) {
@@ -1075,12 +1131,13 @@ $('vLevel').oninput = () => {
   const l = v3.looks[v3.look]; if (!l) return;
   const r = levelRange(l.kind, v3.isCT);
   v3.level = r.min + (+$('vLevel').value / 1000) * (r.max - r.min);
-  $('vLevelTxt').textContent = levelText(l.kind, v3.isCT, v3.level); v3Draw();
+  $('vLevelTxt').textContent = levelText(l.kind, v3.isCT, v3.level);
+  $('vLevel').setAttribute('aria-valuetext', $('vLevelTxt').textContent); v3Draw();
 };
 $('vCut').onclick = () => { v3.cut = !v3.cut; $('vCut').classList.toggle('on', v3.cut); $('vCut').setAttribute('aria-pressed', String(v3.cut)); v3Draw(); };
 $('vReset').onclick = () => { v3.view = { ...DEFAULT_VIEW }; v3Draw(); };
 $('vSave').onclick = () => {
-  if (!v3.grid) return;
+  if (!v3.grid || !v3.done || v3Panel().hidden) { toast(T.v3NothingYet); return; }   // never an empty picture
   v3Paint();
   const a = document.createElement('a'); a.href = $('vcv').toDataURL('image/png');
   a.download = `${defaultPngName().replace(/\.png$/i, '')}_3d.png`; a.click();
@@ -1093,8 +1150,12 @@ $('vCancel').onclick = () => {
   v3SetMsg(v3.plan.length ? { t: 'v3Stopped', a: [v3.done, v3.plan.length], go: 'v3Continue' } : { t: 'v3StoppedNone', go: 'v3Build' });
 };
 $('vGo').onclick = () => {
+  if (v3.msg && v3.msg.pos !== undefined) {
+    // yes to reading an uneven remote series' headers: read them, then the usual question about the slices
+    v3.agreed.add(`pos:${v3.msg.pos}`); v3.stacks.delete(v3.msg.pos); v3Free(); v3Sync(); return;
+  }
   if (!v3.grid || !v3.plan.length) { v3Free(); v3Sync(); return; }
-  v3.agreedBytes = Math.max(v3.agreedBytes, v3.planBytes || 0);
+  v3.agreed.add(v3.key);
   const ac = new AbortController(); v3.job = ac;
   v3SetMsg(null);
   void v3Resume(ac);
@@ -1109,6 +1170,8 @@ function v3Lang() {
   $('vSrc').replaceChildren(new Option(T.v3This, 'this'), new Option(T.v3All, 'all')); $('vSrc').value = v3.src;
   $('vCut').textContent = T.v3Cut; $('vCut').title = T.v3CutTitle; $('vReset').textContent = T.v3Reset; $('vSave').textContent = T.v3Save;
   $('vCancel').textContent = T.v3Cancel; $('vHint').textContent = T.v3Hint;
+  $('vSrc').setAttribute('aria-label', T.v3SrcLabel); $('vLook').setAttribute('aria-label', T.v3LookLabel);
+  $('vcv').setAttribute('aria-label', T.v3CanvasLabel);
   if (v3.looks.length) v3SetLooks();
   v3SetMsg(v3.msg); if (v3.prog) v3SetProg(v3.prog, v3.prog.frac);
   if (v3.grid) v3SetInfo();
@@ -1286,6 +1349,9 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (!ready) return;
+  // a key typed into a control (the level slider, a select) or on the 3D view is theirs, not a slice step
+  const tg = /** @type {HTMLElement} */ (e.target);
+  if (tg && tg.closest && tg.closest('input, select, textarea, button, #vol3d')) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowRight') void show(idx + 1);
   if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') void show(idx - 1);
 });

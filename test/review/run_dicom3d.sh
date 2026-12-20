@@ -23,6 +23,6 @@ for t in test/review/fable_d3_r1a_*.mjs; do
   echo "== $t"
   CDP=9440 PORT=8440 node "$t" || rc=1
 done
-# round 1 reviewer B brings its own Chrome and Range server (9460 / 8460)
-PY=${PYTHON:-python3} test/review/fable_d3_r1b_run.sh || rc=1
+# the other rounds bring their own Chrome and server (r1b 9460 / 8460, r2a 9470 / 8470, r2b 9480 / 8480)
+for r in r1b r2a r2b; do PY=${PYTHON:-python3} test/review/fable_d3_${r}_run.sh || rc=1; done
 exit $rc

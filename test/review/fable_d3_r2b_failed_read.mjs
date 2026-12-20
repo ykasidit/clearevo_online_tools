@@ -44,7 +44,8 @@ const lost = await box();
 await set('delay=0&fail=0');   // and comes back
 await sleep(1000);
 const back = await box();
-c.check('setup: the connection dropped mid-build and slices were lost', lost.skipped > 0 && lost.skipped < lost.plan, JSON.stringify(lost));
+// (round-2 fix: a failed read is no longer counted as done/skipped - it stays to be read again)
+c.check('setup: the connection dropped mid-build and slices were lost', (lost.skipped > 0 || lost.done < lost.plan) && lost.done > 0, JSON.stringify(lost));
 c.check('the panel offers a way to read the missing slices (a retry / Continue button)', back.go, JSON.stringify(back));
 if (back.go) {
   await c.evalJs(`document.getElementById('vGo').click()`);

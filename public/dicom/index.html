@@ -90,6 +90,7 @@ body.simple .adv{display:none!important}
 .tbtn.na{opacity:.45}
 #vol3d[hidden]{display:none!important}
 #vcv{flex:1;min-height:0;width:100%;display:block;touch-action:none;cursor:grab}
+#vcv:focus-visible{outline:2px solid #2aa9e0;outline-offset:-2px}
 #vAxes{position:absolute;inset:0 0 auto 0;height:0;pointer-events:none}
 #vAxes span{position:absolute;font:bold 13px 'DejaVu Sans Mono',monospace;color:#ffd24a;text-shadow:0 1px 3px #000;transform:translate(-50%,-50%)}
 #vAxes span.back{opacity:.45}
@@ -147,12 +148,12 @@ body.simple .adv{display:none!important}
   <div id="main">
     <div id="serieslist"></div>
     <div id="vol3d" hidden>
-      <canvas id="vcv"></canvas>
+      <canvas id="vcv" tabindex="0" role="img"></canvas>
       <div id="vAxes"></div>
       <div class="ov" id="vInfo"></div>
       <div id="vHint"></div>
-      <div id="vProg" hidden><div id="vProgTxt"></div><div class="vbar"><div id="vProgBar"></div></div><button id="vCancel" class="linkbtn" type="button"></button></div>
-      <div id="vMsg" hidden><div id="vMsgTxt"></div><button id="vGo" class="demobtn" type="button" hidden></button></div>
+      <div id="vProg" role="status" aria-live="polite" hidden><div id="vProgTxt"></div><div class="vbar"><div id="vProgBar"></div></div><button id="vCancel" class="linkbtn" type="button"></button></div>
+      <div id="vMsg" role="status" aria-live="polite" hidden><div id="vMsgTxt"></div><button id="vGo" class="demobtn" type="button" hidden></button></div>
       <div id="vCtl">
         <select id="vSrc"></select>
         <select id="vLook"></select>

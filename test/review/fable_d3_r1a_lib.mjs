@@ -15,7 +15,7 @@
 // The same steps as app.js v3Run / v3Fill (grid, chosen slices, coarse-to-fine plan, each slice placed at its OWN
 // position with slabFor(spacing, reach), finishVolume at the end), without the browser. px(s, i) gives slice i of stack s.
 // (Round-1 fix: the lib follows the page's build loop as it is now.)
-import { planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange, placeSlice, slabFor, finishVolume, CT_PAD } from '../../public/dicom/vol-logic.js';
+import { planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange, placeSlice, slabOf, finishVolume, CT_PAD } from '../../public/dicom/vol-logic.js';
 
 export const BIG = { maxXY: 4096, maxZ: 4096 };
 
@@ -31,7 +31,7 @@ export function buildVolume(stacks, opt) {
   const range = opt.range || storeRange(isCT, 128, 256);
   for (const e of plan) {
     const st = stacks[e.s];
-    const c = chosen[e.s], slab = slabFor(c.spacings ? c.spacings[e.j] : c.spacing, e.reach, grid.voxel);
+    const slab = slabOf(chosen[e.s], e.j, e.reach, grid.voxel);
     placeSlice(grid, buf, st, opt.pos(e.s, e.i), opt.px(e.s, e.i), opt.slope ?? 1, opt.icept ?? -1024, range, slab.half, isCT ? CT_PAD : -Infinity, slab.final);
   }
   if (!opt.unfinished)

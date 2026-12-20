@@ -42,7 +42,8 @@ async function opened(zip, on) {
 const evenOff = await opened('r2b_even.zip', '0'), evenOn = await opened('r2b_even.zip', '1');
 const gapOff = await opened('r2b_gap.zip', '0'), gapOn = await opened('r2b_gap.zip', '1');
 const mb = (b) => (b / 1048576).toFixed(2);
-c.check('setup: the uneven streamed series ends at the question, nothing built', /60 slices/.test(gapOn.msg) && gapOn.done === 0, JSON.stringify(gapOn));
+// (round-2 fix: the first question is about the 60 files' headers, the slices are asked about after)
+c.check('setup: the uneven streamed series ends at the question, nothing built', /60 (slices|files)/.test(gapOn.msg) && gapOn.done === 0, JSON.stringify(gapOn));
 c.check('setup: an evenly spaced streamed series costs under 1 MB for 3D before the question', evenOn.bytes - evenOff.bytes < 1048576,
   `${mb(evenOn.bytes - evenOff.bytes)} MB more than with 3D off`);
 c.check('an UNEVEN streamed series costs under 1 MB for 3D before the question', gapOn.bytes - gapOff.bytes < 1048576,

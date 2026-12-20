@@ -182,6 +182,11 @@ export function withPositions(st, ipps) {
 }
 const endsOf = (st) => st.ends || [0, st.n - 1];
 
+// read every slice's position before building? Always from a file on this device (a few KB per slice, and the
+// only way to see spacing that changes mid-series or a slice missing); over HTTP only for a stack whose ends
+// already show it is uneven (each header is a read; the panel asks first)
+export function readAllPositions(st, remote) { return !!st && (!remote || st.uneven); }
+
 // the stacks that join the reference in "all series": the same scan (frame of reference) and modality, with
 // position tags. A CT's Hounsfield units mean the same in every series, so any orientation joins (where two slices
 // cover one voxel, the nearer one wins). Other modalities differ in contrast series to series (T1 / T2 ...), so only
@@ -277,9 +282,15 @@ export function chooseSlices(grid, st) {
       if (!list.length || dot(st.pos[i], st.N) - dot(st.pos[list.at(-1)], st.N) >= along * 0.9 || i === idx.at(-1))
         list.push(i);
     }
-    const z = (i) => dot(st.pos[i], st.N);
-    const spacings = list.map((i, k) => Math.max(k ? z(i) - z(list[k - 1]) : 0, k < list.length - 1 ? z(list[k + 1]) - z(i) : 0) || st.gap);
-    return { list, spacing: Math.max(...spacings), spacings };
+    // each chosen slice covers half the way to each neighbour (lo: toward lower positions, hi: higher); a gap much
+    // wider than the usual one is a hole (missing files) and stays empty: that side gets only the usual half
+    const z = (i) => dot(st.pos[i], st.N), gaps = [];
+    for (let k = 1; k < list.length; k++)
+      gaps.push(z(list[k]) - z(list[k - 1]));
+    const usual = gaps.length ? gaps.slice().sort((a, b) => a - b)[gaps.length >> 1] : st.gap;
+    const half = (g) => (g > 1.5 * usual ? usual : g) / 2;
+    const sides = list.map((_, k) => [k ? half(gaps[k - 1]) : usual / 2, k < gaps.length ? half(gaps[k]) : usual / 2]);
+    return { list, spacing: 2 * Math.max(...sides.map(([a, b]) => Math.max(a, b))), sides };
   }
   const k = Math.max(1, Math.round(along / st.gap));   // spacing/2 slabs still cover every voxel between them
   const out = [];
@@ -414,7 +425,8 @@ export function placeSlice(grid, buf, st, pos, px, slope, icept, range, halfSlab
         if (posN + signed < nLo || posN + signed > nHi)
           continue;
         // quality: distance in 1/8 voxel (low 7 bits, nearer wins), and bit 7 = within this slice's own final slab
-        const qv = Math.min(126, Math.round(dist / qUnit)) | (dist <= finalHalf ? 128 : 0);
+        const own = typeof finalHalf === 'number' ? dist <= finalHalf : signed < 0 ? -signed <= finalHalf.lo : signed <= finalHalf.hi;
+        const qv = Math.min(126, Math.round(dist / qUnit)) | (own ? 128 : 0);
         const idx = baseIdx + d * strides[dAx];
         const old = qual[idx];
         // nearer wins; at the same (quantised) distance a voxel inside its writer's own slab is never handed to a
@@ -693,6 +705,14 @@ export function frameHistogram(px, slope, icept, range, step = 7) {
 export function slabFor(spacing, reach, voxel) {
   const final = spacing / 2 + voxel * 0.01;
   return { final, half: (spacing * reach) / 2 + voxel * 0.01 };
+}
+// the slab of entry j of a chosen list: by its own sides when the stack has every position (final = { lo, hi }),
+// else by the stack's even spacing
+export function slabOf(chosen, j, reach, voxel) {
+  if (!chosen.sides)
+    return slabFor(chosen.spacing, reach, voxel);
+  const [lo, hi] = chosen.sides[j], e = voxel * 0.01;
+  return { final: { lo: lo + e, hi: hi + e }, half: Math.max(lo, hi) * reach + e };
 }
 
 // the build has placed every planned slice: a voxel only a stand-in reached (no slice of its own lies within its

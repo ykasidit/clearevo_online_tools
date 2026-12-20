@@ -47,6 +47,21 @@ const vec3 CYAN = vec3(0.165, 0.663, 0.878);
 
 float vol(vec3 p) { return texture(uVol, p).r; }
 
+// how much of the 3 x 3 x 3 voxels around p hold no slice (0) or lie outside the box: near 1 where the scanned
+// range ended (CT padding, the end of a stack), low in real air (where a few clipped -1024 HU voxels sit alone)
+float noDataShare(vec3 p) {
+  ivec3 n = textureSize(uVol, 0);
+  ivec3 q = ivec3(floor(p * vec3(n)));
+  float c = 0.0;
+  for (int z = -1; z <= 1; z++)
+    for (int y = -1; y <= 1; y++)
+      for (int x = -1; x <= 1; x++) {
+        ivec3 r = q + ivec3(x, y, z);
+        if (any(lessThan(r, ivec3(0))) || any(greaterThanEqual(r, n)) || texelFetch(uVol, r, 0).r == 0.0) c += 1.0;
+      }
+  return c / 27.0;
+}
+
 vec2 boxHit(vec3 o, vec3 d) {
   vec3 dd = d + vec3(1e-9) * vec3(equal(d, vec3(0.0)));
   vec3 a = (vec3(0.0) - o) / dd, b = (vec3(1.0) - o) / dd;
@@ -112,7 +127,13 @@ void main() {
           float a = max(t0, t - uStep), b = t;
           for (int k = 0; k < 6; k++) { float m = 0.5 * (a + b); if (vol(o + d * m) >= uLevel) b = m; else a = m; }
           tHit = b;
-          col = shade(o + d * b, (b - h.x) / 2.0);
+          if (noDataShare(o + d * (b - 3.0 * uStep)) > 0.4) {
+            // the data ends here, it is no surface of the body: show the image, as on the box faces
+            float gray = clamp((vol(o + d * (b + uStep)) - uWin.x) / max(1e-4, uWin.y - uWin.x), 0.0, 1.0);
+            col = vec3(gray) * 0.85;
+          } else {
+            col = shade(o + d * b, (b - h.x) / 2.0);
+          }
           break;
         }
         t += uStep;

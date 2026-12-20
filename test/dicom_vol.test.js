@@ -356,7 +356,10 @@ test('uneven stacks: chooseSlices spaces by position with each slice its own spa
   assert.ok(near(g.vox[2], 2, 1e-9), 'the grid keeps the 2 mm part');
   const c = chooseSlices(g, w);
   assert.deepEqual(c.list, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  assert.deepEqual(c.spacings, [2, 2, 2, 2, 6, 6, 6, 6, 6, 6]);
+  assert.deepEqual(c.sides, [[3, 1], [1, 1], [1, 1], [1, 1], [1, 3], [3, 3], [3, 3], [3, 3], [3, 3], [3, 3]], 'half the way to each neighbour');
+  const hw = withPositions(w, [0, 1, 2, 3, 4, 15, 16, 17, 18, 19].map((z) => [0, 0, z]));
+  const holed = chooseSlices(planGrid([hw], BIG), hw);
+  assert.deepEqual(holed.sides[4], [0.5, 0.5], 'a hole (11 mm where 1 mm is usual) is not stretched over');
   assert.deepEqual(slicePick([w], 0, [5, 5, 15]), { s: 0, i: 5 });
   assert.deepEqual(slicePick([w], 0, [5, 5, 3.2]), { s: 0, i: 2 });
 });
