@@ -331,6 +331,7 @@ fn dispatch(s: &mut State, f: &str, a: &[Value]) -> R {
             v3(a, 2)?,
             v3(a, 3)?,
         )),
+        "planeMeetsBox" => to_json(&d::plane_meets_box(arg(a, 0)?)),
         "boxHit" => to_json(&d::box_hit(v3(a, 0)?, v3(a, 1)?)),
         "clipRay" => {
             let cut: Option<bool> = arg(a, 3)?;

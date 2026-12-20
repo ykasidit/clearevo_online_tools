@@ -802,3 +802,27 @@ fn a_new_volume_can_keep_the_eyes_direction_and_aim() {
         g.center
     );
 }
+
+#[test]
+fn a_plane_beyond_the_box_cuts_nothing() {
+    assert!(plane_meets_box(Plane {
+        n: [0.0, 0.0, 1.0],
+        c: 0.5
+    }));
+    assert!(plane_meets_box(Plane {
+        n: [0.0, 0.0, 1.0],
+        c: 1.0
+    }));
+    assert!(!plane_meets_box(Plane {
+        n: [0.0, 0.0, 1.0],
+        c: 1.2
+    }));
+    assert!(!plane_meets_box(Plane {
+        n: [0.0, 0.0, -1.0],
+        c: 0.3
+    }));
+    assert!(!plane_meets_box(Plane {
+        n: [f64::NAN, 0.0, 0.0],
+        c: 0.0
+    }));
+}

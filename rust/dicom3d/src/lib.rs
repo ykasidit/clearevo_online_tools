@@ -1388,6 +1388,19 @@ pub fn slice_plane(grid: &Grid, pos: V3, dir: V3, view: View) -> Plane {
     }
 }
 
+/// Does a texture-space plane pass through the volume's box? A slice beyond a Detail box cuts nothing: with the cut
+/// on it would take the whole box away (the eye's side of a plane the box lies wholly on).
+pub fn plane_meets_box(pl: Plane) -> bool {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for c in 0..8 {
+        let t = [(c & 1) as f64, ((c >> 1) & 1) as f64, ((c >> 2) & 1) as f64];
+        let v = dot(pl.n, t) - pl.c;
+        lo = lo.min(v);
+        hi = hi.max(v);
+    }
+    lo <= 1e-9 && hi >= -1e-9
+}
+
 /// The slice plane as slice_plane gives it, turned toward an eye at `eye` (patient mm): with the cut on, the side
 /// the eye is on goes, wherever the eye is (in front of the slice, behind it, inside the scan).
 pub fn slice_plane_eye(grid: &Grid, pos: V3, dir: V3, eye: V3) -> Plane {

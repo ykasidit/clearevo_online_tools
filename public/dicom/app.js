@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camAim, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
+import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camAim, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree, volSlice } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -716,7 +716,7 @@ const v3 = {
   // slice's own image inside it, each with its opacity (a tick = 0 % or back to where it was)
   cam: null, glass: null, op3: 1, opS: 1, op3Last: 1, opSLast: 1, sliceKey: null,
   done: 0, skipped: 0, missing: 0, ref: null, otsuT: 64, agreed: new Set(), planBytes: 0, testDelay: 0, range: null, rangeKey: null,
-  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false, detail: null, detailN: 0, camNext: null,
+  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false, detail: null, detailN: 0, camNext: null, detailAsk: null,
 };
 function v3Panel() { return $('vol3d'); }
 // the panel's progress and message boxes hold a spec ({ t: string key, a: its arguments, go: the button's key }),
@@ -807,6 +807,7 @@ async function stackOf(k, signal) {
 }
 function v3Free() {
   v3FlyStop();
+  v3.detailAsk = null;
   if (v3.job) { v3.job.abort(); v3.job = null; }
   if (v3.vs) volFree(v3.vs);
   volumeFree(v3.buf);
@@ -815,7 +816,7 @@ function v3Free() {
   v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = ''; $('vInfo').classList.remove('hasnote'); $('vAxes').replaceChildren();
 }
 // a new open: everything about the old scan goes
-function v3Reset() { v3Free(); v3.detail = null; v3.camNext = null; v3DetailButton(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
+function v3Reset() { v3Free(); v3.detail = null; v3.camNext = null; v3.detailAsk = null; v3DetailButton(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
 // why the 3D view cannot be had at all here (no WebGL 2, or a CD without a single stack), else null
 function v3Unavailable() { return v3.noGl ? 'v3NoWebgl' : v3.noStacks ? 'v3NoStackAny' : null; }
 function v3Show() {
@@ -1078,7 +1079,7 @@ function frameId(fr) { if (!frameIds.has(fr)) frameIds.set(fr, frameIdNext++); r
 // slice is a wall along the way, the cut takes away the eye's own side); both come back when it ends
 function v3Aside() { return !!v3.fly || v3.flyPaused; }   // flying, or paused on the way: until Reset view
 function v3SliceA() { return v3Aside() ? 0 : v3.opS; }
-function v3CutOn(l, pl) { return v3.cut && !v3Aside() && !!pl && l.kind === 'surface'; }
+function v3CutOn(l, pl) { return v3.cut && !v3Aside() && !!pl && l.kind === 'surface' && planeMeetsBox(pl); }
 function v3SliceLayer(pl) {
   const st = cur && v3.stacks.get(seriesIndex(cur));
   if (!pl || !frameIsCurrent() || !st || !(v3SliceA() > 0)) return null;
@@ -1290,19 +1291,37 @@ function v3DetailButton() {
   $('vDetail').textContent = T.v3Detail; $('vDetail').title = T.v3DetailTitle;
 }
 $('vDetail').onclick = () => {
+  // tapped again while it asks (over HTTP): no - the whole scan stays as it is, nothing read
+  if (v3.detailAsk) { v3.detailAsk = null; v3SetMsg(null); return; }
   if (v3.detail) { v3.camNext = v3.cam && { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: null }; v3.detail = null; v3DetailButton(); v3Sync(); return; }
   if (!v3.grid || !v3.buf || !v3.done || !v3.cam) { toast(T.v3NothingYet); return; }
   const c = $('vcv'), ray = v3Ray(c.clientWidth, c.clientHeight);
-  const p = v3.op3 > 0 ? v3PickAt(ray, 0, 0) : null;
+  if (!(v3.op3 > 0)) { toast(T.v3DetailNeeds3d); return; }
+  const p = v3PickAt(ray, 0, 0);
   if (!p) { toast(T.v3DetailMiss); return; }
   const stacks = v3.set.map((j) => v3.stacks.get(j)).filter(Boolean);
-  const aim = texToPatient(v3.grid, p);
-  const rg = detailRegion(stacks, volumeBudget(navigator.deviceMemory), aim);
-  v3.camNext = { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: aim };
-  v3.detail = { ...rg, n: ++v3.detailN, base: v3Base(v3.key) };
+  const aim = texToPatient(v3.grid, p), budget = volumeBudget(navigator.deviceMemory);
+  const rg = detailRegion(stacks, budget, aim);
+  const next = { ...rg, n: ++v3.detailN, base: v3Base(v3.key) }, cam = { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: aim };
+  const key = `${next.base}|d${next.n}`;
+  if (source === 'remote' && !v3.agreed.has(key)) {
+    // over HTTP: ask before anything is freed (the whole scan stays on view; a no costs nothing)
+    const grid = planGridIn(stacks, budget, rg);
+    if (!grid) { toast(T.v3DetailMiss); return; }
+    const plan = buildPlan(v3.set.map((j) => chooseSlices(grid, v3.stacks.get(j)).list));
+    const bytes = plan.reduce((a, e) => a + (series[v3.set[e.s]].instances[e.i].item.usize || 0), 0);
+    v3.detailAsk = { next, cam, key };
+    v3SetMsg({ t: 'v3Remote', a: [plan.length, Math.max(1, Math.round(bytes / 1048576))], go: 'v3Build', detail: true });
+    return;
+  }
+  v3DetailGo(next, cam);
+};
+function v3DetailGo(next, cam) {
+  v3.camNext = cam;
+  v3.detail = next;
   v3DetailButton();
   v3Sync();
-};
+}
 $('vPad').addEventListener('pointerdown', (e) => {
   const b = /** @type {HTMLElement} */ (e.target).closest('button[data-move]');
   if (!b) return;
@@ -1426,6 +1445,14 @@ $('vCancel').onclick = () => {
   if (had) $('vGo').focus();   // the keyboard stays in the panel, on what comes next
 };
 $('vGo').onclick = () => {
+  if (v3.msg && v3.msg.detail && v3.detailAsk) {
+    // yes to a Detail box over HTTP: its key is agreed, so the build does not ask again
+    const a = v3.detailAsk, had = document.activeElement === $('vGo');
+    v3.detailAsk = null; v3.agreed.add(a.key); v3SetMsg(null);
+    v3DetailGo(a.next, a.cam);
+    if (had) v3KeepFocus();
+    return;
+  }
   if (v3.msg && v3.msg.pos !== undefined) {
     // yes to reading an uneven remote series' headers: read them, then the usual question about the slices
     const had = document.activeElement === $('vGo');

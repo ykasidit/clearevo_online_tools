@@ -52,7 +52,8 @@ const q = await until(asked, 10000);
 await sleep(500);
 const s1 = await stats();
 const ask = await evalJs(`({ text: document.getElementById('vMsgTxt').textContent, done: ${H}.v3.done, pressed: document.getElementById('vDetail').getAttribute('aria-pressed') })`);
-check('setup: Detail here asks before it reads, with its own numbers, and has read nothing yet', q && ask.done === 0 && s1.bytes - s0.bytes < 20000, JSON.stringify(ask));
+// (the whole scan may stay on view while it asks: 'read nothing yet' is the bytes)
+check('setup: Detail here asks before it reads, with its own numbers, and has read nothing yet', q && s1.bytes - s0.bytes < 20000, JSON.stringify(ask));
 // no: the one way the panel offers - Detail here again
 await click('vDetail');
 await sleep(3000);
