@@ -162,9 +162,10 @@ void main() {
       vec3 c3 = vec3(0.0);
       float tHit = -1.0;
       float v0 = vol(o + d * (t0 + uStep * 0.5));
-      if (viaFace && v0 >= uFace) {
-        // the cut face: the volume's own values there, also behind a half-clear slice image (marching on from the
-        // face would hit the cut tissue at once and light its inside as if it were skin)
+      if (viaFace && v0 >= uFace && (!sOn || v0 >= uLevel)) {
+        // the cut face: the volume's own values there. Where the ray meets the slice image, that image is the face and
+        // the march goes on to the surface behind it - unless the look's own tissue is cut there (the march would
+        // stop at once and light the inside of the cut as if it were skin)
         c3 = mix(vec3(clamp((v0 - uWin.x) / max(1e-4, uWin.y - uWin.x), 0.0, 1.0)), CYAN, 0.10);
         tHit = t0;
       } else if (!eyeIn && !viaFace && v0 >= uLevel) {

@@ -1533,7 +1533,7 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
     // every layer on the ray, front to back, with the opacity it is drawn at; the tap goes to the one that shows most
     // (what it adds to the picture: its opacity times what the layers in front let through: the shader's addLayer)
     let mut layers: Vec<(f64, f64)> = if opt.a3 > 0.0 {
-        pick_layers(vol, dims, &r, opt)
+        pick_layers(vol, dims, &r, opt, ts.is_some())
     } else {
         Vec::new()
     };
@@ -1565,7 +1565,13 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
 
 // The 3D layer's layers along the clipped ray (the shader's march): (ray parameter, opacity as drawn). A surface: its
 // hit; see-through: every boundary crossed; a projection: where it is brightest, at the strength it is drawn.
-fn pick_layers(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Vec<(f64, f64)> {
+fn pick_layers(
+    vol: &[u8],
+    dims: Dims,
+    r: &Clip,
+    opt: &PickOpt,
+    meets_slice: bool,
+) -> Vec<(f64, f64)> {
     let a3 = opt.a3.clamp(0.0, 1.0);
     let (o, d) = (r.o, r.d);
     let p = |t: f64| [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
@@ -1617,11 +1623,11 @@ fn pick_layers(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Vec<(f64, f64
             }
             out
         }
-        "surface" => pick_t(vol, dims, r, opt)
+        "surface" => pick_t(vol, dims, r, opt, meets_slice)
             .map(|t| vec![(t, a3)])
             .unwrap_or_default(),
         _ => {
-            let Some(t) = pick_t(vol, dims, r, opt) else {
+            let Some(t) = pick_t(vol, dims, r, opt, meets_slice) else {
                 return Vec::new();
             };
             // the strength the shader draws the projection at (without its numbers: the 3D's own opacity)
@@ -1649,7 +1655,7 @@ fn pick_layers(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Vec<(f64, f64
 }
 
 // where along the clipped ray the 3D layer shows something (the shader's march), as a ray parameter
-fn pick_t(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Option<f64> {
+fn pick_t(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt, meets_slice: bool) -> Option<f64> {
     let (o, d) = (r.o, r.d);
     let p = |t: f64| [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
     let at = |q: V3| {
@@ -1658,10 +1664,15 @@ fn pick_t(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Option<f64> {
             .copied()
             .unwrap_or(0) as f64
     };
-    // the cut face shows the volume's own values (the shader's rule), also behind a half-clear slice image: marching
-    // on from the face would hit the cut tissue at once and light its inside as if it were skin
+    // the cut face shows the volume's own values (the shader's rule). Where the ray meets the slice image, that image
+    // is the face and the march goes on to the surface behind it - unless the look's own tissue is cut there: the march
+    // would stop at once and light the inside of the cut as if it were skin, so the face shows its values then too
     let face = opt.face_level.unwrap_or(f64::NAN);
-    if r.via_face && at(p(r.t0 + opt.step * 0.5)) >= face * 255.0 {
+    let v0 = at(p(r.t0 + opt.step * 0.5));
+    if r.via_face
+        && v0 >= face * 255.0
+        && (!meets_slice || opt.kind != "surface" || v0 >= opt.level * 255.0)
+    {
         return Some(r.t0);
     }
     if opt.step.is_nan() || opt.step <= 0.0 {
