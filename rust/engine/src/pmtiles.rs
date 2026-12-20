@@ -10,11 +10,11 @@ pub const HEADER_LEN: usize = 127;
 /// The first read of a file: the header and, by the spec, the whole root directory.
 pub const FIRST_READ: usize = 16384;
 /// A region bigger than this many tiles is refused (a planet's z0-14 is over 350 million).
-pub const TILES_MAX: u64 = 2_000_000;
+pub const TILES_MAX: u64 = 500_000;
 /// Two wanted byte ranges closer than this are fetched as one (fewer requests, a little more data).
 pub const MERGE_GAP: u64 = 64 * 1024;
 /// A directory may not inflate past this (a damaged or hostile file).
-pub const DIR_MAX: usize = 64 * 1024 * 1024;
+pub const DIR_MAX: usize = 16 * 1024 * 1024;
 
 pub const COMP_NONE: u8 = 1;
 pub const COMP_GZIP: u8 = 2;
@@ -223,7 +223,8 @@ pub fn dir_parse(stored: &[u8], comp: u8) -> Result<Vec<Entry>, String> {
     let b = decompress(stored, comp)?;
     let mut i = 0;
     let n = varint(&b, &mut i)?;
-    if n > (b.len() as u64) {
+    // an entry is at least four one-byte numbers: a larger count is refused before any allocation (R2-P1)
+    if n > (b.len() as u64) / 4 {
         return Err(format!("a directory of {n} entries in {} bytes", b.len()));
     }
     let n = n as usize;
@@ -376,14 +377,34 @@ pub fn region_ids(r: &Region) -> Result<Vec<u64>, String> {
 }
 
 /// The leaf directories (absolute file ranges) the wanted ids fall in, ascending, each once.
+/// A leaf entry's directory (absolute offset, length) when it lies inside the leaf section (R2-P2).
+pub fn leaf_at(h: &Header, e: &Entry) -> Option<(u64, u64)> {
+    let end = e.offset.checked_add(e.length as u64)?;
+    if e.length == 0 || end > h.leaf_length {
+        return None;
+    }
+    Some((h.leaf_offset.checked_add(e.offset)?, e.length as u64))
+}
+
+/// A tile entry's bytes (absolute offset, length) when they lie inside the data section; a length
+/// of 0 (spec 4.1: MUST be > 0) or bytes outside it are a hole (R2-P2, R2-P5).
+pub fn tile_at(h: &Header, e: &Entry) -> Option<(u64, u32)> {
+    let end = e.offset.checked_add(e.length as u64)?;
+    if e.length == 0 || end > h.data_length {
+        return None;
+    }
+    Some((h.data_offset.checked_add(e.offset)?, e.length))
+}
+
 pub fn leaves_needed(h: &Header, dir: &[Entry], ids: &[u64]) -> Vec<(u64, u64)> {
     let mut out: Vec<(u64, u64)> = Vec::new();
     for &id in ids {
         if let Some(e) = find(dir, id) {
             if e.run_length == 0 {
-                let r = (h.leaf_offset + e.offset, e.length as u64);
-                if out.last() != Some(&r) && !out.contains(&r) {
-                    out.push(r);
+                if let Some(r) = leaf_at(h, &e) {
+                    if out.last() != Some(&r) && !out.contains(&r) {
+                        out.push(r);
+                    }
                 }
             }
         }
@@ -414,16 +435,20 @@ pub fn resolve(
         let mut dir = root;
         for _depth in 0..4 {
             match find(dir, id) {
-                Some(e) if e.run_length == 0 => match leaves.get(&(h.leaf_offset + e.offset)) {
-                    Some(l) => dir = l,
-                    None => break,
-                },
+                Some(e) if e.run_length == 0 => {
+                    match leaf_at(h, &e).and_then(|(o, _)| leaves.get(&o)) {
+                        Some(l) => dir = l,
+                        None => break,
+                    }
+                }
                 Some(e) => {
-                    out.push(Want {
-                        tile_id: id,
-                        src_offset: h.data_offset + e.offset,
-                        length: e.length,
-                    });
+                    if let Some((o, l)) = tile_at(h, &e) {
+                        out.push(Want {
+                            tile_id: id,
+                            src_offset: o,
+                            length: l,
+                        });
+                    }
                     break;
                 }
                 None => break,
@@ -444,9 +469,9 @@ pub fn fetch_ranges(want: &[Want]) -> Vec<(u64, u64)> {
     let mut out: Vec<(u64, u64)> = Vec::new();
     for (o, l) in blobs {
         if let Some(last) = out.last_mut() {
-            let end = last.0 + last.1;
-            if o <= end + MERGE_GAP {
-                last.1 = (o + l).max(end) - last.0;
+            let end = last.0.saturating_add(last.1);
+            if o <= end.saturating_add(MERGE_GAP) {
+                last.1 = o.saturating_add(l).max(end) - last.0;
                 continue;
             }
         }
@@ -473,6 +498,12 @@ pub fn layout(
     want: &[Want],
     r: &Region,
 ) -> Result<Layout, String> {
+    // spec 4.1 / 4.2: a tile's length and a directory's entry count MUST be > 0 (R2-P3, R2-P5)
+    let want: Vec<Want> = want.iter().copied().filter(|w| w.length > 0).collect();
+    let want = want.as_slice();
+    if want.is_empty() {
+        return Err("the area holds no tile of this map".into());
+    }
     if src.internal_compression != COMP_GZIP && src.internal_compression != COMP_NONE {
         return Err(format!(
             "compression {} is not written",
@@ -547,12 +578,23 @@ pub fn layout(
     h.tile_entries = entries.len() as u64;
     h.tile_contents = data.len() as u64;
     h.clustered = true;
+    // the region met with the source's own claims; where they do not meet (a source whose header bounds
+    // are off), the region's own: min <= max always (R2-P3)
     h.min_zoom = r.min_zoom.max(src.min_zoom);
     h.max_zoom = r.max_zoom.min(src.max_zoom);
+    if h.min_zoom > h.max_zoom {
+        (h.min_zoom, h.max_zoom) = (r.min_zoom, r.max_zoom);
+    }
     h.min_lon_e7 = e7(r.min_lon).max(src.min_lon_e7);
-    h.min_lat_e7 = e7(r.min_lat).max(src.min_lat_e7);
     h.max_lon_e7 = e7(r.max_lon).min(src.max_lon_e7);
+    if h.min_lon_e7 > h.max_lon_e7 {
+        (h.min_lon_e7, h.max_lon_e7) = (e7(r.min_lon), e7(r.max_lon));
+    }
+    h.min_lat_e7 = e7(r.min_lat).max(src.min_lat_e7);
     h.max_lat_e7 = e7(r.max_lat).min(src.max_lat_e7);
+    if h.min_lat_e7 > h.max_lat_e7 {
+        (h.min_lat_e7, h.max_lat_e7) = (e7(r.min_lat), e7(r.max_lat));
+    }
     h.center_zoom = h.min_zoom.max(src.center_zoom.min(h.max_zoom));
     h.center_lon_e7 = ((h.min_lon_e7 as i64 + h.max_lon_e7 as i64) / 2) as i32;
     h.center_lat_e7 = ((h.min_lat_e7 as i64 + h.max_lat_e7 as i64) / 2) as i32;
@@ -618,11 +660,12 @@ pub fn extract_leaves_needed(x: &Extract) -> Vec<(u64, u64)> {
         for _ in 0..LEAF_DEPTH_MAX {
             match find(dir, id) {
                 Some(e) if e.run_length == 0 => {
-                    let off = x.header.leaf_offset + e.offset;
-                    match x.leaves.get(&off) {
+                    let Some(r) = leaf_at(&x.header, &e) else {
+                        break;
+                    };
+                    match x.leaves.get(&r.0) {
                         Some(l) => dir = l,
                         None => {
-                            let r = (off, e.length as u64);
                             if !need.contains(&r) && !x.asked.contains(&r) {
                                 need.push(r);
                             }
@@ -716,17 +759,17 @@ pub fn reader_step(r: &Reader, z: u8, x: u32, y: u32) -> Step {
         match find(dir, id) {
             None => return Step::Missing,
             Some(e) if e.run_length == 0 => {
-                let Some(off) = r.header.leaf_offset.checked_add(e.offset) else {
+                let Some((off, len)) = leaf_at(&r.header, &e) else {
                     return Step::Missing;
                 };
                 match r.leaves.get(&off) {
                     Some(l) => dir = l,
-                    None => return Step::Leaf(off, e.length as u64),
+                    None => return Step::Leaf(off, len),
                 }
             }
             Some(e) => {
-                return match r.header.data_offset.checked_add(e.offset) {
-                    Some(off) => Step::Tile(off, e.length),
+                return match tile_at(&r.header, &e) {
+                    Some((off, len)) => Step::Tile(off, len),
                     None => Step::Missing,
                 };
             }

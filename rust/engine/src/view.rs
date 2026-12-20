@@ -410,7 +410,7 @@ fn hold_kmh_of(v: Option<&Value>) -> i64 {
 	let n = match v {
 		Some(Value::Number(n)) => n.as_f64(),
 		// num.tryParse: an int form first (hex included), then a double
-		Some(Value::String(s)) => dart_int_parse(s).map(|i| i as f64).or_else(|| s.trim().parse::<f64>().ok().filter(|_| dart_num_parse_ok(s))),
+		Some(Value::String(s)) => dart_int_parse(s).map(|i| i as f64).or_else(|| dart_trim(s).parse::<f64>().ok().filter(|_| dart_num_parse_ok(s))),
 		None | Some(Value::Null) => None,
 		Some(other) => other.to_string().parse::<f64>().ok(),
 	};
@@ -422,7 +422,7 @@ fn hold_kmh_of(v: Option<&Value>) -> i64 {
 /// num.tryParse takes decimal, hex ("0x") and exponent forms; the hold choices are plain small numbers,
 /// so only the plain decimal forms matter here.
 fn dart_num_parse_ok(s: &str) -> bool {
-	let t = s.trim();
+	let t = dart_trim(s);
 	!t.is_empty() && t.bytes().all(|c| c.is_ascii_digit() || c == b'.' || c == b'-' || c == b'+' || c == b'e' || c == b'E')
 }
 
@@ -467,7 +467,7 @@ pub fn fix_index(q: Option<&Value>) -> i64 {
 	if let Some(n) = dart_int_parse(s) {
 		return if (0..FIX_NAMES as i64).contains(&n) { n } else { -1 };
 	}
-	match s.to_lowercase().as_str() {
+	match dart_lower(s).as_str() {
 		"invalid" => 0,
 		"gps" => 1,
 		"dgps" => 2,
@@ -480,9 +480,18 @@ pub fn fix_index(q: Option<&Value>) -> i64 {
 		_ => -1,
 	}
 }
+/// Dart's String.trim (and int / double.tryParse): Unicode White_Space plus U+FEFF (R2-V1).
+fn dart_trim(s: &str) -> &str {
+	s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+}
+/// Dart's String.toLowerCase: U+0130 is "i" (Rust's full mapping adds U+0307, R2-V2); the only
+/// character whose full lowercase mapping is more than one character.
+fn dart_lower(s: &str) -> String {
+	s.chars().flat_map(|c| if c == '\u{130}' { 'i'.to_lowercase() } else { c.to_lowercase() }).collect()
+}
 /// int.tryParse: surrounding blanks, an optional sign, decimal digits or 0x hex.
 fn dart_int_parse(s: &str) -> Option<i64> {
-	let s = s.trim(); // int.tryParse takes surrounding blanks
+	let s = dart_trim(s); // int.tryParse takes surrounding blanks
 	let (neg, body) = match s.strip_prefix('-') {
 		Some(b) => (true, b),
 		None => (false, s.strip_prefix('+').unwrap_or(s)),
