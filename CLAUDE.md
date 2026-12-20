@@ -9,8 +9,15 @@ architecture.
 Paths without a repo name in sections 4-5 and 7-13 (`android/...`, `lib/...`, `test/...`, `tool/...`, `panels/...`,
 `docs/...`) are relative to `bluetooth_gnss`. A `rust/src/<file>.rs` named in a round or work package was written
 before phase 2: the parser files and their `review_*` / `*_tests.rs` are now in this repo's `rust/engine/src/`; only
-`lib.rs`, `serial_port*.rs`, `glue_tests.rs`, `golden_tests.rs`, `view_vectors_tests.rs`, `review_p3_view_tests.rs`,
-`api/` and `frb_generated.rs` are in `bluetooth_gnss/rust/src/`. `rust/engine/...` and `public/...` are in this repo.
+`lib.rs`, `serial_port*.rs`, `glue_tests.rs`, `golden_tests.rs`, `view_vectors_tests.rs` and `review_p3_view_tests.rs`
+are in `bluetooth_gnss/rust/src/`. `rust/engine/...` and `public/...` are in this repo.
+
+**No Flutter since batray_merge phase 8 (2026-12-20):** `lib/` (all Dart), the Dart tests (`test/*.dart`,
+`test/support`, `test/screens`), `pubspec.yaml`, flutter_rust_bridge (`rust/src/api`, `frb_generated.rs`,
+`rust_builder/`) and the batray flavor are deleted. The Dart / Flutter rules and review rounds below stay as history:
+they are the specification the web screen (`panels/`) was ported from, and the files they name are in git history
+before phase 8 (`git show ef87927:lib/<file>.dart`). Where a rule names a Dart file or `flutter test`, the rule now
+holds for its port in `panels/` (`node --test test/*.test.mjs`).
 
 ## 0. Repos, and where each thing lives
 
@@ -18,8 +25,8 @@ before phase 2: the parser files and their `review_*` / `*_tests.rs` are now in 
   archived tools) and the shared Rust engine `rust/engine` (crate `clearevo_engine`: GNSS parsers, the JK BMS
   decoder, the view state, PMTiles). A cloud session's checkout may be on a session branch (`ccr-...`); `master` is
   then updated with `git push origin HEAD:master`. Fetch before trusting a local `master`.
-- **`ykasidit/bluetooth_gnss`** (sibling `../bluetooth_gnss`): the Android app (Java service + Rust glue + Flutter
-  screen, with the web screen `panels/` growing beside it). Its `CLAUDE.md` imports this file. If the sibling is
+- **`ykasidit/bluetooth_gnss`** (sibling `../bluetooth_gnss`): the Android app (Java service + Rust glue + the web
+  screen `panels/` in a WebView; Flutter until phase 8). Its `CLAUDE.md` imports this file. If the sibling is
   absent: `git clone https://github.com/ykasidit/bluetooth_gnss ../bluetooth_gnss` (branch `master`).
 - **`ykasidit/tools`** (sibling `../tools`): the control center of the browser tools; its `CLAUDE.md` keeps BatRay's
   history (0.9.x notes), the site deploy pipeline and the tool repos list. Its general rules are copied into
@@ -58,25 +65,26 @@ before phase 2: the parser files and their `review_*` / `*_tests.rs` are now in 
   learned in review gets a gate in the tests in the same commit (section 3, "Gates live in tests"). Implement the
   whole agreed list and review it in rounds before a build goes to the owner: he tests once (owner, 2026-12-06:
   "I want to debug only once").
-- **Phase 0 characterization tests** (`test_bm_*`, `rust/golden/`, `bm_*_test.dart`) stay green unchanged; a golden
+- **Phase 0 characterization tests** (`test_bm_*`, `rust/golden/`, `test/golden/*.txt`; the `bm_*_test.dart` ones
+  went with Dart in phase 8, their goldens stay and the Java and JS tests read them) stay green unchanged; a golden
   is regenerated only on purpose and its diff reviewed (`GOLDEN_WRITE=1 cargo test --release golden` in
   `bluetooth_gnss/rust`; `GOLDEN_WRITE=1 ./gradlew :app:testBtgnssDebugUnitTest --tests '*test_bm_contract*'`;
-  `GOLDEN_WRITE=1 flutter test test/bm_settings_contract_test.dart`). Tests that quote this file
+  `test/golden/settings_contract.txt` and `connect_args.txt` were written by the Dart tests and are frozen now). Tests that quote this file
   (`bluetooth_gnss/rust/tests/review_p2.rs`, `pilot/.../test_review4.java`) read `../clearevo_online_tools/CLAUDE.md`:
   rewording the "Rust glue" paragraph or the "one byte stream each way" bullet means updating them. A review
   worktree of bluetooth_gnss must sit beside a `clearevo_online_tools` checkout (same parent folder, or a symlink),
   or these fail for the wrong reason.
 - **Before an APK goes to the owner:** everything in section 12 "Release discipline", that is: engine `cargo test
   --release --features gnss`, glue `cargo test --release` in `bluetooth_gnss/rust`, the Java unit suite (about 40
-  min; one class: `--tests '*name*'`), `flutter test`, `flutter analyze --fatal-warnings`, `python3 -m unittest
-  test_next_version` in `tool/`, the panels' `node --test test/*.test.mjs` and browser checks, `DAYS=1 HZ=1
-  tool/longrun.sh`, then `./build.sh` (release, signed with the real key). `tool/engine_pinned.sh` (run by
-  `build.sh`, `tool/longrun.sh`, `pilot/build_rust.sh`) refuses a local engine `[patch]` or a lock that does not
-  match the pinned rev.
+  min; one class: `--tests '*name*'`), `:app:lintBtgnssDebug`, `python3 -m unittest test_next_version` in `tool/`,
+  the panels' `node --test test/*.test.mjs` (logic, ESLint, tsc) and every browser check (`node test/<name>.mjs`,
+  the `.mjs` files that are not `.test.mjs`), `DAYS=1 HZ=1 tool/longrun.sh`, then `./build.sh` (release, signed with
+  the real key). `tool/engine_pinned.sh` (run by `build.sh`, the gradle task `buildRust`, `tool/longrun.sh`,
+  `pilot/build_rust.sh`) refuses a local engine `[patch]` or a lock that does not match the pinned rev.
 - **Releases:** until the owner has tested a build on a phone it goes to GitHub as a pre-release only, with notes
   that say what was fixed, what is untested and what is experimental (owner, 2026-12-17). The owner uploads to
   Google Play himself; Claude does not.
-- **Toolchain notes (cloud sandbox):** Flutter is at `/opt/sdk/flutter/bin` (not on PATH); the Java unit reports land
+- **Toolchain notes (cloud sandbox):** no Flutter is needed (phase 8); the Java unit reports land
   in `bluetooth_gnss/build/app/test-results/` (the root build dir is moved up); JVM tests that call the parser need a
   fresh `cargo build --release` in `bluetooth_gnss/rust`; screenshots for people at deviceScaleFactor 2.
 
@@ -99,12 +107,13 @@ flow: Java reader threads -> bytes -> Rust -> one versioned view-state JSON -> t
 localhost server) and the share sender.
 - 0 characterization goldens: done. 1 pilot web screen: done (12 review rounds; on the owner's iQOO I2405, which
   reports itself as vivo I2405, Android 17: cold start 861 ms, 60 fps, no jank, no blank frames). 2 engine move: done.
-  3 view state in Rust: done (Dart-recorded vectors). 4 Java shell + web panels: started (beta screen "New screen
-  (beta)": status, glance, position, sky, bars, map, Connect / Disconnect; settings and the other pages to do).
+  3 view state in Rust: done (Dart-recorded vectors). 4 Java shell + web panels: the pages ported one by one from
+  the Dart screen (`docs/web_pages.md`); since phase 8 the web screen is the app's only screen.
   5 NTRIP one-loop reader: done. 6 sharing (relay in the private site repo): not started. 7 offline maps: built
   (engine `pmtiles`, Java `offline_map` / `offline_tiles`, the web screen's "Offline maps"), review rounds running;
-  no built-in source until the Protomaps terms are checked; MBTiles to do. 8 delete Flutter: only after the panels
-  reach parity.
+  no built-in source until the Protomaps terms are checked; MBTiles to do. 8 delete Flutter: done 2026-12-20
+  (MainActivity is the launcher and hosts the WebView, gradle builds the Rust .so with the NDK, Error Prone + NullAway
+  on the app's Java; section 12). Not run on a phone yet.
 - Nothing of phases 2-7 is tested on a phone yet (the owner's last phone runs were the R40 build and the phase 1
   pilot); the owner tests on a PC session at the end.
 - Web screen default map (owner, 2026-12-19): a crisp vector street map (`liberty`, OpenFreeMap, "looking like
@@ -241,7 +250,12 @@ Not to the letter where it makes no sense, but these are the bar reviews hold co
   the build; a suppression sits on the smallest member with the reason beside it (today one: `ReferenceEquality` on
   the pilot's `same(WebView, WebView)`, the ownership re-check by identity; a class-wide one had let `==` on strings
   through). On AGP 9 Error Prone must also be on `annotationProcessor`, or it silently
-  never runs (a probe with a known bug proved it). Android lint aborts on errors.
+  never runs (a probe with a known bug proved it). Android lint aborts on errors. The app (`bluetooth_gnss/android/app`,
+  since phase 8) has the same setup as the pilot; the files that had findings when it came (84 app files: the legacy
+  service, 510 NullAway findings, then style checks; 124 test files) are listed in `android/app/errorprone_legacy.txt`
+  ("legacy, maintained not refactored"): Error Prone skips them and NullAway takes their methods as unannotated. A file
+  leaves the list once clean, a new file never joins it (`test_phase8_no_flutter` holds the ceiling); a deliberate
+  null dereference and a `==` on Strings in a new file failed the build (2026-12-20).
 - **JS static analysis (BatRay's bar):** ESLint with every rule an error, type-aware typescript-eslint
   (`no-floating-promises`: an async call is awaited or marked `void f()`; `no-misused-promises`, `await-thenable`),
   `house/ui-after-await` (no paint after an `await` without a re-check: Dart's "not mounted"), `tsc --checkJs` with
@@ -412,19 +426,19 @@ The rules (the first two bullets) hold for every app; the third is this app's tr
   subclass only where Android forces it (Activity, Service, BroadcastReceiver), kept thin. See section 3.
 
 **Java** (`android/app/src/main/java/`): Two packages:
-- `com.clearevo.bluetooth_gnss` — `MainActivity.java` (platform channel setup, method/event handling), `Autostart.java`, `StartConnectionReceiver.java`
+- `com.clearevo.bluetooth_gnss` — `MainActivity.java` (the launcher: WebView host and its message channel), `app_calls.java` (every method / event stream, pickers, permissions, the service binding), `Autostart.java`, `StartConnectionReceiver.java`
 - `com.clearevo.libbluetooth_gnss_service` — `bluetooth_gnss_service.java` (core foreground service), `rfcomm_conn_mgr.java` (Bluetooth RFCOMM), `ntrip_conn_mgr.java` (NTRIP RTK corrections), I/O threads, logging
 
 ### Code Style
 
 - Java code uses snake_case for class names (e.g., `bluetooth_gnss_service`, `rfcomm_conn_mgr`)
-- R8 minification is ON in release builds (since 2026-03). `android/app/proguard-rules.pro` keeps `NativeParser` (JNI), all `com.clearevo.**`, Gson, microG and Flutter. A new JNI entry point, a native callback into Java, or new reflection = a keep rule in the same commit, then check the release APK (`apkanalyzer dex packages`), not the debug one.
+- R8 minification is ON in release builds (since 2026-03). `android/app/proguard-rules.pro` keeps `NativeParser` (JNI), all `com.clearevo.**` (the WebView's `@JavascriptInterface` fallback bridge is an inner class of MainActivity), Gson and Play services (the Flutter keeps went in phase 8). A new JNI entry point, a native callback into Java, or new reflection = a keep rule in the same commit, then check the release APK (`apkanalyzer dex packages`), not the debug one.
 - Target ABI: arm64-v8a only
 - Android Gradle lint: `abortOnError = true`, `warningsAsErrors = true`
 
 **NTRIP reader** (phase 5, 2026-12-19): one loop per stream (`ntrip_conn_mgr` `m_conn_state_watcher`) reads and hands each read to the callbacks; the reader thread + queue + watcher are gone from NTRIP (they lost the last reads at a caster close: `test_bm_ntrip` bm_n3 now runs). Its end line is "ntrip reader loop N ending with exception: ..." (was the queue reader's). The Bluetooth / stream links still use `inputstream_to_queue_reader_thread` / `queue_to_outputstream_writer_thread`.
 
-**Web screen** (batray_merge phase 4, beta; drawer "New screen (beta)"): `web_activity` (Java, a thin shell, one WebView, `WebViewAssetLoader` at `https://appassets.androidplatform.net/assets/web/`) shows `panels/` (copied into the APK by the `copyWeb` gradle task; `panels/` is NOT Flutter's `web/`). The service feeds one Rust view state per process (`view_feed.java`: every event as type-faithful JSON, `tick()` from the watch loop, `reset(3)` at a new session in `connect_session`, `reset(1)` at a lost link) through the JNI `NativeParser.view_*`; the activity posts `view_json` to the page at most 20 times a second when `view_version` moved (`web_logic.send_due`). Page words: `panels/view-text.js` (pure), checked against the Dart texts through `test/vectors/view_text.json` (`VIEW_TEXT_WRITE=1 cargo test view_text` in `rust/`); `cd panels && npm ci && node --test test/*.test.mjs && node test/browser_check.mjs`. The page's map is the pilot's reviewed loop. Flutter stays the main screen until the panels reach it.
+**Web screen** (batray_merge phase 4; the app's only screen since phase 8): `MainActivity` (Java, a thin shell, one WebView, `WebViewAssetLoader` at `https://appassets.androidplatform.net/assets/web/`; `web_activity` until phase 8, merged into it) shows `panels/` (copied into the APK by the `copyWeb` gradle task, with `assets/demo` -> `assets/demo` for `demo_replay.BUNDLED_ASSET`). MainActivity is the launcher, `singleTop`, the target of Tasker intents, the tile, the widget and the notifications (`MAIN_ACTIVITY_CLASSNAME`); it hands its lifecycle, pickers and permission answers to `app_calls`. Android's Back goes to the page (`{"k":"back"}`, nav.js answers `{"k":"back_done","leave"}`; leave = `finish()`), through an `OnBackInvokedCallback` on Android 13+ (`enableOnBackInvokedCallback`) and `onBackPressed` below; a page that is not up, or that left a Back unanswered for 1 s, does not hold the person (`web_logic.back_leaves`). The service feeds one Rust view state per process (`view_feed.java`: every event as type-faithful JSON, `tick()` from the watch loop, `reset(3)` at a new session in `connect_session`, `reset(1)` at a lost link) through the JNI `NativeParser.view_*`; the activity posts `view_json` to the page at most 20 times a second when `view_version` moved (`web_logic.send_due`). Page words: `panels/view-text.js` (pure), checked against the Dart texts through `test/vectors/view_text.json` (`VIEW_TEXT_WRITE=1 cargo test view_text` in `rust/`); `cd panels && npm ci && node --test test/*.test.mjs && node test/browser_check.mjs`. The page's map is the pilot's reviewed loop. The page's "Classic screen" button and its BETA label went with Flutter (phase 8), and so did the `open_web_ui` method (the method_channel golden lost that one line).
 
 **Offline maps** (batray_merge phase 7, web screen only, 2026-12-20): the engine's `pmtiles` module does the PMTiles v3 work (extract step by step: `extract_open` / `extract_leaves_needed` / `extract_add_leaf` / `extract_ranges` / `extract_layout`; `reader_open` / `reader_step` / `reader_add_leaf` for a saved file; every directory offset is checked inside its section, `TILES_MAX` 500k, `DIR_MAX` 16 MB); the glue exposes it as `NativeParser.pm_*` (handles, JSON answers). `offline_map` (Java, one loop per download on its own thread, one at a time): HTTP Range reads only (a server that answers 200 is refused, never downloaded whole), 20 s timeouts, 3 tries, Cancel disconnects the read; header + root, leaves, metadata, merged ranges into `files/maps/tmp_<id>.ranges`, then head + blobs into `map_<id>.pmtiles.part`, renamed when whole; at most 10 maps, free space >= 2 x ranges + 200 MB. `offline_tiles` serves them at `https://appassets.androidplatform.net/offline/<id>/<z>/<x>/<y>` through the asset loader (gzip tiles inflated, 204 for a hole). Only an https address the person types is used (no built-in source until its terms are checked); the address and the area never reach the trace. Page: `panels/offline-logic.js` (pure) + the "Offline maps" section; the Map button gains "Offline" while a map is saved. Tests: engine `pmtiles_tests` / `review_r2_pmtiles_*`, Java `test_offline_map` (a whole download from a loopback server through JNI; needs `cargo build --release` in rust/), `panels/test/offline_logic.test.mjs`, `node test/offline_browser.mjs`. Unverified on a phone.
 
@@ -433,7 +447,7 @@ The rules (the first two bullets) hold for every app; the third is this app's tr
 External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intents. On Android 12+ (API 31+), intents must target the **Activity** (not Broadcast Receiver) because foreground service starts from broadcast receivers are restricted.
 
 - **Intent actions**: `bluetooth.CONNECT`, `bluetooth.DISCONNECT`, `tasker.MOCK`
-- **MainActivity** handles intents via `onNewIntent()` (singleTop) and `configureFlutterEngine()` (fresh launch)
+- **MainActivity** handles intents via `onNewIntent()` (singleTop) and `onCreate()` (fresh launch; `configureFlutterEngine()` until phase 8), both through `app_calls.handleExternalIntent`
 - **BroadcastReceivers** (`StartConnectionReceiver`, `Autostart`) still exist for backward compatibility — on Android 12+ they forward to MainActivity
 - **BOOT_COMPLETED** is exempt from the restriction and starts the service directly via `Autostart`
 - Connection parameters are loaded from `last_connect_dev.json` (saved by `Util.save_connect_args()` on each connect from the app)
@@ -452,7 +466,7 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
 - Intents from other apps (Tasker CONNECT is exported): the saved NTRIP credentials stay with the saved caster (`apply_connect_overrides` compares the host that won); the service is not exported.
 - BLE: `connect()` is released only after the watcher runs (`ble_link_ready`); a link loss is reported to the service once (`ble_link_lost`). Dual-mode receivers use RFCOMM.
 - Mock: a void RMC is not mocked; the UI says "sent" only when an Android test provider took the location; activation waits for the mock-location AppOp and retries every 5 s; lost providers re-register; Play services mock mode retries every 30 s; accuracy never 0, no NaN speed.
-- Partial wake lock `bluetooth_gnss:receiver_link` only while the receiver link is up (`link_wake()`: acquired in on_rfcomm_connected, released on link loss / close / onDestroy, 12 h safety timeout). Flutter's wakelock_plus only keeps the screen on while the app is visible. Play vitals counts manual partial wake locks over 2 h in 24 h as excessive (location-API callbacks are exempt, this lock is not): watch the Play Console wake lock dashboard after release; if flagged, make it a setting.
+- Partial wake lock `bluetooth_gnss:receiver_link` only while the receiver link is up (`link_wake()`: acquired in on_rfcomm_connected, released on link loss / close / onDestroy, 12 h safety timeout). The screen's keep-screen-on (the page's `keep_screen_on` shell call; Flutter's wakelock_plus until phase 8) only holds while the app is visible. Play vitals counts manual partial wake locks over 2 h in 24 h as excessive (location-API callbacks are exempt, this lock is not): watch the Play Console wake lock dashboard after release; if flagged, make it a setting.
 - Bounded: RTCM queue (256, newest kept), trace file (cap, restarted in place), rx/csv logging stops under 200 MB free.
 - Known open (decided, not bugs): a UBX header whose length bytes were damaged to <= 8192 holds back the NMEA behind it until that many bytes arrive (seconds), then delivers it late, nothing lost; boot autostart of the location FGS on Android 14+ without background location; no mock without RMC; nmea 0.7 drops the GQ talker; the full-screen Map page, while not shown, still follows fixes (old note, not re-checked since the navigation round).
 
@@ -513,7 +527,7 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
 - An offset or length crossing to Java is checked for the signed range (`i64::MAX`) before the cast.
 - Rust never panics across JNI: `feed_guarded()` catches, resets the parser and returns `[]`; nmea 0.7 `satellites()` panics past 58 satellites, so it is only called in a `catch_unwind`. No `println!` in parse code (a test refuses it).
 
-**Rust glue** (`rust/src/` in bluetooth_gnss): `lib.rs` = the JNI entry points of `NativeParser` (`feed_bytes`, `reset`, `diag`, `serial_open` / `serial_read` / `serial_write` / `serial_close`) over one `State`; `serial_port.rs` = the serial syscalls (the only hand-written `unsafe`; flutter_rust_bridge's generated `frb_generated.rs` has its own until phase 8); `api/` + `frb_generated.rs` = flutter_rust_bridge until phase 8; `golden_tests.rs` runs the phase 0 goldens (`rust/golden/`) against the pinned engine; `glue_tests.rs` keeps it glue. Called from Java via JNI, not through flutter_rust_bridge.
+**Rust glue** (`rust/src/` in bluetooth_gnss): `lib.rs` = the JNI entry points of `NativeParser` (`feed_bytes`, `reset`, `diag`, `serial_open` / `serial_read` / `serial_write` / `serial_close`) over one `State`; `serial_port.rs` = the serial syscalls (the only `unsafe`; flutter_rust_bridge and its generated code went in phase 8); `golden_tests.rs` runs the phase 0 goldens (`rust/golden/`) against the pinned engine; `glue_tests.rs` keeps it glue. Called from Java via JNI. `crate-type = ["cdylib", "rlib"]`: the app's arm64 .so (built by gradle's `buildRust`, `tool/build_rust_android.sh`, the NDK's clang) and the host build the JVM tests load (`cargo build --release`, `rust/target/release`).
 - The engine is pinned in `rust/Cargo.toml` by git `rev` (a full commit id on GitHub); `cargo test` checks Cargo.lock holds the same revision. To change the engine: commit and push it in clearevo_online_tools, then bump `rev` in bluetooth_gnss and `cargo update -p clearevo_engine`.
 - Side by side work: `rust/.cargo/config.toml` (gitignored) with `[patch."https://github.com/ykasidit/clearevo_online_tools"]` `clearevo_engine = { path = "../../clearevo_online_tools/rust/engine" }`. A lock written under the patch has no git source for the engine: never commit it (the lock test fails).
 
@@ -533,8 +547,9 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
 - The app pins the engine by git `rev` (full commit id, pushed to GitHub) in `bluetooth_gnss/rust/Cargo.toml`, on two
   lines (dependency and dev-dependency with `vectors`); a change here is committed and pushed first, then the rev is
   bumped there and `cargo update -p clearevo_engine` run.
-- `vectors/view/*.ndjson.gz` are a copy of `bluetooth_gnss/test/vectors/view` (recorded from the Dart code; the Dart
-  code is the truth until phase 8): update both in the same change. The view port follows Dart's semantics exactly
+- `vectors/view/*.ndjson.gz` are a copy of `bluetooth_gnss/test/vectors/view` (recorded from the Dart code, which was
+  the truth until phase 8 deleted it; the vectors are frozen since, the engine is the truth): update both in the same
+  change. The view port follows Dart's semantics exactly
   (wrapping int arithmetic, `int.tryParse` with hex and Dart's blanks, `toLowerCase`, numeric `==` for notifiers).
 - `pmtiles` (phase 7): PMTiles v3 header / directories / Hilbert ids; region extract step by step (`extract_open`,
   `extract_leaves_needed`, `extract_add_leaf`, `extract_ranges`, `extract_layout`) and the local reader
@@ -548,7 +563,7 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
   own time, GSA lists, GSV); their tests moved here with the parser. The Java consumers' side is in section 7's rounds
   (R12, R13, R17, R20, R30).
 
-**View state vectors** (phase 3): `test/vectors/view/*.ndjson.gz` are recorded from the Dart code (`VIEW_VECTORS_WRITE=1 flutter test test/view_vectors_test.dart` for the drives, `test/review_p3_view_test.dart --dart-define=P3_WRITE=true` for the review cases, `test/review_p3_fuzz_test.dart --dart-define=P3_FUZZ_OUT=<abs dir>` for fuzz) and replayed by Dart, by the engine (its copy in `rust/engine/vectors/view`) and by `rust/src/view_vectors_tests.rs` against the pinned engine. A change to channels.dart / session_plot / plot_logic / trip_logic / gnss_view / status_logic re-records them and copies them to the engine in the same change.
+**View state vectors** (phase 3; frozen since phase 8 deleted the Dart code that recorded them, the engine's view module is the truth now): `test/vectors/view/*.ndjson.gz` were recorded from the Dart code (`VIEW_VECTORS_WRITE=1 flutter test test/view_vectors_test.dart` for the drives, `test/review_p3_view_test.dart --dart-define=P3_WRITE=true` for the review cases, `test/review_p3_fuzz_test.dart --dart-define=P3_FUZZ_OUT=<abs dir>` for fuzz) and replayed by Dart, by the engine (its copy in `rust/engine/vectors/view`) and by `rust/src/view_vectors_tests.rs` against the pinned engine. A change to channels.dart / session_plot / plot_logic / trip_logic / gnss_view / status_logic re-records them and copies them to the engine in the same change.
 
 - Link splices that keep the 8-bit NMEA checksum (dropped bytes XORing to 0): RMC/GGA/GSA/VTG need strict field formats; RMC/GGA time/lat/lon decimals are shape-locked (a changed shape is refused once, taken on the second). Free-width altitude/speed/course (course above 5 kn) must be near the last accepted value, the trend of the last two seen, or the last seen (base + rate x seconds since that sentence's previous one: 2 m + 20 m/s, 1 kn + 20 kn/s, 2 deg + 45 deg/s; a gap over 5 s starts again) and keep their integer digit count within one, else that FIELD is blanked for the epoch - the fix is never withheld for it; a steady fast turn or climb costs one unknown value. Residual risk, stated: a splice inside the decimals moves a free-width number by < 1 unit; a course splice can land within 2 + 45 x interval deg of the expected course (6.5 deg at 10 Hz, 47 at 1 Hz), and below 5 kn the course is unchecked; HDOP, geoid, satellite count and GSA/VTG get the format check only; the value checks are off for the first sentence, after a gap over 5 s, and when the time field is missing or repeats (a splice there is taken as is) (`rust/src/longrun_tests.rs`, `review_jr2_tests.rs`, `review_jr3_tests.rs`).
 
@@ -562,7 +577,7 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
 - **Review round R23, GSA lists (Dec 2026, `rust/src/review_r23b_tests.rs`, Java `test_review_r23b`):** several GSA of one system that follow each other with no other sentence between are one list (`Sky.gsa_run` / `used_run`, at most `GSA_USED_MAX` 64): ST Teseo LIV4F sends every system twice per epoch, the second a part of the first (gpsd `test/daemon/st-teseo-liv4f.log`), and each system was counted by its last GSA (8 beside the GGA's 13). A GSA after any other sentence starts the list again. R22-B `still_fresh` re-read against a clock set back / forward, an RMC without time, midnight, mixed decimals and a lost fix: no finding; the notification and the alarm values over a 10 Hz drive with a tunnel: once per change. `DAYS=2 HZ=10` long run clean. Method: the parser run over gpsd's `test/daemon` logs (per-system sum against the GGA count) finds counting errors quickly. Known: a receiver whose RMC time stands still while GST stops would keep GST (not seen in any log); a receiver that puts another sentence between two GSA of one system is still counted by the last.
 - **Review round R40, a receiver without GSV (Dec 2026, `rust/src/review_r40_tests.rs`, Java `test_review_r40`, `test/review_r40_test.dart`, drive `test/support/r40_drive.dart`, shots `test/screens/r40_shots.dart`):** a receiver that sends fixes but no GSV (third phone trace: 3 sentences a second, no list) is told so: after 10 s of fixes (or two of its own intervals and a second, at least 3 fixes) with no GSV in the session, Signal levels and Sky view say "Your receiver is sending positions but no satellite list (GSV sentences)..." (`noGsv`, `noGsvStep`; back to "Waiting" at an epoch without a fix or when positions stop; never once GSV was seen). The RMC state carries `used_prns` {sys: [prn]} (`used_prns_v` 1) from GSA (R21/R23 lists, `still_fresh`, at most 64 per system, absent when empty), shown as numbers per system; positions and levels are never shown without GSV. GSV page fields are compared as numbers ("2,02" is a last page). The parser's counts name the sentences taken (`got_GGA`, `got_GSV`, ..., `diag::got_kind`), so "link: ended | parser: ..." says which sentences a receiver sends. `gsv_ask` (pure) asks once per session for GSV output after 4+ fixes over 10 s without GSV (owner's ask: one-shot, no effect on the link): only `$PUBX,40,GSV,r,r,r,r,r,0` (u-blox UBX-13003221 R28 31.3.3.1; r = fixes per second), through `add_send_buffer`, no wait, no retry, not for DEMO / binary positions / a link that takes no writes; one trace line, one more if GSV starts within 30 s; setting `ask_gsv` (default on). Not sent: `$PMTK314` (sets every sentence), SiRF `$PSRF103` (saved in battery-backed memory), Garmin `$PGRMO` (not verified); a new command joins only with its source cited in `gsv_ask.java`, changing GSV alone and not saved. `R40_GPSD_DIR=<dir> cargo test --release r40_gpsd_logs -- --nocapture` runs the parser over gpsd's logs. Tests that tap far down Settings need a tall view (`ntrip_parity_test` 3400 px). Unverified on a receiver: that the request turns GSV on; what a non-u-blox receiver does with it.
 
-## 10. UI and theme (web panels, browser tools, Flutter until phase 8)
+## 10. UI and theme (web panels, browser tools; Flutter until phase 8)
 
 ### Web (panels, BatRay, the browser tools)
 
@@ -613,7 +628,10 @@ Every tool change must be planned for and tested on BOTH form factors before dep
 - Headless Chrome caveat (hard-won): `--window-size` below 500px is silently clamped to 500 and the screenshot crops the right edge - phantom "bugs". Test mobile at 500x900 (media queries ≤700 still trigger) or use real device emulation; never trust a <500px-wide headless capture.
 - File-handling tools: enforce size pre-checks with clear messages (no Aw-Snap): hex 1GB, isearch 50MB, gnss log 256MB, geo 300MB, audio 500MB, hyperterminal send 10MB.
 
-### Flutter / Dart (the app's screen until phase 8)
+### Flutter / Dart (the app's screen until phase 8; history, deleted 2026-12-20)
+
+Kept as the specification the web screen was ported from; nothing below is built or run any more. The files named
+are in git history before phase 8.
 
 **Dart** (`lib/`): UI screens, connection state machine, settings. Entry point is `main.dart`, main navigation in `home.dart` (one scrolling screen with a drawer, section 10).
 
@@ -721,64 +739,48 @@ Every tool change must be planned for and tested on BOTH form factors before dep
 
 ### Build Commands
 
-The project uses **Flutter flavors** to build two apps from one codebase:
-- **btgnss** — Bluetooth GNSS (applicationId: `com.clearevo.bluetooth_gnss`)
-- **batray** — BatRay (applicationId: `com.clearevo.batray`)
+One app, one flavor: **btgnss** — Bluetooth GNSS (applicationId `com.clearevo.bluetooth_gnss`). The flavor stays so the
+task names stay (`testBtgnssDebugUnitTest`, `lintBtgnssDebug`); the `batray` flavor, `lib/main_batray.dart`,
+`build_batray.sh` and `build_and_push_release_batray.sh` were deleted in phase 8. No Flutter, no Dart, no codegen.
 
 ```bash
-# Install dependencies
-flutter pub get
+./build.sh                         # release: panels npm ci + node tests, lint, clean, APK + AAB, .so / ABI / web checks, copies app-release.apk/.aab
+./build_and_push_release.sh        # build.sh, then push_release.sh (GitHub release v<VERSION name>)
 
-# Analyze (strict mode: --fatal-warnings)
-flutter analyze --fatal-warnings
-
-# Build Bluetooth GNSS (btgnss flavor)
-flutter build apk --flavor btgnss -t lib/main.dart
-./build.sh                        # full release: analyze + clean + build + copy APK
-
-# Build BatRay (batray flavor)
-flutter build apk --flavor batray -t lib/main_batray.dart
-./build_batray.sh                 # full release: analyze + clean + build + copy APK
-
-# Debug run
-flutter run --flavor btgnss -t lib/main.dart
-flutter run --flavor batray -t lib/main_batray.dart
-
-# Release build + push
-./build_and_push_release.sh       # btgnss
-./build_and_push_release_batray.sh  # batray
-
-# Regenerate Rust FFI bindings (after modifying rust code)
-flutter_rust_bridge_codegen generate
-# May need to restore main.dart afterwards:
-git checkout lib/main.dart
-
-# Regenerate app icons
-dart run flutter_launcher_icons
+cd android
+./gradlew :app:assembleBtgnssDebug   # debug APK (signed with ../key.properties as the release: build.gradle reads it)
+./gradlew :app:installBtgnssDebug    # onto a phone over adb
+./gradlew :app:lintBtgnssDebug       # Android lint, every warning an error (android/app/lint.xml holds the reasoned ignores)
 ```
+
+- The Rust .so: gradle task `buildRust` runs `tool/build_rust_android.sh <build/app/rust_jni> <ndk dir>` before every
+  `merge*JniLibFolders` (`tool/engine_pinned.sh` first, then `cargo build --release --target aarch64-linux-android --lib`
+  in `rust/` with the NDK's `aarch64-linux-android26-clang`); `checkRustLib` fails the APK without
+  `librust_lib_bluetooth_gnss.so`. cargokit / `rust_builder/` are gone.
+- The page: `copyWeb` syncs `panels/` (no tests, no node_modules) to `assets/web` and `assets/demo` to `assets/demo`.
+- Version: `VERSION` at the repo root, one line `YYYY.MM.DDN+YYYYMMDDN`; `android/app/build.gradle` reads it
+  (versionName / versionCode; `local.properties`' `flutter.version*` are no longer read).
+- Static analysis: Error Prone 2.54 + NullAway 0.14 (`net.ltgt.errorprone` 5.2.0) on every Java compile, `-Werror`;
+  `android/app/errorprone_legacy.txt` (section 3).
 
 ### Tests
 
 ```bash
-# Run Dart/Flutter tests
-flutter test
-
-# Run a single test file
-flutter test test/some_test.dart
-
-# Java unit tests (about 40 min; one class: --tests '*name*'):
-# cd android && ./gradlew :app:testBtgnssDebugUnitTest
+cd rust && cargo build --release && cargo test --release   # glue + goldens + view vectors; the JVM tests load target/release
+cd android && ./gradlew :app:testBtgnssDebugUnitTest       # Java, about 40 min; one class: --tests '*name*'
+cd panels && npm ci && node --test test/*.test.mjs         # the web screen's logic, ESLint, tsc
+cd panels && node test/<name>.mjs                          # each browser check (the .mjs files that are not .test.mjs)
+cd tool && python3 -m unittest test_next_version
 ```
 
-Tests: `flutter test` (Dart, about 4 min), the Java suite above, `cargo test --release` in `rust/` (glue) and in
-clearevo_online_tools `rust/engine` (engine). See "Release discipline".
+Tests: the suites above and `cargo test --release --features gnss` in clearevo_online_tools `rust/engine` (engine).
+The Dart suite (`flutter test`, about 4 min) went with the Dart code in phase 8; the tables some JS tests had read
+from Dart sources are frozen in `panels/test/support/frozen_dart.json`. See "Release discipline".
 
 ### Required Toolchain
 
-- **Flutter SDK**: 3.50.1 stable (Dart 3.14). `package:flutter/material.dart` is deprecated since 3.47 in favour of `material_ui`, but `pref` and `flutter_map` still take Flutter-material types, so each import carries a reasoned `ignore`; migrate when they do.
-- **rust_builder/**: flutter_rust_bridge 2.13 app template, cargokit fzyzcjy/cargokit `6f7144d` with one local patch (`bluetooth_gnss patch` in `gradle/plugin.gradle`: AGP 9 reports compileSdk `android-37.0`). It builds the Rust .so during the Flutter build. Before Dec 2026 it existed only on the owner's machine, and irondash cargokit silently skipped the Rust build on a mismatched Flutter, so `build.sh` fails when the APK/AAB lacks `librust_lib_bluetooth_gnss.so` or carries a non-arm64 ABI.
-- **Rust**: 1.100.1 stable, `rustup target add aarch64-linux-android`
-- **flutter_rust_bridge_codegen**: 2.13.0, must match `pubspec.yaml` and `rust/Cargo.toml`; only needed when `rust/src/api/` changes
+- **No Flutter SDK** (phase 8). Node.js 22+ for `panels/` (ESLint, typescript, tsc are dev dependencies only).
+- **Rust**: 1.100.1 stable, `rustup target add aarch64-linux-android`; the NDK's clang links it (no cargo-ndk).
 - **Android signing**: `key.properties` file in parent directory (`../key.properties`) with keystore path and credentials
 
 ### Git Workflow
@@ -788,14 +790,14 @@ clearevo_online_tools `rust/engine` (engine). See "Release discipline".
 
 ### Key Build Notes
 
-- Android: AGP 9.3.1, Gradle 9.5.0, minSdk 26, targetSdk 36 (Play minimum since Aug 2026), compileSdk 37 + compileSdkMinor 2, NDK 28.2.13676358 (r28+ = 16 KB page alignment, a Play requirement; NDK 27 gave 4 KB), Java 17. `android/gradle.properties`: `disable-abi-filtering=true` keeps arm64-v8a only (Flutter 3.50 otherwise adds every ABI), `nonFinalResIds=true` (R8 resource shrinking), `newDsl/builtInKotlin=false` as in the Flutter template, heap 4 GB.
-- Version format (from Dec 2026): `YYYY.MM.DDN+YYYYMMDDN`, N = release of that day 0-9 (e.g. 2026.12.031+202612031). Set it with `python3 tool/next_version.py --write`; tests in `tool/test_next_version.py`. Flutter writes the name with its leading zeros unchanged.
+- Android: AGP 9.3.1, Gradle 9.5.0, minSdk 26, targetSdk 36 (Play minimum since Aug 2026), compileSdk 37 + compileSdkMinor 2, NDK 28.2.13676358 (r28+ = 16 KB page alignment, a Play requirement; NDK 27 gave 4 KB), Java 17. arm64-v8a only: `abiFilters` in `app/build.gradle` (Flutter's `disable-abi-filtering` went in phase 8). `android/gradle.properties`: `nonFinalResIds=true` (R8 resource shrinking), `newDsl/builtInKotlin=false` kept from the Flutter template, heap 4 GB. Direct dependencies: webkit, androidx core + annotation (they came with Flutter's plugins before), Gson, Play services location; JSpecify compile-only.
+- Version format (from Dec 2026): `YYYY.MM.DDN+YYYYMMDDN`, N = release of that day 0-9 (e.g. 2026.12.031+202612031). Set it with `python3 tool/next_version.py --write` (writes `VERSION`); tests in `tool/test_next_version.py`. The name keeps its leading zeros.
 - `push_release.py` creates the GitHub release `v<version>` with `app-release.apk`; `build.sh` also writes `app-release.aab` for Play.
 
 - The launcher icon is the Play 2.1.5 icon (owner, 2026-12-02: familiar to Play users); do not change it.
 
 #### Release discipline
-- Before every release: `cargo test --release` in clearevo_online_tools `rust/engine` at the pinned revision and in `rust/`, Java unit tests (`./gradlew :app:testBtgnssDebugUnitTest` in `android/`; AGP 9 has no release unit-test task; the NTRIP test needs internet or `~/test_ntrip_conn_mgr.properties`), `python3 -m unittest test_next_version` in `tool/`, `flutter test`, `flutter analyze --fatal-warnings`, then the release build via `./build.sh`. A release build nobody has run on a phone is not released.
+- Before every release: `cargo test --release` in clearevo_online_tools `rust/engine` at the pinned revision and in `rust/`, Java unit tests (`./gradlew :app:testBtgnssDebugUnitTest` in `android/`; AGP 9 has no release unit-test task; the NTRIP test needs internet or `~/test_ntrip_conn_mgr.properties`), `python3 -m unittest test_next_version` in `tool/`, `:app:lintBtgnssDebug`, the panels' `node --test test/*.test.mjs` and browser checks, then the release build via `./build.sh`. A release build nobody has run on a phone is not released.
 - Signing: `../key.properties` only; never print, commit or move keys or passwords.
 - Never build or publish `batray`. No staged rollouts or beta tracks unless the owner asks.
 - Store text and README change in the same release as the code they describe.
@@ -804,11 +806,11 @@ clearevo_online_tools `rust/engine` (engine). See "Release discipline".
 
 ### Project Overview
 
-bluetooth_gnss builds two Android apps from one codebase using Flutter flavors:
-- **Bluetooth GNSS** — connects to external Bluetooth GPS/GNSS receivers and provides location data to Android via mock location providers. Published on [Google Play](https://play.google.com/store/apps/details?id=com.clearevo.bluetooth_gnss). Entry point: `lib/main.dart`
-- **BatRay** — Not built or published (owner, 2026-12-02). Entry point: `lib/main_batray.dart`. Never build or publish the `batray` flavor.
-
-Both share the same Flutter + Rust + Java three-language stack and `libbluetooth_gnss_service`. Licensed under GPL v2.
+bluetooth_gnss builds one Android app, **Bluetooth GNSS**: it connects to external Bluetooth GPS/GNSS receivers and
+provides location data to Android via mock location providers. Published on
+[Google Play](https://play.google.com/store/apps/details?id=com.clearevo.bluetooth_gnss). Launcher:
+`com.clearevo.bluetooth_gnss.MainActivity`, which shows `panels/` in a WebView. BatRay (the Flutter flavor) was never
+built or published from here and was deleted in phase 8. Licensed under GPL v2.
 
 ### Status: resumed (owner, Dec 2026)
 
@@ -816,38 +818,41 @@ Resumed in Dec 2026 (owner: with Claude Code the pressure of development has les
 
 ### Architecture
 
-#### Three-Language Stack
+#### Stack (since phase 8)
 
 ```
-┌──────────────────────────────────────────┐
-│  Flutter/Dart (UI layer)                 │
-│  lib/*.dart                              │
-├──────────────────────────────────────────┤
-│  Platform Channels (MethodChannel/Event) │
-├────────────────────┬─────────────────────┤
-│  Java (Android)    │  Rust (via JNI)     │
-│  android/app/src/  │  rust/src/          │
-│  Service, BT mgmt  │  GNSS parsing       │
-└────────────────────┴─────────────────────┘
+┌──────────────────────────────────────────────┐
+│  Web screen (HTML / JS / CSS, panels/)       │
+│  in a WebView, served by WebViewAssetLoader  │
+├──────────────────────────────────────────────┤
+│  WebView message channel (JSON, one value a  │
+│  message: view, call / answer, event)        │
+├──────────────────────┬───────────────────────┤
+│  Java (Android)      │  Rust (via JNI)       │
+│  android/app/src/    │  rust/src/ (glue)     │
+│  MainActivity,       │  clearevo_engine:     │
+│  app_calls, service  │  parsers, view state  │
+└──────────────────────┴───────────────────────┘
 ```
 
 Since phase 2 the parsing is `clearevo_engine` (section 9); `rust/src` in bluetooth_gnss is glue (section 8). The
 Java packages, Rust glue and engine, view vectors, NTRIP reader, web screen and offline maps are described in
-sections 7-9; the Dart side in section 10.
+sections 7-9; the page's rules in section 10. Until phase 8 the screen was Flutter / Dart (`lib/`, history below).
 
-#### Platform Communication
+#### Page <-> Java
 
-- **MethodChannel** `com.clearevo.bluetooth_gnss/engine`: Dart→Java request-response (connect, get_bd_map, get_mountpoint_list, etc.)
-- **EventChannel** `com.clearevo.bluetooth_gnss/engine_events`: Java→Dart streaming (live GNSS data, mock location timestamps, device messages)
-- **EventChannel** `com.clearevo.bluetooth_gnss/settings_events`: Settings change notifications
+- `{"k":"call","id":N,"method":...,"args":...}` -> `app_calls.handle_web` -> `handle` (the method names Flutter's
+  MethodChannel `com.clearevo.bluetooth_gnss/engine` had, `android/app/src/test/resources/bm_golden/method_channel.txt`),
+  answered `{"k":"answer","id":N,...}` once; `{"k":"listen","channel":"engine"|"settings"|"compass"}` -> `{"k":"event",...}`
+  (Flutter's EventChannels `engine_events`, `settings_events`, `compass_events`); `{"k":"view",...}` = the Rust view
+  state at display rate. Contract: `docs/web_bridge.md`, `docs/web_pages.md`.
+- Settings are still stored where Flutter's `pref` / `shared_preferences` kept them (`FlutterSharedPreferences`,
+  keys `flutter.pref_<key>`: `flutter_prefs.java`), so an update from a Flutter build keeps every setting.
 
-#### Connection State Machine
+#### Connection state
 
-`ConnectState` enum drives UI: Loading → PendingRequirements → ReadyToConnect → Connecting → Connected. Each state has a corresponding screen widget (`connect_screen_idle.dart`, `connect_screen_connecting.dart`, `connect_screen_connected.dart`).
-
-#### Generated Code
-
-`lib/src/rust/` contains auto-generated flutter_rust_bridge bindings — do not edit manually. Regenerate with `flutter_rust_bridge_codegen generate`.
+`ConnectState` (Loading → PendingRequirements → ReadyToConnect → Connecting → Connected) is the page's now
+(`panels/connect-logic.js`, `main-connect.js`), ported from `lib/connect.dart` and its three screens.
 
 ### Streaming / limited-memory philosophy (the SL45 lineage)
 
