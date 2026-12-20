@@ -17,6 +17,8 @@ gnss = []
 jkbms = ["dep:jkbms"]
 # view_replay: an app that pins the engine replays the view vectors against it
 vectors = []
+# share (batray_merge phase 6): the BatRay share format - AES-128-GCM sealing, base64url keys, links, envelopes
+share = ["dep:aes-gcm"]
 
 [dev-dependencies]
 [dependencies]
@@ -26,3 +28,4 @@ nmea = { version = "0.7.0", features = ["serde"] }
 anyhow = "1.0.89"
 jkbms = { path = "../jkbms", optional = true }
 flate2 = "1" # gzip: PMTiles directories (phase 7), the view vectors
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"], optional = true } # share: AES-128-GCM (RustCrypto, pure Rust)

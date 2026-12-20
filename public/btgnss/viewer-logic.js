@@ -1,0 +1,149 @@
+// Bluetooth GNSS live viewer by ClearEvo.com - the viewer's pure logic: the phones on the page, their links, what a
+// message means, freshness, the map's points (tested)
+// Copyright (C) 2026 Kasidit Yusuf
+//
+// This program is free software; you can redistribute it and/or modify it
+// under the terms of the GNU General Public License as published by the Free
+// Software Foundation; either version 2 of the License, or (at your option)
+// any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT
+// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+// Source: https://github.com/ykasidit/clearevo_online_tools
+//
+// The phone (Bluetooth GNSS, share_sender.java) seals its view state with the engine's share module in BatRay's
+// format (live-logic.js: AES-GCM, the key in the link's # part) and sends it to the relay room as slot "data0", kind
+// "gnss"; its name rides in the "hello". One page can watch several phones: the first is the address's ?view= and
+// #k=, every other one rides in the # part too (#k=<key>&d=<room>.<key>~<room>.<key>), so the page's own address
+// opens all of them and still never sends a key to a server. One plain state object, pure decisions; app.js acts.
+import { FRESH_MS, decrypt, encrypt, parseShare, validKey, validRoom } from './live-logic.js';
+
+export const DEVICES_MAX = 8;
+export const NAME_MAX = 40;
+export const VIEW_PATH = '/btgnss/';
+
+/** One phone on the page. */
+export function deviceState(room, key) {
+  return { id: room, room, key, name: '', view: null, at: null, stopped: false, sig: null, serverLive: null, error: null, received: 0 };
+}
+export function viewerState() { return { devices: [], selected: null }; }
+
+/** The phones an address names: the one in ?view= and #k=, then the #d= list. Bad entries are skipped. */
+export function devicesFromHref(href) {
+  const out = [];
+  const first = parseShare(href);
+  if (first) out.push(first);
+  let u;
+  try { u = new URL(href); } catch { return out; }
+  const d = new URLSearchParams(u.hash.replace(/^#/, '')).get('d');
+  if (d) for (const part of d.split('~')) {
+    const [room, key] = part.split('.');
+    if (validRoom(room) && validKey(key) && !out.some((x) => x.room === room) && out.length < DEVICES_MAX) out.push({ room, key });
+  }
+  return out;
+}
+
+/** The page's address for these phones (the first in ?view= and #k=, the rest in #d=). */
+export function hrefFor(origin, devices) {
+  if (!devices.length) return `${origin}${VIEW_PATH}`;
+  const [a, ...rest] = devices;
+  const d = rest.length ? `&d=${rest.map((x) => `${x.room}.${x.key}`).join('~')}` : '';
+  return `${origin}${VIEW_PATH}?view=${a.room}#k=${a.key}${d}`;
+}
+
+/** Add the phone of a pasted share link: { ok, id } or { ok: false, why: 'bad' | 'already' | 'full' }. */
+export function addDevice(vs, href) {
+  const s = parseShare(typeof href === 'string' ? href.trim() : '');
+  if (!s) return { ok: false, why: 'bad' };
+  if (vs.devices.some((d) => d.room === s.room)) return { ok: false, why: 'already', id: s.room };
+  if (vs.devices.length >= DEVICES_MAX) return { ok: false, why: 'full' };
+  vs.devices.push(deviceState(s.room, s.key));
+  if (vs.selected === null) vs.selected = s.room;
+  return { ok: true, id: s.room };
+}
+export function removeDevice(vs, id) {
+  const i = vs.devices.findIndex((d) => d.id === id);
+  if (i < 0) return false;
+  vs.devices.splice(i, 1);
+  if (vs.selected === id) vs.selected = vs.devices.length ? vs.devices[0].id : null;
+  return true;
+}
+export function selectDevice(vs, id) { if (vs.devices.some((d) => d.id === id)) vs.selected = id; return vs.selected; }
+export const deviceOf = (vs, id) => vs.devices.find((d) => d.id === id) || null;
+
+const cleanName = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX) : '');
+
+/** One opened envelope from the phone's room. agoMs: the relay's age of a retained message, null for a live one.
+ *  Returns what it was: 'view' | 'stopped' | 'hello' | 'ignored'. */
+export function takeEnvelope(dev, env, now, agoMs = null) {
+  if (!env || typeof env !== 'object' || typeof env.k !== 'string') return 'ignored';
+  const at = now - (typeof agoMs === 'number' && agoMs > 0 ? agoMs : 0);
+  if (env.k === 'hello') {
+    const n = cleanName(env.v && env.v.channel);
+    if (n) dev.name = n;
+    return 'hello';
+  }
+  if (env.k !== 'gnss') return 'ignored';                       // a BatRay room's kinds (data, packs...) are not a phone's
+  if (dev.at !== null && at < dev.at) return 'ignored';         // an older retained copy after a newer live one
+  const n = cleanName(env.p && env.p.name);
+  if (n) dev.name = n;
+  if (env.v === null) { dev.stopped = true; dev.view = null; dev.at = at; dev.received++; return 'stopped'; }
+  if (!env.v || typeof env.v !== 'object' || env.v.view_v !== 1) return 'ignored';
+  dev.view = env.v; dev.stopped = false; dev.at = at; dev.received++;
+  return 'view';
+}
+
+/** A view state is this moment's for FRESH_MS (live-logic.js: the phone sends at least every 10 s). */
+export function deviceFresh(dev, now, freshMs = FRESH_MS) { return dev.at !== null && !dev.stopped && now - dev.at < freshMs; }
+
+/** The line for a phone: [kind, ageS]: kind = waiting | live | old | stopped | nokey. */
+export function deviceStatus(dev, now) {
+  if (dev.error === 'decrypt') return ['nokey', null];
+  if (dev.stopped) return ['stopped', dev.at === null ? null : Math.max(0, Math.round((now - dev.at) / 1000))];
+  if (dev.view === null) return ['waiting', null];
+  const age = Math.max(0, Math.round((now - dev.at) / 1000));
+  return [deviceFresh(dev, now) ? 'live' : 'old', age];
+}
+const STATUS_TEXT = { waiting: 'Waiting for the phone', live: 'Live', old: 'Last seen {s} s ago', stopped: 'Sharing stopped', nokey: 'Cannot read: the link\'s key does not match' };
+/** English status words (the page shows English; the app's words are in view-text.js). */
+export function statusText(kind, ageS) {
+  const t = STATUS_TEXT[kind] || STATUS_TEXT.waiting;
+  if (kind === 'old' && typeof ageS === 'number' && ageS >= 3600) return `Last seen ${Math.floor(ageS / 3600)} h ${Math.floor((ageS % 3600) / 60)} min ago`;
+  if (kind === 'old' && typeof ageS === 'number' && ageS >= 120) return `Last seen ${Math.floor(ageS / 60)} min ago`;
+  return t.replace('{s}', String(ageS));
+}
+
+/** A phone's map point from its view state (pos.marker = [lat, lon], the marker the phone's map shows). */
+export function pointOf(dev, now) {
+  const m = dev.view && dev.view.pos && Array.isArray(dev.view.pos.marker) ? dev.view.pos.marker : null;
+  if (!m || !Number.isFinite(m[0]) || !Number.isFinite(m[1]) || Math.abs(m[0]) > 90 || Math.abs(m[1]) > 180) return null;
+  return { id: dev.id, name: dev.name || 'Phone', lat: m[0], lon: m[1], live: deviceFresh(dev, now) && dev.view.position_live === true };
+}
+export function mapPoints(vs, now) { return vs.devices.map((d) => pointOf(d, now)).filter(Boolean); }
+
+/** The box around every point, for the first view of the map; null with none. A single point gets a small box. */
+export function boundsOf(points) {
+  if (!points.length) return null;
+  let w = 180, s = 90, e = -180, n = -90;
+  for (const p of points) { w = Math.min(w, p.lon); e = Math.max(e, p.lon); s = Math.min(s, p.lat); n = Math.max(n, p.lat); }
+  const pad = 0.002;
+  return [[w - pad, s - pad], [e + pad, n + pad]];
+}
+
+/** The tabs: one per phone with its name (or a numbered default), the selected one marked. */
+export function tabModel(vs, now) {
+  return vs.devices.map((d, i) => ({ id: d.id, label: d.name || `Phone ${i + 1}`, selected: d.id === vs.selected, kind: deviceStatus(d, now)[0] }));
+}
+
+// ---- the socket's base64 (btoa / atob) around live-logic.js's encrypt / decrypt ----
+export function unb64(s) {
+  if (typeof s !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(s) || s.length % 4 !== 0) throw new Error('bad base64');
+  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+}
+export function b64(bytes) { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
+/** The envelope in a socket message's b, or a throw (wrong key, cut, changed). */
+export async function openB64(key, s) { return decrypt(key, unb64(s)); }
+/** For tests and the fake publisher: seal an envelope as the phone does. */
+export async function sealB64(key, env) { return b64(await encrypt(key, env)); }

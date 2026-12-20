@@ -101,7 +101,7 @@ localhost server) and the share sender.
   reports itself as vivo I2405, Android 17: cold start 861 ms, 60 fps, no jank, no blank frames). 2 engine move: done.
   3 view state in Rust: done (Dart-recorded vectors). 4 Java shell + web panels: started (beta screen "New screen
   (beta)": status, glance, position, sky, bars, map, Connect / Disconnect; settings and the other pages to do).
-  5 NTRIP one-loop reader: done. 6 sharing (relay in the private site repo): not started. 7 offline maps: built
+  5 NTRIP one-loop reader: done. 6 sharing: built on branch wp-share, not yet reviewed (engine `share`, Java `share_sender`, the web screen's Share page, the viewer `public/btgnss/`; the relay unchanged, in the private site repo). 7 offline maps: built
   (engine `pmtiles`, Java `offline_map` / `offline_tiles`, the web screen's "Offline maps"), review rounds running;
   no built-in source until the Protomaps terms are checked; MBTiles to do. 8 delete Flutter: only after the panels
   reach parity.
@@ -521,7 +521,7 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
 
 **Rust engine** (`clearevo_online_tools` repo, `rust/engine`, crate `clearevo_engine`, since batray_merge phase 2, 2026-12-19): every parser (NMEA 0183, UBX, Qstarz, RaceBox; `parser::feed_and_parse` over a `State` the caller owns), its tests and goldens; `#![forbid(unsafe_code)]`, no JNI, no wasm-bindgen; the JK BMS decoder is its `jkbms` feature. Parser changes and the `review_*` / `*_tests.rs` files named in the rounds below live there now.
 
-- `#![forbid(unsafe_code)]`; features `gnss` (default), `jkbms`, `vectors`; no IO or threads; new modules (`view`,
+- `#![forbid(unsafe_code)]`; features `gnss` (default), `jkbms`, `vectors`, `share` (phase 6: BatRay's share format - AES-128-GCM via RustCrypto `aes-gcm`, base64url keys, envelopes, links `https://www.clearevo.com/btgnss/?view=<room>#k=<key>`; IVs and keys from the caller; vectors both ways with live-logic.js in `fixtures/share/`, `SHARE_WRITE=1` rewrites them); no IO or threads; new modules (`view`,
   `pmtiles`) take time from the caller; the moved parser still stamps arrival with the wall clock
   (`utils::get_current_time_millis`, e.g. `rmc_prev_at_ms`): do not add another clock read. Test: `cd rust/engine && cargo test --release --features gnss`, and once without
   `--release` for overflow checks. New code is rustfmt-formatted per file (`rustfmt --edition 2021 src/<file>.rs`;

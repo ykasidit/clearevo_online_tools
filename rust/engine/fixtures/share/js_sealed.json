@@ -1,0 +1,55 @@
+[
+  {
+    "key": "AAAAAAAAAAAAAAAAAAAAAA",
+    "b": "vRfdwFko15FPM9CozYq8HHP2bl08EcqGeOGtRz2SFrkgrKMbXS+y9JA8yZoVj0YpVkt8aixxyT2xnEqF1a32yeK7DiHfyrn8ebSXeR1ov8FMLRC7UbRU+qsDzFydqlS3+7OH83fd+X6YtY2q7AhmTbbeGCVKdj1DPMtr++6QbzDA2KjPmxOgIzy/NF53gyAp",
+    "env": {
+      "k": "gnss",
+      "p": {
+        "id": "gnss",
+        "name": "JS phone"
+      },
+      "v": {
+        "v": 1,
+        "fix": {
+          "lat": -33.8688,
+          "lon": 151.2093
+        }
+      },
+      "t": 1766000000001
+    }
+  },
+  {
+    "key": "AAECAwQFBgcICQoLDA0ODw",
+    "b": "I2tO1teiW6ZlBUe2FJ1kAa37I2g/JmDAfxPbFcaSZoDvlwl8iAOwn91/4/Vgs+Unc3ml4sB9F7bFxYaxUQvxHao/c3WWr2BgLeOlcC/tjAw6M309kbCvG9wIb9fFmxnwmzcbkswlvDohsOAuCDG9s19wq7RnlN0wy0we",
+    "env": {
+      "k": "hello",
+      "p": {
+        "id": "*",
+        "name": "*"
+      },
+      "v": {
+        "channel": "ทดสอบ 車"
+      },
+      "t": 1766000000002
+    }
+  },
+  {
+    "key": "q83vEjRWeJCrze8SNFZ4kA",
+    "b": "eRwOa/KnITrYyqiOsgbbNRv0HccYaYZngHfMRP7OJ28muc/JqoxG0qOoNVLbugTGJvav0VTQO+UMYkhj0PfcjLftGZfc8RxcS6tO+3AO/Wp2qGxdAJI8B0sDnnQ4W+IsrxeugEVZGrkpSm7OaO4PkKVwzXFznRMhbg==",
+    "env": {
+      "k": "data",
+      "p": {
+        "id": "x",
+        "name": "BMS"
+      },
+      "v": {
+        "soc": 87,
+        "cells": [
+          3301,
+          3302
+        ]
+      },
+      "t": 1766000000003
+    }
+  }
+]

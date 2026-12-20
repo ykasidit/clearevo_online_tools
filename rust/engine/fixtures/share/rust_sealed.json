@@ -1,0 +1,565 @@
+[
+  {
+    "b": "AAAAAAAAAAAAAAAAeKqx7FqUxPyAW+CVU8LcQoy3w89rcXtEmY763bipr4FNZzMbbCP8tU7slNH8sd/C83yVLye+GU1LToyM+fOmwqb8C6eSlUgcVgtgT1mgufmA8RrDEfNShw==",
+    "env": {
+      "k": "gnss",
+      "p": {
+        "id": "gnss",
+        "name": "Phone"
+      },
+      "t": 1766000000000.0,
+      "v": {}
+    },
+    "iv": "AAAAAAAAAAAAAAAA",
+    "key": "AAAAAAAAAAAAAAAAAAAAAA"
+  },
+  {
+    "b": "AQEBAQEBAQEBAQEBEpSm3OfXHzsmIlOHSEK/SPTRNtMlriNs7V2D/qL7kK4CYO7NSCxXeEU95eZlkPwaaSZz4sLMdWuxAA+9vjTRtj6EInnBdWwpa2Qt2f7sXsDXYQbi2lNtpnaRLdwP6dqlznrZ5mN5ZoGL7Dx1qSXBUDM+2kh6CrQZEsN06Z+ei7UcWG7rH8ZigQC+2ve46TfiNpr7q6UsN29vhvuJASe5topeCpjHP2BtRLI=",
+    "env": {
+      "k": "gnss",
+      "p": {
+        "id": "gnss",
+        "name": "Car - ทดสอบ - 車"
+      },
+      "t": 1766000000000.0,
+      "v": {
+        "fix": {
+          "alt": -1.25,
+          "lat": 13.7563309,
+          "lon": 100.5017651
+        },
+        "v": 1
+      }
+    },
+    "iv": "AQEBAQEBAQEBAQEB",
+    "key": "AAECAwQFBgcICQoLDA0ODw"
+  },
+  {
+    "b": "q6urq6urq6urq6urOQVXNdbRV9QAYigNbSCX9H82gL4roPAisLta43e1V0NjIZQJULxvF+yRyiuxwmVyJlttDp4Ou8U9givVQWppfiHinMZGY12rPlwjYkWjUgvkA5FYHeMT0VQwe7RmGQV3cCTRZmXmCmfyxtxSls0kPprp2Czthj0SiN2xpbbPJrSH",
+    "env": {
+      "k": "hello",
+      "p": {
+        "id": "*",
+        "name": "*"
+      },
+      "t": 1766000000000.0,
+      "v": {
+        "channel": "Field truck",
+        "version": "2026.12.200"
+      }
+    },
+    "iv": "q6urq6urq6urq6ur",
+    "key": "_____________________w"
+  },
+  {
+    "b": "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",
+    "env": {
+      "k": "gnss",
+      "p": {
+        "id": "gnss",
+        "name": "Sky"
+      },
+      "t": 1766000000000.0,
+      "v": {
+        "sats": [
+          {
+            "az": 0,
+            "cn0": 30,
+            "el": 0,
+            "prn": 0,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 6,
+            "cn0": 31,
+            "el": 1,
+            "prn": 1,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 12,
+            "cn0": 32,
+            "el": 2,
+            "prn": 2,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 18,
+            "cn0": 33,
+            "el": 3,
+            "prn": 3,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 24,
+            "cn0": 34,
+            "el": 4,
+            "prn": 4,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 30,
+            "cn0": 35,
+            "el": 5,
+            "prn": 5,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 36,
+            "cn0": 36,
+            "el": 6,
+            "prn": 6,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 42,
+            "cn0": 37,
+            "el": 7,
+            "prn": 7,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 48,
+            "cn0": 38,
+            "el": 8,
+            "prn": 8,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 54,
+            "cn0": 39,
+            "el": 9,
+            "prn": 9,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 60,
+            "cn0": 40,
+            "el": 10,
+            "prn": 10,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 66,
+            "cn0": 41,
+            "el": 11,
+            "prn": 11,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 72,
+            "cn0": 42,
+            "el": 12,
+            "prn": 12,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 78,
+            "cn0": 43,
+            "el": 13,
+            "prn": 13,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 84,
+            "cn0": 44,
+            "el": 14,
+            "prn": 14,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 90,
+            "cn0": 45,
+            "el": 15,
+            "prn": 15,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 96,
+            "cn0": 46,
+            "el": 16,
+            "prn": 16,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 102,
+            "cn0": 47,
+            "el": 17,
+            "prn": 17,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 108,
+            "cn0": 48,
+            "el": 18,
+            "prn": 18,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 114,
+            "cn0": 49,
+            "el": 19,
+            "prn": 19,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 120,
+            "cn0": 30,
+            "el": 20,
+            "prn": 20,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 126,
+            "cn0": 31,
+            "el": 21,
+            "prn": 21,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 132,
+            "cn0": 32,
+            "el": 22,
+            "prn": 22,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 138,
+            "cn0": 33,
+            "el": 23,
+            "prn": 23,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 144,
+            "cn0": 34,
+            "el": 24,
+            "prn": 24,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 150,
+            "cn0": 35,
+            "el": 25,
+            "prn": 25,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 156,
+            "cn0": 36,
+            "el": 26,
+            "prn": 26,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 162,
+            "cn0": 37,
+            "el": 27,
+            "prn": 27,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 168,
+            "cn0": 38,
+            "el": 28,
+            "prn": 28,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 174,
+            "cn0": 39,
+            "el": 29,
+            "prn": 29,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 180,
+            "cn0": 40,
+            "el": 30,
+            "prn": 30,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 186,
+            "cn0": 41,
+            "el": 31,
+            "prn": 31,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 192,
+            "cn0": 42,
+            "el": 32,
+            "prn": 32,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 198,
+            "cn0": 43,
+            "el": 33,
+            "prn": 33,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 204,
+            "cn0": 44,
+            "el": 34,
+            "prn": 34,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 210,
+            "cn0": 45,
+            "el": 35,
+            "prn": 35,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 216,
+            "cn0": 46,
+            "el": 36,
+            "prn": 36,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 222,
+            "cn0": 47,
+            "el": 37,
+            "prn": 37,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 228,
+            "cn0": 48,
+            "el": 38,
+            "prn": 38,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 234,
+            "cn0": 49,
+            "el": 39,
+            "prn": 39,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 240,
+            "cn0": 30,
+            "el": 40,
+            "prn": 40,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 246,
+            "cn0": 31,
+            "el": 41,
+            "prn": 41,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 252,
+            "cn0": 32,
+            "el": 42,
+            "prn": 42,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 258,
+            "cn0": 33,
+            "el": 43,
+            "prn": 43,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 264,
+            "cn0": 34,
+            "el": 44,
+            "prn": 44,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 270,
+            "cn0": 35,
+            "el": 45,
+            "prn": 45,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 276,
+            "cn0": 36,
+            "el": 46,
+            "prn": 46,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 282,
+            "cn0": 37,
+            "el": 47,
+            "prn": 47,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 288,
+            "cn0": 38,
+            "el": 48,
+            "prn": 48,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 294,
+            "cn0": 39,
+            "el": 49,
+            "prn": 49,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 300,
+            "cn0": 40,
+            "el": 50,
+            "prn": 50,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 306,
+            "cn0": 41,
+            "el": 51,
+            "prn": 51,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 312,
+            "cn0": 42,
+            "el": 52,
+            "prn": 52,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 318,
+            "cn0": 43,
+            "el": 53,
+            "prn": 53,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 324,
+            "cn0": 44,
+            "el": 54,
+            "prn": 54,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 330,
+            "cn0": 45,
+            "el": 55,
+            "prn": 55,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 336,
+            "cn0": 46,
+            "el": 56,
+            "prn": 56,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 342,
+            "cn0": 47,
+            "el": 57,
+            "prn": 57,
+            "sys": "GP",
+            "used": false
+          },
+          {
+            "az": 348,
+            "cn0": 48,
+            "el": 58,
+            "prn": 58,
+            "sys": "GP",
+            "used": true
+          },
+          {
+            "az": 354,
+            "cn0": 49,
+            "el": 59,
+            "prn": 59,
+            "sys": "GP",
+            "used": false
+          }
+        ]
+      }
+    },
+    "iv": "WlpaWlpaWlpaWlpa",
+    "key": "q83vEjRWeJCrze8SNFZ4kA"
+  },
+  {
+    "b": "AgICAgICAgICAgICsslM5yoDDZwHtwpDcRx8ePcbVSMAt94FjSho8uUxNj80Y8tZKf1OR4b/gTGOINzGT8hIwSLf737AJNh/ygAjISTm5E6mBa+8CAdqGBKgxx4Bu2wqnBg9OCdAR10=",
+    "env": {
+      "k": "gnss",
+      "p": {
+        "id": "gnss",
+        "name": "Stopped"
+      },
+      "t": 1766000000000.0,
+      "v": null
+    },
+    "iv": "AgICAgICAgICAgIC",
+    "key": "AAECAwQFBgcICQoLDA0ODw"
+  }
+]
