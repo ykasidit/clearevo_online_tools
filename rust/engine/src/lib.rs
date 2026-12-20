@@ -29,6 +29,7 @@ mod pvt_fix;
 #[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod gsv_signals;
 pub mod view;
+pub mod pmtiles;
 #[cfg(any(test, feature = "vectors"))]
 pub mod view_replay;
 
@@ -204,6 +205,9 @@ mod review_log21_tests;
 #[cfg(test)]
 #[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod review_log22_tests;
+
+#[cfg(test)]
+mod pmtiles_tests;
 
 #[cfg(test)]
 mod view_tests;

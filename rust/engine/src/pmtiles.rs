@@ -1,0 +1,486 @@
+// PMTiles v3 (https://github.com/protomaps/PMTiles/blob/main/spec/v3/spec.md): read a file's header
+// and directories, plan the byte ranges a region needs, and lay out a smaller file of that region
+// (batray_merge phase 7, "Download for offline"; as `pmtiles extract`). Pure: the shell does every
+// read (HTTP range requests or a file) and every write; nothing here holds tile data, so a region of
+// hundreds of MB costs only its directory in memory. Internal compression: none or gzip.
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+
+pub const HEADER_LEN: usize = 127;
+/// The first read of a file: the header and, by the spec, the whole root directory.
+pub const FIRST_READ: usize = 16384;
+/// A region bigger than this many tiles is refused (a planet's z0-14 is over 350 million).
+pub const TILES_MAX: u64 = 2_000_000;
+/// Two wanted byte ranges closer than this are fetched as one (fewer requests, a little more data).
+pub const MERGE_GAP: u64 = 64 * 1024;
+/// A directory may not inflate past this (a damaged or hostile file).
+pub const DIR_MAX: usize = 64 * 1024 * 1024;
+
+pub const COMP_NONE: u8 = 1;
+pub const COMP_GZIP: u8 = 2;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Header {
+	pub root_offset: u64,
+	pub root_length: u64,
+	pub metadata_offset: u64,
+	pub metadata_length: u64,
+	pub leaf_offset: u64,
+	pub leaf_length: u64,
+	pub data_offset: u64,
+	pub data_length: u64,
+	pub addressed_tiles: u64,
+	pub tile_entries: u64,
+	pub tile_contents: u64,
+	pub clustered: bool,
+	pub internal_compression: u8,
+	pub tile_compression: u8,
+	pub tile_type: u8,
+	pub min_zoom: u8,
+	pub max_zoom: u8,
+	pub min_lon_e7: i32,
+	pub min_lat_e7: i32,
+	pub max_lon_e7: i32,
+	pub max_lat_e7: i32,
+	pub center_zoom: u8,
+	pub center_lon_e7: i32,
+	pub center_lat_e7: i32,
+}
+
+fn u64_at(b: &[u8], i: usize) -> u64 {
+	let mut a = [0u8; 8];
+	a.copy_from_slice(&b[i..i + 8]);
+	u64::from_le_bytes(a)
+}
+fn i32_at(b: &[u8], i: usize) -> i32 {
+	let mut a = [0u8; 4];
+	a.copy_from_slice(&b[i..i + 4]);
+	i32::from_le_bytes(a)
+}
+
+pub fn header_parse(b: &[u8]) -> Result<Header, String> {
+	if b.len() < HEADER_LEN {
+		return Err(format!("a header is {HEADER_LEN} bytes, got {}", b.len()));
+	}
+	if &b[0..7] != b"PMTiles" {
+		return Err("not a PMTiles file".into());
+	}
+	if b[7] != 3 {
+		return Err(format!("PMTiles version {} (only 3 is read)", b[7]));
+	}
+	Ok(Header {
+		root_offset: u64_at(b, 8),
+		root_length: u64_at(b, 16),
+		metadata_offset: u64_at(b, 24),
+		metadata_length: u64_at(b, 32),
+		leaf_offset: u64_at(b, 40),
+		leaf_length: u64_at(b, 48),
+		data_offset: u64_at(b, 56),
+		data_length: u64_at(b, 64),
+		addressed_tiles: u64_at(b, 72),
+		tile_entries: u64_at(b, 80),
+		tile_contents: u64_at(b, 88),
+		clustered: b[96] == 1,
+		internal_compression: b[97],
+		tile_compression: b[98],
+		tile_type: b[99],
+		min_zoom: b[100],
+		max_zoom: b[101],
+		min_lon_e7: i32_at(b, 102),
+		min_lat_e7: i32_at(b, 106),
+		max_lon_e7: i32_at(b, 110),
+		max_lat_e7: i32_at(b, 114),
+		center_zoom: b[118],
+		center_lon_e7: i32_at(b, 119),
+		center_lat_e7: i32_at(b, 123),
+	})
+}
+
+pub fn header_bytes(h: &Header) -> Vec<u8> {
+	let mut b = Vec::with_capacity(HEADER_LEN);
+	b.extend_from_slice(b"PMTiles");
+	b.push(3);
+	for v in [h.root_offset, h.root_length, h.metadata_offset, h.metadata_length, h.leaf_offset, h.leaf_length, h.data_offset, h.data_length, h.addressed_tiles, h.tile_entries, h.tile_contents] {
+		b.extend_from_slice(&v.to_le_bytes());
+	}
+	b.extend_from_slice(&[h.clustered as u8, h.internal_compression, h.tile_compression, h.tile_type, h.min_zoom, h.max_zoom]);
+	for v in [h.min_lon_e7, h.min_lat_e7, h.max_lon_e7, h.max_lat_e7] {
+		b.extend_from_slice(&v.to_le_bytes());
+	}
+	b.push(h.center_zoom);
+	b.extend_from_slice(&h.center_lon_e7.to_le_bytes());
+	b.extend_from_slice(&h.center_lat_e7.to_le_bytes());
+	debug_assert_eq!(b.len(), HEADER_LEN);
+	b
+}
+
+// ---------------------------------------------------------------- tile ids (Hilbert order)
+
+pub fn zxy_to_tileid(z: u8, x: u32, y: u32) -> Option<u64> {
+	if z > 31 || (x as u64) >= (1u64 << z) || (y as u64) >= (1u64 << z) {
+		return None;
+	}
+	let mut acc: u64 = ((1u64 << (2 * z as u32)) - 1) / 3;
+	let (mut x, mut y) = (x as u64, y as u64);
+	let mut s: u64 = if z == 0 { 0 } else { 1 << (z - 1) };
+	while s > 0 {
+		let rx = if x & s != 0 { 1 } else { 0 };
+		let ry = if y & s != 0 { 1 } else { 0 };
+		acc += s * s * ((3 * rx) ^ ry);
+		if ry == 0 {
+			if rx == 1 {
+				x = s - 1 - (x & (s - 1));
+				y = s - 1 - (y & (s - 1));
+			}
+			std::mem::swap(&mut x, &mut y);
+		}
+		x &= s - 1;
+		y &= s - 1;
+		s >>= 1;
+	}
+	Some(acc)
+}
+
+// ---------------------------------------------------------------- directories
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+	pub tile_id: u64,
+	/// Relative to the tile data (a tile) or to the leaf directories (run_length 0: a leaf).
+	pub offset: u64,
+	pub length: u32,
+	pub run_length: u32,
+}
+
+fn varint(b: &[u8], i: &mut usize) -> Result<u64, String> {
+	let mut v: u64 = 0;
+	for shift in (0..64).step_by(7) {
+		let Some(&c) = b.get(*i) else { return Err("directory ends inside a number".into()) };
+		*i += 1;
+		v |= ((c & 0x7f) as u64) << shift;
+		if c & 0x80 == 0 {
+			return Ok(v);
+		}
+	}
+	Err("a number longer than 64 bits".into())
+}
+
+fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+	while v >= 0x80 {
+		out.push((v as u8) | 0x80);
+		v >>= 7;
+	}
+	out.push(v as u8);
+}
+
+pub fn decompress(b: &[u8], comp: u8) -> Result<Vec<u8>, String> {
+	match comp {
+		COMP_NONE | 0 => Ok(b.to_vec()),
+		COMP_GZIP => {
+			let mut out = Vec::new();
+			flate2::read::GzDecoder::new(b).take(DIR_MAX as u64 + 1).read_to_end(&mut out).map_err(|e| format!("gzip: {e}"))?;
+			if out.len() > DIR_MAX {
+				return Err("a directory over 64 MB".into());
+			}
+			Ok(out)
+		}
+		c => Err(format!("compression {c} is not read (only none and gzip)")),
+	}
+}
+
+fn gzip(b: &[u8]) -> Vec<u8> {
+	let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+	e.write_all(b).expect("writes into memory");
+	e.finish().expect("writes into memory")
+}
+
+/// A directory from its stored bytes.
+pub fn dir_parse(stored: &[u8], comp: u8) -> Result<Vec<Entry>, String> {
+	let b = decompress(stored, comp)?;
+	let mut i = 0;
+	let n = varint(&b, &mut i)?;
+	if n > (b.len() as u64) {
+		return Err(format!("a directory of {n} entries in {} bytes", b.len()));
+	}
+	let n = n as usize;
+	let mut e = vec![Entry { tile_id: 0, offset: 0, length: 0, run_length: 0 }; n];
+	let mut last = 0u64;
+	for x in e.iter_mut() {
+		last = last.checked_add(varint(&b, &mut i)?).ok_or("tile ids past 64 bits")?;
+		x.tile_id = last;
+	}
+	for x in e.iter_mut() {
+		x.run_length = u32::try_from(varint(&b, &mut i)?).map_err(|_| "a run length past 32 bits")?;
+	}
+	for x in e.iter_mut() {
+		x.length = u32::try_from(varint(&b, &mut i)?).map_err(|_| "a length past 32 bits")?;
+	}
+	for k in 0..n {
+		let v = varint(&b, &mut i)?;
+		e[k].offset = if v == 0 && k > 0 {
+			e[k - 1].offset.checked_add(e[k - 1].length as u64).ok_or("offsets past 64 bits")?
+		} else {
+			v.checked_sub(1).ok_or("offset 0 in the first entry")?
+		};
+	}
+	Ok(e)
+}
+
+pub fn dir_bytes(e: &[Entry]) -> Vec<u8> {
+	let mut b = Vec::new();
+	put_varint(&mut b, e.len() as u64);
+	let mut last = 0;
+	for x in e {
+		put_varint(&mut b, x.tile_id - last);
+		last = x.tile_id;
+	}
+	for x in e {
+		put_varint(&mut b, x.run_length as u64);
+	}
+	for x in e {
+		put_varint(&mut b, x.length as u64);
+	}
+	for (k, x) in e.iter().enumerate() {
+		if k > 0 && x.offset == e[k - 1].offset + e[k - 1].length as u64 {
+			put_varint(&mut b, 0);
+		} else {
+			put_varint(&mut b, x.offset + 1);
+		}
+	}
+	b
+}
+
+/// The entry that holds `id`: a tile entry whose run covers it, or the leaf whose range can.
+pub fn find(e: &[Entry], id: u64) -> Option<Entry> {
+	let i = e.partition_point(|x| x.tile_id <= id);
+	if i == 0 {
+		return None;
+	}
+	let x = e[i - 1];
+	if x.run_length == 0 {
+		return Some(x); // a leaf: its directory says whether the tile is there
+	}
+	if id < x.tile_id + x.run_length as u64 {
+		Some(x)
+	} else {
+		None
+	}
+}
+
+// ---------------------------------------------------------------- the region
+
+/// Tile x / y of a position at zoom z (Web Mercator, as every tile source).
+pub fn tile_of(lon: f64, lat: f64, z: u8) -> (u32, u32) {
+	let n = (1u64 << z) as f64;
+	let lat = lat.clamp(-85.051_128_78, 85.051_128_78).to_radians();
+	let x = ((lon.clamp(-180.0, 180.0) + 180.0) / 360.0 * n).floor();
+	let y = ((1.0 - (lat.tan() + 1.0 / lat.cos()).ln() / std::f64::consts::PI) / 2.0 * n).floor();
+	let max = n - 1.0;
+	(x.clamp(0.0, max) as u32, y.clamp(0.0, max) as u32)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Region {
+	pub min_lon: f64,
+	pub min_lat: f64,
+	pub max_lon: f64,
+	pub max_lat: f64,
+	pub min_zoom: u8,
+	pub max_zoom: u8,
+}
+
+/// How many tiles the region asks for, or why it is refused.
+pub fn region_tiles(r: &Region) -> Result<u64, String> {
+	if !(r.min_lon.is_finite() && r.min_lat.is_finite() && r.max_lon.is_finite() && r.max_lat.is_finite()) {
+		return Err("the area is not a number".into());
+	}
+	if r.min_lon >= r.max_lon || r.min_lat >= r.max_lat {
+		return Err("the area is empty".into());
+	}
+	if r.min_zoom > r.max_zoom || r.max_zoom > 24 {
+		return Err("zoom levels 0 to 24, the first not above the last".into());
+	}
+	let mut n: u64 = 0;
+	for z in r.min_zoom..=r.max_zoom {
+		let (x0, y1) = tile_of(r.min_lon, r.min_lat, z);
+		let (x1, y0) = tile_of(r.max_lon, r.max_lat, z);
+		n = n.saturating_add((x1 - x0 + 1) as u64 * (y1 - y0 + 1) as u64);
+		if n > TILES_MAX {
+			return Err(format!("more than {TILES_MAX} tiles: a smaller area or fewer zoom levels"));
+		}
+	}
+	Ok(n)
+}
+
+/// The tile ids of a region, ascending.
+pub fn region_ids(r: &Region) -> Result<Vec<u64>, String> {
+	region_tiles(r)?;
+	let mut ids = Vec::new();
+	for z in r.min_zoom..=r.max_zoom {
+		let (x0, y1) = tile_of(r.min_lon, r.min_lat, z);
+		let (x1, y0) = tile_of(r.max_lon, r.max_lat, z);
+		for x in x0..=x1 {
+			for y in y0..=y1 {
+				if let Some(id) = zxy_to_tileid(z, x, y) {
+					ids.push(id);
+				}
+			}
+		}
+	}
+	ids.sort_unstable();
+	Ok(ids)
+}
+
+/// The leaf directories (absolute file ranges) the wanted ids fall in, ascending, each once.
+pub fn leaves_needed(h: &Header, dir: &[Entry], ids: &[u64]) -> Vec<(u64, u64)> {
+	let mut out: Vec<(u64, u64)> = Vec::new();
+	for &id in ids {
+		if let Some(e) = find(dir, id) {
+			if e.run_length == 0 {
+				let r = (h.leaf_offset + e.offset, e.length as u64);
+				if out.last() != Some(&r) && !out.contains(&r) {
+					out.push(r);
+				}
+			}
+		}
+	}
+	out.sort_unstable();
+	out
+}
+
+/// One tile of the region: its id and where its bytes are in the source (absolute).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Want {
+	pub tile_id: u64,
+	pub src_offset: u64,
+	pub length: u32,
+}
+
+/// The region's tiles found in the directories (`leaves`: each leaf's absolute offset and its
+/// entries; a leaf may hold leaves again, they are followed when given). Tiles the file lacks are
+/// left out (holes).
+pub fn resolve(h: &Header, root: &[Entry], leaves: &BTreeMap<u64, Vec<Entry>>, ids: &[u64]) -> Vec<Want> {
+	let mut out = Vec::new();
+	for &id in ids {
+		let mut dir = root;
+		for _depth in 0..4 {
+			match find(dir, id) {
+				Some(e) if e.run_length == 0 => match leaves.get(&(h.leaf_offset + e.offset)) {
+					Some(l) => dir = l,
+					None => break,
+				},
+				Some(e) => {
+					out.push(Want { tile_id: id, src_offset: h.data_offset + e.offset, length: e.length });
+					break;
+				}
+				None => break,
+			}
+		}
+	}
+	out
+}
+
+/// The byte ranges to fetch for the tiles' data: each source blob once, near ones merged.
+pub fn fetch_ranges(want: &[Want]) -> Vec<(u64, u64)> {
+	let mut blobs: Vec<(u64, u64)> = want.iter().map(|w| (w.src_offset, w.length as u64)).collect();
+	blobs.sort_unstable();
+	blobs.dedup();
+	let mut out: Vec<(u64, u64)> = Vec::new();
+	for (o, l) in blobs {
+		if let Some(last) = out.last_mut() {
+			let end = last.0 + last.1;
+			if o <= end + MERGE_GAP {
+				last.1 = (o + l).max(end) - last.0;
+				continue;
+			}
+		}
+		out.push((o, l));
+	}
+	out
+}
+
+/// The new file: `head` (header, root directory, metadata, leaf directories) then the source blobs
+/// in `data`, each once, in this order (the shell copies them from its fetched ranges).
+#[derive(Debug)]
+pub struct Layout {
+	pub head: Vec<u8>,
+	pub data: Vec<(u64, u32)>,
+	pub tiles: u64,
+}
+
+/// Entries per leaf directory when the root does not hold them all.
+pub const LEAF_ENTRIES: usize = 4096;
+
+pub fn layout(src: &Header, metadata_stored: &[u8], want: &[Want], r: &Region) -> Result<Layout, String> {
+	if src.internal_compression != COMP_GZIP && src.internal_compression != COMP_NONE {
+		return Err(format!("compression {} is not written", src.internal_compression));
+	}
+	let mut w: Vec<Want> = want.to_vec();
+	w.sort_by_key(|x| x.tile_id);
+	w.dedup_by_key(|x| x.tile_id);
+	// one copy of each source blob, in tile order (clustered)
+	let mut new_off: BTreeMap<(u64, u32), u64> = BTreeMap::new();
+	let mut data: Vec<(u64, u32)> = Vec::new();
+	let mut next: u64 = 0;
+	let mut entries: Vec<Entry> = Vec::new();
+	for x in &w {
+		let key = (x.src_offset, x.length);
+		let off = *new_off.entry(key).or_insert_with(|| {
+			let o = next;
+			data.push(key);
+			next += x.length as u64;
+			o
+		});
+		if let Some(last) = entries.last_mut() {
+			if last.offset == off && last.length == x.length && last.tile_id + last.run_length as u64 == x.tile_id && last.run_length < u32::MAX {
+				last.run_length += 1;
+				continue;
+			}
+		}
+		entries.push(Entry { tile_id: x.tile_id, offset: off, length: x.length, run_length: 1 });
+	}
+	let comp = src.internal_compression;
+	let pack = |b: Vec<u8>| if comp == COMP_GZIP { gzip(&b) } else { b };
+	let mut root = pack(dir_bytes(&entries));
+	let mut leaf_blob = Vec::new();
+	if HEADER_LEN + root.len() > FIRST_READ {
+		let mut leaf_entries = Vec::new();
+		for chunk in entries.chunks(LEAF_ENTRIES) {
+			let b = pack(dir_bytes(chunk));
+			leaf_entries.push(Entry { tile_id: chunk[0].tile_id, offset: leaf_blob.len() as u64, length: b.len() as u32, run_length: 0 });
+			leaf_blob.extend_from_slice(&b);
+		}
+		root = pack(dir_bytes(&leaf_entries));
+		if HEADER_LEN + root.len() > FIRST_READ {
+			return Err("the region's directory does not fit one level of leaves".into());
+		}
+	}
+	let e7 = |v: f64| (v * 1e7).round() as i32;
+	let mut h = src.clone();
+	h.root_offset = HEADER_LEN as u64;
+	h.root_length = root.len() as u64;
+	h.metadata_offset = h.root_offset + h.root_length;
+	h.metadata_length = metadata_stored.len() as u64;
+	h.leaf_offset = h.metadata_offset + h.metadata_length;
+	h.leaf_length = leaf_blob.len() as u64;
+	h.data_offset = h.leaf_offset + h.leaf_length;
+	h.data_length = next;
+	h.addressed_tiles = w.len() as u64;
+	h.tile_entries = entries.len() as u64;
+	h.tile_contents = data.len() as u64;
+	h.clustered = true;
+	h.min_zoom = r.min_zoom.max(src.min_zoom);
+	h.max_zoom = r.max_zoom.min(src.max_zoom);
+	h.min_lon_e7 = e7(r.min_lon).max(src.min_lon_e7);
+	h.min_lat_e7 = e7(r.min_lat).max(src.min_lat_e7);
+	h.max_lon_e7 = e7(r.max_lon).min(src.max_lon_e7);
+	h.max_lat_e7 = e7(r.max_lat).min(src.max_lat_e7);
+	h.center_zoom = h.min_zoom.max(src.center_zoom.min(h.max_zoom));
+	h.center_lon_e7 = ((h.min_lon_e7 as i64 + h.max_lon_e7 as i64) / 2) as i32;
+	h.center_lat_e7 = ((h.min_lat_e7 as i64 + h.max_lat_e7 as i64) / 2) as i32;
+	let mut head = header_bytes(&h);
+	head.extend_from_slice(&root);
+	head.extend_from_slice(metadata_stored);
+	head.extend_from_slice(&leaf_blob);
+	Ok(Layout { head, data, tiles: w.len() as u64 })
+}
