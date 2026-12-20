@@ -21,7 +21,7 @@
 import { session, connect, H, sleep } from './sonnet_d3_r7_lib.mjs';
 
 const c = await connect();
-await session(1440, 900, false, { c, delay: 60, wait: 'building' });
+await session(1440, 900, false, { c, delay: 200, wait: 'building' });   // 40 slices: about 8 s, so the loss lands mid-build under load too
 await c.evalJs(`window.__ext = ${H}.v3.vs.gl.getExtension('WEBGL_lose_context'); window.__ext.loseContext(); 1`);
 await sleep(500);
 const S = `(() => { const m = document.getElementById('vMsg'); return { lost: ${H}.v3.vs.lost, msg: m.hidden ? null : document.getElementById('vMsgTxt').textContent, done: ${H}.v3.done, n: ${H}.v3.plan.length }; })()`;
