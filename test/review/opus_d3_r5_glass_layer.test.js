@@ -61,6 +61,7 @@ test('See-through: a tap where the bone shows through the faint skin goes to the
   const p = pickPoint(buf.vol, grid.dims, M, 0, 0, {
     kind: 'glass', level: g.levels[0], level2: g.levels[1], persp: 0, step: (grid.voxel / grid.radius) * 0.7,
     cut: false, slice: null, a3: 1, plane: null, faceLevel: 0,
+    alphas: g.alphas.map((a) => glassAlpha(a, 0.5)),   // (round 5 fix: the page passes each layer's opacity as drawn)
   });
   assert.ok(p, 'the ray meets the scan');
   const z = texToPatient(grid, p)[2];

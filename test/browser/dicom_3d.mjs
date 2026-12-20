@@ -238,8 +238,8 @@ const pl = await evalJs(`(() => { const a = document.getElementById('vol3d').get
 check('phone: 3D below the slice view, full width, both at least 180 px tall, no sideways scroll', pl.a[0] >= pl.b[0] - 1 && pl.a[2] >= 490 && pl.a[1] >= 180 && pl.b[1] >= 180 && pl.doc <= 500, JSON.stringify(pl));
 const ctl = await evalJs(`(() => { const c = document.getElementById('vCtl'), r = c.getBoundingClientRect(); const fits = [...c.querySelectorAll(':scope > *')].every((e) => { const b = e.getBoundingClientRect(); return b.right <= r.right + 1 && b.left >= r.left - 1; }); return { fits, scrolls: getComputedStyle(c).overflowX === 'auto' && c.scrollWidth > c.clientWidth, page: document.documentElement.scrollWidth }; })()`);
 check('phone: the 3D controls fit the width, or (a short panel) scroll in their own row - never the page', (ctl.fits || ctl.scrolls) && ctl.page <= 500, JSON.stringify(ctl));
-const pad = await evalJs(`(() => { const p = document.getElementById('vPad').getBoundingClientRect(), v = document.getElementById('vol3d').getBoundingClientRect(), c = document.getElementById('vCtl').getBoundingClientRect(); return { inPanel: p.left >= v.left && p.right <= v.right && p.top >= v.top, aboveCtl: p.bottom <= c.top + 1, shown: p.width > 0 }; })()`);
-check('phone: the move pad sits inside the 3D panel, above its controls', pad.shown && pad.inPanel && pad.aboveCtl, JSON.stringify(pad));
+const pad = await evalJs(`(() => { const p = document.getElementById('vPad').getBoundingClientRect(), v = document.getElementById('vol3d').getBoundingClientRect(), c = document.getElementById('vCtl').getBoundingClientRect(); return { inPanel: p.left >= v.left && p.right <= v.right && p.top >= v.top && p.bottom <= v.bottom + 1, clear: p.bottom <= c.top + 1 || p.top >= c.bottom - 1, shown: p.width > 0 }; })()`);
+check('phone: the move pad sits inside the 3D panel, clear of its controls', pad.shown && pad.inPanel && pad.clear, JSON.stringify(pad));
 
 check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 console.log(`${results.filter((r) => r.ok).length}/${results.length} passed`);

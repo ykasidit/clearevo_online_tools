@@ -1027,6 +1027,11 @@ function v3Draw() {
 }
 const V3_COLOR = { skin: [0.93, 0.78, 0.68], bone: [0.96, 0.94, 0.86], surface: [0.86, 0.83, 0.80] };
 const KIND = { surface: 0, mip: 1, xray: 2, glass: 3 };
+// the projections' window over the stored range: the slice view's (a bitmap frame has none)
+function v3Win(r) {
+  const lo = frame && !frame.bitmap ? toNorm(wc - ww / 2, r) : 0, hi = frame && !frame.bitmap ? toNorm(wc + ww / 2, r) : 1;
+  return [lo, Math.max(hi, lo + 1e-3)];
+}
 // the view the picture and the tap share
 function v3Ray(w, h) {
   if (!v3.cam) v3.cam = camDefault(v3.grid, DEFAULT_VIEW);
@@ -1060,7 +1065,7 @@ function v3Paint() {
   volFit(v3.vs, w, h, dpr, (navigator.deviceMemory || 4) <= 4 ? 420000 : 900000);
   const l = v3.looks[v3.look], g = v3.grid, r = v3.range || storeRange(true);
   const pl = v3Plane(), ray = v3Ray(w, h), lv = v3Levels(l), sm = v3SliceLayer(pl);
-  const lo = frame && !frame.bitmap ? toNorm(wc - ww / 2, r) : 0, hi = frame && !frame.bitmap ? toNorm(wc + ww / 2, r) : 1;
+  const [lo, hi] = v3Win(r);
   const ga = l.kind === 'glass' ? v3.glass.alphas.map((a) => glassAlpha(a, v3.level)) : [0, 0];
   volDraw(v3.vs, {
     A: ray.A, half: ray.half, persp: ray.persp, kind: KIND[l.kind], level: lv.level,
@@ -1069,16 +1074,18 @@ function v3Paint() {
     face: v3.isCT ? toNorm(-500, r) : Math.max(8, v3.otsuT * 0.6) / 255,
     step: (g.voxel / g.radius) * (v3.dragging || v3.job ? 1.6 : 0.7),   // coarser while it moves or builds (a phone's GPU)
     color: l.kind === 'glass' ? (v3.isCT ? V3_COLOR.skin : V3_COLOR.surface) : V3_COLOR[l.key] || V3_COLOR.surface,
-    win: [lo, Math.max(hi, lo + 1e-3)], air: toNorm(-1000, r), mmPerUnit: g.radius, huSpan: r.hi - r.lo,
+    win: [lo, hi], air: toNorm(-1000, r), mmPerUnit: g.radius, huSpan: r.hi - r.lo,
   });
   // orientation letters on a ring inside the panel
-  const R = Math.min(w, h) / 2 - 16;
+  // the letters' ring: below the control row when a short panel puts it on top
+  const top = v3Panel().classList.contains('tight') ? $('vCtl').offsetHeight : 0;
+  const R = Math.min(w, h - top) / 2 - 16, cy = top + (h - top) / 2;
   const ref = v3.stacks.get(v3.ref);
   const inside = camInside(g, v3.cam);
   $('vWhere').textContent = inside ? T.v3InsideNow : '';
   $('vAxes').replaceChildren(...(ref && ref.oriented ? axisLabels({ yaw: v3.cam.yaw, pitch: v3.cam.pitch, zoom: 1 }) : []).filter((a) => a.show).map((a) => {
     const sp = document.createElement('span'); sp.textContent = a.t; sp.className = a.front ? '' : 'back';
-    sp.style.left = `${w / 2 + a.x * R}px`; sp.style.top = `${h / 2 - a.y * R}px`;
+    sp.style.left = `${w / 2 + a.x * R}px`; sp.style.top = `${cy - a.y * R}px`;
     return sp;
   }));
 }
@@ -1209,13 +1216,19 @@ async function v3Tap(cx, cy) {
   const p = pickPoint(v3.buf.vol, v3.grid.dims, ray.A, sx, sy, {
     kind: l.kind, level: lv.level, level2: lv.level2, persp: ray.persp, step: (v3.grid.voxel / v3.grid.radius) * 0.7,
     cut: v3.cut && !!pl && l.kind === 'surface', slice: sm && pl ? { plane: pl, map: sm, alpha: v3.opS } : null, a3: v3.op3,
+    // what the picture draws, so the tap goes to the layer that shows most there
+    alphas: l.kind === 'glass' ? v3.glass.alphas.map((a) => glassAlpha(a, v3.level)) : null,
+    win: v3Win(v3.range || storeRange(true)), air: toNorm(-1000, v3.range || storeRange(true)), mmPerUnit: v3.grid.radius,
+    huSpan: (v3.range || storeRange(true)).hi - (v3.range || storeRange(true)).lo,
     plane: pl, faceLevel: v3.isCT ? toNorm(-500, v3.range) : Math.max(8, v3.otsuT * 0.6) / 255,
   });
   if (!p) return;
   // only the series in this volume: a tap must never jump into another scan that happens to share coordinates
   const k = seriesIndex(cur);
   const stacks = series.map((_, j) => (v3.set.includes(j) ? v3.stacks.get(j) || null : null));
-  const pick = slicePick(stacks, v3.set.includes(k) ? k : v3.ref, texToPatient(v3.grid, p));
+  // the build's chosen slices per series: a point is in a series where the build gave it ground
+  const chosen = series.map((_, j) => { const m = v3.set.indexOf(j); return m >= 0 ? v3.chosen[m] || null : null; });
+  const pick = slicePick(stacks, v3.set.includes(k) ? k : v3.ref, texToPatient(v3.grid, p), chosen, v3.grid.voxel / 2);
   if (!pick) return;
   if (series[pick.s] !== cur) {
     await selectSeries(series[pick.s]);
@@ -1259,13 +1272,29 @@ function v3OpSet(which, v) {
 }
 $('v3On').onchange = () => v3OpSet('3d', /** @type {HTMLInputElement} */ ($('v3On')).checked ? v3.op3Last || 1 : 0);
 $('vSlOn').onchange = () => v3OpSet('slice', /** @type {HTMLInputElement} */ ($('vSlOn')).checked ? v3.opSLast || 1 : 0);
-$('vOp3').oninput = () => v3OpSet('3d', +$('vOp3').value / 100);
-$('vOpS').oninput = () => v3OpSet('slice', +$('vOpS').value / 100);
-// the value a tick brings back: where the slider was let go, if it was visibly on (a drag down to 0 keeps the one before)
-$('vOp3').onchange = () => { if (v3.op3 >= 0.05) v3.op3Last = v3.op3; };
-$('vOpS').onchange = () => { if (v3.opS >= 0.05) v3.opSLast = v3.opS; };
+// the value a tick brings back: what the slider held when this use of it began (a press, or the keyboard's focus), if
+// that was visibly on - a mouse drag and a keyboard walk down to 0 both pass small values on the way; where it is
+// left visibly on, that value
+const v3OpStart = { '3d': 1, slice: 1 };
+function v3OpKeep(which) {
+  const v = which === '3d' ? v3.op3 : v3.opS;
+  if (v >= 0.05) { if (which === '3d') v3.op3Last = v; else v3.opSLast = v; }
+  v3OpStart[which] = v;
+}
+for (const [id, which] of [['vOp3', '3d'], ['vOpS', 'slice']]) {
+  const el = $(id);
+  el.addEventListener('pointerdown', () => { v3OpStart[which] = which === '3d' ? v3.op3 : v3.opS; });
+  el.addEventListener('focus', () => { v3OpStart[which] = which === '3d' ? v3.op3 : v3.opS; });
+  el.addEventListener('input', () => {
+    v3OpSet(which, +el.value / 100);
+    if (+el.value === 0 && v3OpStart[which] >= 0.05) { if (which === '3d') v3.op3Last = v3OpStart[which]; else v3.opSLast = v3OpStart[which]; }
+  });
+  el.addEventListener('pointerup', () => v3OpKeep(which));
+  el.addEventListener('blur', () => v3OpKeep(which));
+}
 $('vSave').onclick = () => {
-  if (!v3.grid || !v3.done || v3Panel().hidden) { toast(T.v3NothingYet); return; }   // never an empty picture
+  // never an empty picture: nothing built yet, or both layers off
+  if (!v3.grid || !v3.done || v3Panel().hidden || (!(v3.op3 > 0) && !(v3.opS > 0 && v3SliceLayer(v3Plane())))) { toast(T.v3NothingYet); return; }
   v3Paint();
   const a = document.createElement('a'); a.href = $('vcv').toDataURL('image/png');
   a.download = `${defaultPngName().replace(/\.png$/i, '')}_3d.png`; a.click();
@@ -1316,8 +1345,11 @@ function v3Lang() {
 }
 const v3Fit = new ResizeObserver(() => {
   // a short panel (phone sideways, A+ zoom) keeps its picture: the controls go to one scrolling row, the hint goes
-  v3Panel().classList.toggle('tight', v3Panel().clientHeight < 330);
-  $('vPad').style.bottom = `${$('vCtl').offsetHeight + 8}px`;   // the pad sits just above the controls
+  // a short panel (a phone, sideways or not) has its controls on top, where they stay in sight above the fold
+  const tight = v3Panel().clientHeight < 330;
+  v3Panel().classList.toggle('tight', tight);
+  v3Panel().style.setProperty('--ctlh', `${tight ? $('vCtl').offsetHeight : 0}px`);
+  $('vPad').style.bottom = tight ? '8px' : `${$('vCtl').offsetHeight + 8}px`;   // the pad keeps clear of the controls
   v3Draw();
 });
 v3Fit.observe(v3Panel()); v3Fit.observe($('vCtl'));

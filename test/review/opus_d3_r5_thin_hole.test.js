@@ -58,7 +58,8 @@ test('a tap where the thinned current series is drawn stays on that series, besi
   const P = [15, 15, 60.45];
   const v = buf.vol[voxelAt(grid, P)], want = Math.round((40 - range.lo) * 255 / (range.hi - range.lo));
   assert.ok(Math.abs(v - want) <= 1, `setup: the volume at z 60.45 holds series A's value (${v}, A's ${want})`);
-  const pick = slicePick([A, B], 0, P);
+  // (round 5 fix: the page passes the build's chosen slices and half a voxel, as here)
+  const pick = slicePick([A, B], 0, P, chosen, grid.voxel / 2);
   const z = pick && zs[pick.s][pick.i];
   assert.deepEqual({ s: pick.s, z }, { s: 0, z: 60 },
     `the tap went to series ${pick.s === 0 ? 'A' : 'B'}'s slice at ${z} mm; series A, drawn there, holds a slice at 60 mm`);

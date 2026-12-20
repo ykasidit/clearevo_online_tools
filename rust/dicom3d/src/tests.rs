@@ -254,6 +254,11 @@ fn pick_and_view() {
         level2: None,
         slice: None,
         a3: 1.0,
+        alphas: None,
+        win: None,
+        air: 0.0,
+        mm_per_unit: 0.0,
+        hu_span: 0.0,
         kind: "surface".into(),
         level: 0.5,
         step: 0.002,
@@ -263,7 +268,7 @@ fn pick_and_view() {
     };
     let p = pick_point(&vol, g.dims, &a, 0.0, 0.0, &opt).unwrap();
     assert!((p[2] - 10.0 / 16.0).abs() < 0.02, "{p:?}");
-    let pick = slice_pick(&[Some(st)], 0, tex_to_patient(&g, p)).unwrap();
+    let pick = slice_pick(&[Some(st)], 0, tex_to_patient(&g, p), None, 0.0).unwrap();
     assert_eq!(pick, Pick { s: 0, i: 10 });
     assert_eq!(
         level_text(
@@ -345,6 +350,11 @@ fn the_swimming_eye_sees_all_from_outside_and_passes_through_what_it_is_in() {
         level2: None,
         slice: None,
         a3: 1.0,
+        alphas: None,
+        win: None,
+        air: 0.0,
+        mm_per_unit: 0.0,
+        hu_span: 0.0,
     };
     let at = |p: V3| js_hypot(&[p[0] * 32.0 - 16.0, p[1] * 32.0 - 16.0, p[2] * 32.0 - 16.0]);
     let a = cam_matrix(&g, cam).unwrap();
@@ -482,6 +492,11 @@ fn a_tap_on_an_opaque_slice_image_is_on_the_slice() {
             alpha: 1.0,
         }),
         a3: 1.0,
+        alphas: None,
+        win: None,
+        air: 0.0,
+        mm_per_unit: 0.0,
+        hu_span: 0.0,
     };
     let mi = inv_affine(&g.m).unwrap();
     let on_slice = |q: V3| (dot(plane.n, q) - plane.c).abs() < 1e-9;
@@ -494,6 +509,11 @@ fn a_tap_on_an_opaque_slice_image_is_on_the_slice() {
         &PickOpt {
             slice: None,
             a3: 1.0,
+            alphas: None,
+            win: None,
+            air: 0.0,
+            mm_per_unit: 0.0,
+            hu_span: 0.0,
             ..opt.clone()
         }
     )
@@ -508,7 +528,7 @@ fn a_tap_on_an_opaque_slice_image_is_on_the_slice() {
     let (sx, sy) = (vq[0] / -vq[2] / SWIM_PERSP, vq[1] / -vq[2] / SWIM_PERSP);
     let hit = pick_point(&vol, g.dims, &a, sx, sy, &opt).unwrap();
     assert!(on_slice(hit), "{hit:?}");
-    let pick = slice_pick(&[Some(st.clone())], 0, tex_to_patient(&g, hit)).unwrap();
+    let pick = slice_pick(&[Some(st.clone())], 0, tex_to_patient(&g, hit), None, 0.0).unwrap();
     assert_eq!(pick.i, 16);
     // a faint slice hides nothing: the 3D's own layer
     opt.slice = Some(SliceLayer {

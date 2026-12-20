@@ -1444,6 +1444,19 @@ pub struct PickOpt {
     /// the 3D layer's opacity (1 = as before the layers)
     #[cfg_attr(feature = "serde", serde(default = "one_f"))]
     pub a3: f64,
+    /// "glass": each boundary layer's opacity as drawn (glass_alpha; absent: 1, the first boundary wins)
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub alphas: Option<Vec<f64>>,
+    /// the projections' drawing numbers, as the shader takes them (absent: a projection shows at the 3D's opacity):
+    /// the window [lo, hi] (0..1), air (0..1), mm per ray unit, the stored range in Hounsfield units
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub win: Option<[f64; 2]>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub air: f64,
+    #[cfg_attr(feature = "serde", serde(default, rename = "mmPerUnit"))]
+    pub mm_per_unit: f64,
+    #[cfg_attr(feature = "serde", serde(default, rename = "huSpan"))]
+    pub hu_span: f64,
 }
 #[cfg(feature = "serde")]
 fn one_f() -> f64 {
@@ -1509,27 +1522,117 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
         let on = (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v);
         (on && t >= r.t0 - 1e-9 && t <= r.t1 + 1e-9).then_some(t)
     });
-    let t3 = if opt.a3 > 0.0 {
-        pick_t(vol, dims, &r, opt)
+    // every layer on the ray, front to back, with the opacity it is drawn at; the tap goes to the one that shows most
+    // (what it adds to the picture: its opacity times what the layers in front let through: the shader's addLayer)
+    let mut layers: Vec<(f64, f64)> = if opt.a3 > 0.0 {
+        pick_layers(vol, dims, &r, opt)
     } else {
-        None
+        Vec::new()
     };
-    // two layers on the ray: the tap goes to the one that shows more, as the shader blends them front to back (the
-    // front one with its opacity, the back one with what the front lets through); a projection lies behind the slice
-    let (as_, a3) = (sl.map_or(0.0, |s| s.alpha.min(1.0)), opt.a3.clamp(0.0, 1.0));
     let projection = opt.kind != "surface" && opt.kind != "glass";
-    match (ts, t3) {
-        (Some(s), Some(t)) => {
-            let slice_front = projection || s <= t;
-            let slice_wins = if slice_front {
-                as_ >= (1.0 - as_) * a3
-            } else {
-                (1.0 - a3) * as_ > a3
-            };
-            Some(p(if slice_wins { s } else { t }))
+    if let Some(t) = ts {
+        // a projection has no depth: the slice lies over it
+        let at = if projection { f64::NEG_INFINITY } else { t };
+        let k = layers.iter().position(|l| l.0 > at).unwrap_or(layers.len());
+        layers.insert(k, (t, sl.map_or(0.0, |s| s.alpha.min(1.0))));
+    }
+    let (mut covered, mut best, mut best_w) = (0.0f64, None, 0.0f64);
+    for (t, a) in layers {
+        let w = (1.0 - covered) * a.clamp(0.0, 1.0);
+        if w > best_w + 1e-12 {
+            best_w = w;
+            best = Some(t);
         }
-        (Some(s), None) => Some(p(s)),
-        (None, t) => t.map(p),
+        covered += w;
+        if covered > 0.999 {
+            break;
+        }
+    }
+    best.map(p)
+}
+
+// The 3D layer's layers along the clipped ray (the shader's march): (ray parameter, opacity as drawn). A surface: its
+// hit; see-through: every boundary crossed; a projection: where it is brightest, at the strength it is drawn.
+fn pick_layers(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Vec<(f64, f64)> {
+    let a3 = opt.a3.clamp(0.0, 1.0);
+    let (o, d) = (r.o, r.d);
+    let p = |t: f64| [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
+    let at = |q: V3| {
+        let ix = |v: f64, n: usize| ((v * n as f64).floor().max(0.0) as usize).min(n - 1);
+        vol.get((ix(q[2], dims.nz) * dims.ny + ix(q[1], dims.ny)) * dims.nx + ix(q[0], dims.nx))
+            .copied()
+            .unwrap_or(0) as f64
+    };
+    match opt.kind.as_str() {
+        "glass" => {
+            if opt.step.is_nan() || opt.step <= 0.0 {
+                return Vec::new();
+            }
+            let lvs = [Some(opt.level * 255.0), opt.level2.map(|l| l * 255.0)];
+            let alpha = |k: usize| {
+                opt.alphas
+                    .as_ref()
+                    .and_then(|v| v.get(k))
+                    .copied()
+                    .unwrap_or(1.0)
+            };
+            let vx = opt.step / 0.7;
+            let mut out = Vec::new();
+            let mut covered = 0.0;
+            let mut prev = at(p(r.t0));
+            let mut t = r.t0 + opt.step;
+            while t <= r.t1 && covered < 0.97 {
+                let v = at(p(t));
+                for (k, lv) in lvs.iter().enumerate() {
+                    let Some(lv) = *lv else { continue };
+                    if (prev < lv) == (v < lv) {
+                        continue;
+                    }
+                    // where the scanned range ends (no data next to the crossing) the shader draws no layer
+                    let m = t - opt.step * 0.5;
+                    if [m - vx, m, m + vx]
+                        .iter()
+                        .any(|&u| touches_no_data(vol, dims, p(u)))
+                    {
+                        continue;
+                    }
+                    let a = (alpha(k) * a3).clamp(0.0, 1.0);
+                    covered += (1.0 - covered) * a;
+                    out.push((t, a));
+                }
+                prev = v;
+                t += opt.step;
+            }
+            out
+        }
+        "surface" => pick_t(vol, dims, r, opt)
+            .map(|t| vec![(t, a3)])
+            .unwrap_or_default(),
+        _ => {
+            let Some(t) = pick_t(vol, dims, r, opt) else {
+                return Vec::new();
+            };
+            // the strength the shader draws the projection at (without its numbers: the 3D's own opacity)
+            let g = match opt.win {
+                None => 1.0,
+                Some([lo, hi]) => {
+                    let span = (hi - lo).max(1e-4);
+                    if opt.kind == "mip" {
+                        ((at(p(t)) / 255.0 - lo) / span).clamp(0.0, 1.0) * (0.4 + 1.2 * opt.level)
+                    } else {
+                        let mut sum = 0.0;
+                        let mut u = r.t0;
+                        while u <= r.t1 {
+                            sum += (at(p(u)) / 255.0 - opt.air).max(0.0);
+                            u += opt.step;
+                        }
+                        let mu = sum * opt.hu_span / 1000.0 * opt.step * opt.mm_per_unit * 0.02;
+                        1.0 - (-mu * 2f64.powf((opt.level - 0.5) * 6.0) * 0.12).exp()
+                    }
+                }
+            };
+            vec![(t, g.clamp(0.0, 1.0) * a3)]
+        }
     }
 }
 
@@ -1623,13 +1726,39 @@ pub struct Pick {
 }
 /// A patient point -> the slice to show: the current stack's nearest slice when the point lies within it,
 /// else the first other stack of the same scan and modality that holds it, else the current one clamped.
-pub fn slice_pick(stacks: &[Option<Stack>], current: usize, p: V3) -> Option<Pick> {
+/// `chosen`: the build's chosen slices per stack (choose_slices), when known: then a point is inside a stack read
+/// slice by slice exactly where the build gave its chosen slices ground (their sides), give or take `tol` mm.
+pub fn slice_pick(
+    stacks: &[Option<Stack>],
+    current: usize,
+    p: V3,
+    chosen: Option<&[Option<Chosen>]>,
+    tol: f64,
+) -> Option<Pick> {
     // along the slice normal, not the step: a gantry-tilted stack steps sideways too. (k inside the stack, or out of
     // range; the nearest slice for the fallback)
-    let k_of = |st: &Stack| -> (f64, f64) {
+    let k_of = |si: usize, st: &Stack| -> (f64, f64) {
         match (&st.pos, &st.used) {
             (Some(pos), Some(used)) => {
                 let zp = dot(p, st.nrm);
+                // the build's own ground: the chosen slice nearest the point, its side toward the point
+                let built = chosen
+                    .and_then(|c| c.get(si))
+                    .and_then(|c| c.as_ref())
+                    .and_then(|c| {
+                        let sides = c.sides.as_ref()?;
+                        let (mut j, mut bd) = (None, f64::INFINITY);
+                        for (k, &i) in c.list.iter().enumerate() {
+                            let z = pos.get(i).copied().flatten().map(|q| dot(q, st.nrm))?;
+                            if (zp - z).abs() < bd {
+                                bd = (zp - z).abs();
+                                j = Some((k, z));
+                            }
+                        }
+                        let (k, z) = j?;
+                        let side = sides.get(k)?;
+                        Some(bd <= (if zp < z { side[0] } else { side[1] }) + tol.max(0.0))
+                    });
                 let mut idx: Vec<(f64, usize)> = (0..st.n)
                     .filter(|&i| used[i] != 0)
                     .map(|i| (dot(pos[i].unwrap(), st.nrm), i))
@@ -1664,7 +1793,7 @@ pub fn slice_pick(stacks: &[Option<Stack>], current: usize, p: V3) -> Option<Pic
                 };
                 let g = nb.map_or(usual, |n| (n.0 - idx[k].0).abs());
                 let cover = (if g > 1.5 * usual { usual } else { g }) / 2.0;
-                if bd <= 1.5 * cover + 1e-9 {
+                if built.unwrap_or(bd <= 1.5 * cover + 1e-9) {
                     (best, best)
                 } else {
                     (-1.0, best)
@@ -1676,8 +1805,8 @@ pub fn slice_pick(stacks: &[Option<Stack>], current: usize, p: V3) -> Option<Pic
             }
         }
     };
-    let inside = |st: &Stack| -> Option<usize> {
-        let k = k_of(st).0;
+    let inside = |si: usize, st: &Stack| -> Option<usize> {
+        let k = k_of(si, st).0;
         if !(k >= -0.5 && k <= st.n as f64 - 0.5) {
             return None;
         }
@@ -1692,7 +1821,7 @@ pub fn slice_pick(stacks: &[Option<Stack>], current: usize, p: V3) -> Option<Pic
     };
     let cur = stacks.get(current).and_then(|s| s.as_ref());
     if let Some(c) = cur {
-        if let Some(i) = inside(c) {
+        if let Some(i) = inside(current, c) {
             return Some(Pick { s: current, i });
         }
     }
@@ -1711,12 +1840,12 @@ pub fn slice_pick(stacks: &[Option<Stack>], current: usize, p: V3) -> Option<Pic
             Some(x) if s != current && same_scan(x) => x,
             _ => continue, // another scan (frame of reference) or modality never takes a tap
         };
-        if let Some(i) = inside(st) {
+        if let Some(i) = inside(s, st) {
             return Some(Pick { s, i });
         }
     }
     let c = cur?;
-    let k = k_of(c).1;
+    let k = k_of(current, c).1;
     Some(Pick {
         s: current,
         i: js_round(k).max(0.0).min(c.n as f64 - 1.0) as usize,
