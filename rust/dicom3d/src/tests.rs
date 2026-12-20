@@ -598,3 +598,25 @@ fn two_images_per_position_keep_their_kind() {
         Some(Pick { s: 0, i: 3 })
     );
 }
+
+#[test]
+fn a_missing_image_does_not_change_the_kind() {
+    // stored kind after kind, b0 of 4 mm missing: b0 at 0, 2, 6, 8 (0..3), b1000 at 0..8 (4..8)
+    let zs = [0.0, 2.0, 6.0, 8.0, 0.0, 2.0, 4.0, 6.0, 8.0];
+    let ipps: Vec<Option<V3>> = zs.iter().map(|&z| Some([0.0, 0.0, z])).collect();
+    let st = with_positions(&even(zs.len()), &ipps).unwrap();
+    let stacks = [Some(st)];
+    // viewing b1000 at 4 mm, the only image there: a tap at 6 mm is b1000 (index 7), not b0 (index 2)
+    assert_eq!(
+        slice_pick(&stacks, 0, [8.0, 8.0, 6.0], None, 0.0, Some(6)),
+        Some(Pick { s: 0, i: 7 })
+    );
+    // stored interleaved (b0, b1000 at each position): the kind is the place at the position
+    let zs = [0.0, 0.0, 2.0, 2.0, 4.0, 4.0];
+    let ipps: Vec<Option<V3>> = zs.iter().map(|&z| Some([0.0, 0.0, z])).collect();
+    let stacks = [Some(with_positions(&even(zs.len()), &ipps).unwrap())];
+    assert_eq!(
+        slice_pick(&stacks, 0, [8.0, 8.0, 4.0], None, 0.0, Some(3)),
+        Some(Pick { s: 0, i: 5 })
+    );
+}

@@ -729,7 +729,8 @@ function v3SetProg(spec, frac, force = false) {
   const p = $('vProg');
   if (!spec) { p.hidden = true; v3PadShow(); return; }
   const now = performance.now(), wasHidden = p.hidden;
-  p.hidden = !!v3.msg;   // a message (a graphics reset, a question) has the middle of the panel; the bar comes back after $('vProgBar').style.width = `${Math.round((frac || 0) * 100)}%`;
+  p.hidden = !!v3.msg;   // a message (a graphics reset, a question) has the middle of the panel; the bar comes back after
+  $('vProgBar').style.width = `${Math.round((frac || 0) * 100)}%`;
   if (force || wasHidden || now - v3ProgSaid >= 500) { $('vProgTxt').textContent = v3Text(spec.t, spec.a); v3ProgSaid = now; }
   v3PadShow();
 }
@@ -740,6 +741,8 @@ function v3PadShow() {
   v3Panel().classList.toggle('talk', talk);   // a short panel's info steps aside for the progress or the message
 }
 function v3SetMsg(spec) {
+  // while the graphics are lost that stays said; what else the panel would say waits for the restore
+  if (v3.vs && v3.vs.lost && !(spec && spec.t === 'v3Lost')) { v3.lostMsg = spec; spec = { t: 'v3Lost' }; }
   v3.msg = spec;
   const m = $('vMsg');
   if (!spec) { m.hidden = true; if (v3.prog) $('vProg').hidden = false; v3PadShow(); return; }
@@ -1015,7 +1018,7 @@ function v3SetLevelUi() {
   $('vLevelTxt').textContent = levelText(l.kind, v3.isCT, v3.level);
 }
 function v3GlLost(lost) {
-  if (lost) { v3.lostMsg = v3.msg; v3SetMsg({ t: 'v3Lost' }); return; }
+  if (lost) { if (!(v3.msg && v3.msg.t === 'v3Lost')) v3.lostMsg = v3.msg; v3SetMsg({ t: 'v3Lost' }); return; }
   if (v3.grid && v3.buf) volAlloc(v3.vs, v3.grid.dims, v3.buf);
   v3SetMsg(v3.lostMsg); v3.lostMsg = null;   // what the panel said before the reset (a stopped build, a clip...)
   v3Draw();
@@ -1081,17 +1084,16 @@ function v3Paint() {
     color: l.kind === 'glass' ? (v3.isCT ? V3_COLOR.skin : V3_COLOR.surface) : V3_COLOR[l.key] || V3_COLOR.surface,
     win: [lo, hi], air: toNorm(-1000, r), mmPerUnit: g.radius, huSpan: r.hi - r.lo,
   });
-  // orientation letters on a ring inside the panel
-  // the letters' ring round the picture's centre (where the directions meet), small enough to clear the control row
-  // that a short panel puts on top
+  // orientation letters on a ring round the picture's centre (where the directions meet); a letter the ring would put
+  // under the control row that a short panel has on top is held just below it
   const top = v3Panel().classList.contains('tight') ? $('vCtl').offsetHeight : 0;
-  const R = Math.max(20, Math.min(w / 2, h / 2 - top) - 16), cy = h / 2;
+  const R = Math.max(20, Math.min(w / 2, h / 2) - 16), cy = h / 2;
   const ref = v3.stacks.get(v3.ref);
   const inside = camInside(g, v3.cam);
   $('vWhere').textContent = inside ? T.v3InsideNow : '';
   $('vAxes').replaceChildren(...(ref && ref.oriented ? axisLabels({ yaw: v3.cam.yaw, pitch: v3.cam.pitch, zoom: 1 }) : []).filter((a) => a.show).map((a) => {
     const sp = document.createElement('span'); sp.textContent = a.t; sp.className = a.front ? '' : 'back';
-    sp.style.left = `${w / 2 + a.x * R}px`; sp.style.top = `${cy - a.y * R}px`;
+    sp.style.left = `${w / 2 + a.x * R}px`; sp.style.top = `${Math.min(h - 10, Math.max(top + 10, cy - a.y * R))}px`;
     return sp;
   }));
 }
@@ -1350,21 +1352,24 @@ function v3Lang() {
   if (v3.grid) v3SetInfo();
   v3Show();
 }
+// picture height under the top controls that holds the info lines (about 50 px) above the compact move pad (99 px + 8)
+const V3_INFO_PAD_MIN = 170;
 const v3Fit = new ResizeObserver(() => {
-  // a short panel (phone sideways, A+ zoom) keeps its picture: the controls go to one scrolling row, the hint goes
-  // a short panel (a phone, sideways or not) has its controls on top, where they stay in sight above the fold
-  const tight = v3Panel().clientHeight < 330;
+  // a short panel (a phone, sideways or not, A+ zoom) has its controls on top in one scrolling row, where they stay in
+  // sight above the fold; one too short for the info lines and the move pad both drops the info
+  const tight = v3Panel().clientHeight < 330, ctlh = tight ? $('vCtl').offsetHeight : 0;
   v3Panel().classList.toggle('tight', tight);
-  v3Panel().style.setProperty('--ctlh', `${tight ? $('vCtl').offsetHeight : 0}px`);
+  v3Panel().classList.toggle('short', tight && v3Panel().clientHeight - ctlh < V3_INFO_PAD_MIN);
+  v3Panel().style.setProperty('--ctlh', `${ctlh}px`);
   $('vPad').style.bottom = tight ? '8px' : `${$('vCtl').offsetHeight + 8}px`;   // the pad keeps clear of the controls
   v3Draw();
 });
 v3Fit.observe(v3Panel()); v3Fit.observe($('vCtl'));
-// a phone's main area too short for the slice view (140 px) and the top of the 3D (140 px) stacked under the series strip: the two
+// a phone's main area too short for the slice view (140 px) and the 3D panel (200 px) stacked under the series strip: the two
 // go side by side (the panel would start below the fold and no swipe on either view scrolls the page)
 function v3Squeeze() {
   const m = $('main'), phone = window.matchMedia('(max-width:700px)').matches;
-  const squeeze = phone && !v3Panel().hidden && m.clientHeight < 84 + 140 + 140;   // stacked, the panel's controls on top still show
+  const squeeze = phone && !v3Panel().hidden && m.clientHeight < 84 + 140 + 200;   // stacked: the slice view's and the panel's least heights both fit
   m.classList.toggle('side', squeeze);
   m.classList.toggle('wide', squeeze && m.clientWidth >= 520);
   m.classList.toggle('narrow', squeeze && m.clientWidth < 520);

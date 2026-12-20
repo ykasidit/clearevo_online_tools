@@ -1525,7 +1525,7 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
     // every layer on the ray, front to back, with the opacity it is drawn at; the tap goes to the one that shows most
     // (what it adds to the picture: its opacity times what the layers in front let through: the shader's addLayer)
     let mut layers: Vec<(f64, f64)> = if opt.a3 > 0.0 {
-        pick_layers(vol, dims, &r, opt, ts.is_some())
+        pick_layers(vol, dims, &r, opt)
     } else {
         Vec::new()
     };
@@ -1557,13 +1557,7 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
 
 // The 3D layer's layers along the clipped ray (the shader's march): (ray parameter, opacity as drawn). A surface: its
 // hit; see-through: every boundary crossed; a projection: where it is brightest, at the strength it is drawn.
-fn pick_layers(
-    vol: &[u8],
-    dims: Dims,
-    r: &Clip,
-    opt: &PickOpt,
-    meets_slice: bool,
-) -> Vec<(f64, f64)> {
+fn pick_layers(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Vec<(f64, f64)> {
     let a3 = opt.a3.clamp(0.0, 1.0);
     let (o, d) = (r.o, r.d);
     let p = |t: f64| [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
@@ -1615,11 +1609,11 @@ fn pick_layers(
             }
             out
         }
-        "surface" => pick_t(vol, dims, r, opt, meets_slice)
+        "surface" => pick_t(vol, dims, r, opt)
             .map(|t| vec![(t, a3)])
             .unwrap_or_default(),
         _ => {
-            let Some(t) = pick_t(vol, dims, r, opt, meets_slice) else {
+            let Some(t) = pick_t(vol, dims, r, opt) else {
                 return Vec::new();
             };
             // the strength the shader draws the projection at (without its numbers: the 3D's own opacity)
@@ -1647,7 +1641,7 @@ fn pick_layers(
 }
 
 // where along the clipped ray the 3D layer shows something (the shader's march), as a ray parameter
-fn pick_t(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt, meets_slice: bool) -> Option<f64> {
+fn pick_t(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Option<f64> {
     let (o, d) = (r.o, r.d);
     let p = |t: f64| [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
     let at = |q: V3| {
@@ -1656,10 +1650,10 @@ fn pick_t(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt, meets_slice: bool) ->
             .copied()
             .unwrap_or(0) as f64
     };
-    // the cut face shows the volume's own values where the ray does not meet the slice image (the shader's rule):
-    // where it does, the slice image is that face, and the march goes on behind it
+    // the cut face shows the volume's own values (the shader's rule), also behind a half-clear slice image: marching
+    // on from the face would hit the cut tissue at once and light its inside as if it were skin
     let face = opt.face_level.unwrap_or(f64::NAN);
-    if r.via_face && !meets_slice && at(p(r.t0 + opt.step * 0.5)) >= face * 255.0 {
+    if r.via_face && at(p(r.t0 + opt.step * 0.5)) >= face * 255.0 {
         return Some(r.t0);
     }
     if opt.step.is_nan() || opt.step <= 0.0 {
@@ -1757,12 +1751,18 @@ pub fn slice_pick(
             let (Some(zc), Some(zp)) = (z(ci), z(pick.i)) else {
                 return Some(pick);
             };
-            let rank = (0..ci)
-                .filter(|&j| z(j).is_some_and(|v| (v - zc).abs() < 0.01))
-                .count();
             let same: Vec<usize> = (0..st.n)
                 .filter(|&j| z(j).is_some_and(|v| (v - zp).abs() < 0.01))
                 .collect();
+            // the kind of image: its pass (a series stored kind after kind goes back to its first position once per
+            // kind) and its place in a run of one position (stored interleaved); this survives a missing file
+            let keys = image_kinds(st.n, &z);
+            if let Some(&j) = same.iter().find(|&&j| keys[j] == keys[ci]) {
+                return Some(Pick { s: pick.s, i: j });
+            }
+            let rank = (0..ci)
+                .filter(|&j| z(j).is_some_and(|v| (v - zc).abs() < 0.01))
+                .count();
             Some(Pick {
                 s: pick.s,
                 i: same.get(rank).copied().unwrap_or(pick.i),
@@ -1770,6 +1770,44 @@ pub fn slice_pick(
         }
         _ => Some(pick),
     }
+}
+
+// (pass, place in a run of one position) per image in file order; a pass ends where the positions jump back against
+// the series' own direction. None for an image without a position.
+fn image_kinds(n: usize, z: &dyn Fn(usize) -> Option<f64>) -> Vec<Option<(usize, usize)>> {
+    let zs: Vec<Option<f64>> = (0..n).map(z).collect();
+    let mut dir = 0.0;
+    let mut last = None;
+    for v in zs.iter().flatten() {
+        if let Some(l) = last {
+            let d: f64 = v - l;
+            if d.abs() >= 0.01 {
+                dir += d.signum();
+            }
+        }
+        last = Some(*v);
+    }
+    let mut out = Vec::with_capacity(n);
+    let (mut pass, mut run, mut last) = (0usize, 0usize, None::<f64>);
+    for v in &zs {
+        let Some(v) = *v else {
+            out.push(None);
+            continue;
+        };
+        match last {
+            Some(l) if (v - l).abs() < 0.01 => run += 1,
+            Some(l) => {
+                if (v - l) * dir < 0.0 {
+                    pass += 1;
+                }
+                run = 0;
+            }
+            None => {}
+        }
+        last = Some(v);
+        out.push(Some((pass, run)));
+    }
+    out
 }
 
 // the pick among the images each stack uses (the first at each position)

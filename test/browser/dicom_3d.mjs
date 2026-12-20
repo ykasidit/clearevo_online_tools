@@ -192,6 +192,8 @@ check('moving the slider moves the slice plane in 3D', (await evalJs(`JSON.strin
 // ---- All series: the three series of one scan in one volume; Cancel keeps what it placed; Continue finishes ----
 await evalJs(`(() => { ${H}.v3.testDelay = 40; const s = document.getElementById('vSrc'); s.value = 'all'; s.dispatchEvent(new Event('change')); return 1; })()`);   // a slow device: Cancel lands mid-build
 await until(`${H}.v3.plan.length > 0 && ${H}.v3.done > 3`, 30000);
+const bar = await evalJs(`({ w: parseFloat(document.getElementById('vProgBar').style.width) || 0, frac: ${H}.v3.done / ${H}.v3.plan.length })`);
+check('the progress bar fills as slices are placed', bar.w > 0 && Math.abs(bar.w - bar.frac * 100) < 15, JSON.stringify(bar));
 await evalJs(`document.getElementById('vCancel').click()`);
 const stopped = await evalJs(`({ done: ${H}.v3.done, n: ${H}.v3.plan.length, set: ${H}.v3.set.length, msg: document.getElementById('vMsg').hidden ? '' : document.getElementById('vMsgTxt').textContent, go: document.getElementById('vGo').hidden ? '' : document.getElementById('vGo').textContent })`);
 check('All series joins the three series of the scan', stopped.set === 3, JSON.stringify(stopped));

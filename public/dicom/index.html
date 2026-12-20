@@ -86,7 +86,10 @@ body.simple .adv{display:none!important}
 #vol3d{flex:1 1 0;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column;background:#070f18;border-right:1px solid #1c3550;overflow:hidden}
 #vol3d.tight #vCtl{flex-wrap:nowrap;overflow-x:auto;position:absolute;left:0;right:0;top:0;bottom:auto;background:rgba(13,31,51,.86);border-top:none;border-bottom:1px solid #1c3550;z-index:3}
 #vol3d.tight #vInfo{top:calc(var(--ctlh,0px) + 6px)}
-#vol3d.tight #vProg,#vol3d.tight #vMsg{top:calc(var(--ctlh,0px) + (100% - var(--ctlh,0px)) / 2)}
+#vol3d.tight #vProg,#vol3d.tight #vMsg{top:calc(var(--ctlh,0px) + (100% - var(--ctlh,0px)) / 2);max-height:calc(100% - var(--ctlh,0px) - 8px);width:min(320px,94%);padding:7px 9px;gap:6px;font-size:12px}
+#vol3d.tight #vProgTxt,#vol3d.tight #vMsgTxt{flex:0 1 auto;min-height:0;overflow-y:auto}
+#vol3d.tight #vCancel,#vol3d.tight #vGo{flex:0 0 auto}
+#vol3d.short #vInfo{display:none}
 #vol3d.tight #vWhere{top:auto;bottom:8px;left:8px;right:auto}
 #vol3d.tight.talk #vInfo{display:none}
 #vol3d.tight #vPad{grid-template-columns:repeat(3,30px);gap:3px}
@@ -138,7 +141,7 @@ body.simple .adv{display:none!important}
 #main.side.wide .ser{flex:none}
 #main.side #vol3d{order:0;flex:1 1 0;min-height:0;min-width:0;border-top:none;border-right:1px solid #1c3550}
 #main.side #viewport{order:1;flex:1 1 0;min-height:0;min-width:0}
-#main.side.narrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+#main.side.narrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(170px,1fr)}
 #main.side.narrow #serieslist{grid-column:1 / -1;grid-row:1}
 #main.side.narrow #vol3d{grid-column:1;grid-row:2}
 #main.side.narrow #viewport{grid-column:2;grid-row:2}
