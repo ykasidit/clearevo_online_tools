@@ -15,12 +15,7 @@
 // On top of opus_d3_r4_lib.mjs (CDP / PORT from the environment: opus_d3_r6_run.sh sets 9490 / 8490). openFiles
 // hands the page files on this machine by path (CDP DOM.setFileInputFiles: nothing is copied, a 1 GB zip works).
 export * from './opus_d3_r4_lib.mjs';
-import { existsSync } from 'node:fs';
 import { send, evalJs } from './opus_d3_r4_lib.mjs';
-
-// the owner's demo CDs, outside the repo (private: never copied in); a check that needs one skips when it is absent
-export const DEMO = process.env.DEMO_DIR || '/tmp/claude-0/-home-user/b77c755c-8579-595a-8f8b-efa46809cd3f/scratchpad/demo';
-export const demo = (name) => { const p = `${DEMO}/${name}`; return existsSync(p) ? p : null; };
 
 // drop files given by path, as a person dropping them on the page
 export async function openFiles(paths) {

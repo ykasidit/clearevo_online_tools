@@ -14,7 +14,7 @@
 # Source: https://github.com/ykasidit/clearevo_online_tools
 #
 # Own Chrome (WebGL through SwiftShader, CDP 9490) and own page server (8490); its temp profile is removed at the end.
-# Every check here FAILS on 301238d: each is one review finding. The node ones: node --test test/review/opus_d3_r6_*.test.js
+# Every check here FAILS on 301238d: each is one review finding (phantoms: opus_d3_r6_gen.py, no patient data).
 #   ./opus_d3_r6_run.sh              all checks
 #   ./opus_d3_r6_run.sh dwi_tap      one check (opus_d3_r6_dwi_tap.mjs)
 # Needs: google-chrome/chromium, node >= 22, python3 + pydicom + numpy for the phantom (PY=python3.13 where python3 lacks them).
