@@ -1,0 +1,23 @@
+[package]
+name = "dicom3d_wasm"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "WebAssembly glue for the DICOM viewer's 3D engine (../dicom3d): one JSON call door, volume handles, a pixel buffer. No logic."
+repository = "https://github.com/ykasidit/clearevo_online_tools"
+publish = false
+
+[lib]
+crate-type = ["rlib"]   # build_wasm.sh adds cdylib for wasm32
+
+[dependencies]
+dicom3d = { path = "../dicom3d", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

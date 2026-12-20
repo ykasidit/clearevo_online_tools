@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, clampPitch, clampZoom3d, rayMatrix, viewHalf, slicePlane, pickPoint, slicePick, axisLabels, isTap, texToPatient } from './vol-logic.js';
+import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, clampPitch, clampZoom3d, rayMatrix, viewHalf, slicePlane, pickPoint, slicePick, axisLabels, isTap, texToPatient } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -787,6 +787,7 @@ async function stackOf(k, signal) {
 function v3Free() {
   if (v3.job) { v3.job.abort(); v3.job = null; }
   if (v3.vs) volFree(v3.vs);
+  volumeFree(v3.buf);
   v3.key = null; v3.grid = null; v3.buf = null; v3.plan = []; v3.placed = null; v3.set = []; v3.done = 0; v3.skipped = 0; v3.range = null; v3.rangeKey = null;
   v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = ''; $('vAxes').replaceChildren();
 }
@@ -862,8 +863,9 @@ async function v3Run(k, all, ac) {
     v3.plan = buildPlan(v3.chosen.map((c) => c.list));
     v3.placed = new Uint8Array(v3.plan.length);
     v3.done = 0; v3.skipped = 0;
+    volumeFree(v3.buf);   // the engine holds volumes until freed (a later rebuild of the same key)
     v3.buf = volumeBuffers(v3.grid.dims);
-    volAlloc(v3.vs, v3.grid.dims, v3.buf.vol);
+    volAlloc(v3.vs, v3.grid.dims, v3.buf);
     v3SetInfo();
     // over HTTP, ask before reading: every volume once (a yes is for this volume, not for the next series)
     const bytes = v3.plan.reduce((a, e) => a + (series[v3.set[e.s]].instances[e.i].item.usize || 0), 0);
@@ -990,7 +992,7 @@ function v3SetLevelUi() {
 }
 function v3GlLost(lost) {
   if (lost) { v3.lostMsg = v3.msg; v3SetMsg({ t: 'v3Lost' }); return; }
-  if (v3.grid && v3.buf) volAlloc(v3.vs, v3.grid.dims, v3.buf.vol);
+  if (v3.grid && v3.buf) volAlloc(v3.vs, v3.grid.dims, v3.buf);
   v3SetMsg(v3.lostMsg); v3.lostMsg = null;   // what the panel said before the reset (a stopped build, a clip...)
   v3Draw();
 }

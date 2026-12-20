@@ -5,6 +5,8 @@
 
 #[cfg(feature = "jkbms")]
 pub use jkbms;
+#[cfg(feature = "dicom3d")]
+pub use dicom3d;
 
 #[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod qstarz_parser;

@@ -239,10 +239,11 @@ function upload(vs) {
   gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, 0, nx, ny, nz, gl.RED, gl.UNSIGNED_BYTE, vs.cpu);
+  gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, 0, nx, ny, nz, gl.RED, gl.UNSIGNED_BYTE, vs.cpu.vol);
 }
 
-// a new volume: a texture of these dimensions over the CPU copy cpu (the build writes into cpu, then volSync)
+// a new volume: a texture of these dimensions over the CPU copy (the engine's volume, { vol }: its view is read at
+// each upload, as the engine's memory may have moved since; the build writes into it, then volSync)
 export function volAlloc(vs, dims, cpu) {
   vs.dims = dims;
   vs.cpu = cpu;
@@ -257,7 +258,7 @@ export function volSync(vs, z0, z1) {
   const gl = vs.gl, { nx, ny } = vs.dims;
   gl.bindTexture(gl.TEXTURE_3D, vs.tex);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, z0, nx, ny, z1 - z0, gl.RED, gl.UNSIGNED_BYTE, vs.cpu, z0 * nx * ny);
+  gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, z0, nx, ny, z1 - z0, gl.RED, gl.UNSIGNED_BYTE, vs.cpu.vol, z0 * nx * ny);
 }
 
 // the canvas backing store: device pixels, capped so a phone's fill rate keeps up

@@ -126,6 +126,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "binrw",
+ "dicom3d",
  "flate2",
  "jkbms",
  "nmea",
@@ -190,6 +191,10 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 dependencies = [
  "serde_core",
 ]
+
+[[package]]
+name = "dicom3d"
+version = "0.1.0"
 
 [[package]]
 name = "either"

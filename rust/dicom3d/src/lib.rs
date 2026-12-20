@@ -1,0 +1,1558 @@
+//! The DICOM viewer's 3D engine (ported from public/dicom/vol-logic.js, which is now a thin wrapper over
+//! this crate's WebAssembly): series as stacks, the patient-space grid, which slices to read and in
+//! what order, placing a slice into the volume at any orientation, the view, and the tap-to-slice
+//! pick. Pure: no IO, clock, threads or globals; every function takes its inputs and returns a result.
+//!
+//! The volume is one 8-bit grid in patient space (DICOM LPS millimetres) along the reference series'
+//! rows, columns and slice normal. Texture space (u, v, w) in [0,1]^3 maps to patient mm through
+//! `Grid::m`. The view is orthographic: a ray leaves view-space (x, y, 2) along -z; `ray_matrix` takes
+//! it into texture space for the shader and for `pick_point`, the CPU twin of the shader's march.
+//!
+//! Copyright (C) 2026 Kasidit Yusuf. GNU General Public License, version 2 or (at your option) any
+//! later version: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+#![forbid(unsafe_code)]
+
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
+pub type V3 = [f64; 3];
+pub type M4 = [f64; 16];
+
+// ---- small vector / matrix helpers (4x4 column-major, as WebGL takes them) ----
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn add(a: V3, b: V3) -> V3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn scale(a: V3, k: f64) -> V3 {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn len(a: V3) -> f64 {
+    hypot3(a[0], a[1], a[2])
+}
+fn hypot3(a: f64, b: f64, c: f64) -> f64 {
+    js_hypot(&[a, b, c])
+}
+/// Math.hypot exactly as V8 computes it (scaled by the largest, Kahan-summed), so lengths and unit vectors are
+/// the same to the bit as the JavaScript engine this crate replaces
+pub fn js_hypot(v: &[f64]) -> f64 {
+    let mut max = 0.0f64;
+    let mut nan = false;
+    for x in v {
+        let a = x.abs();
+        if a == f64::INFINITY {
+            return f64::INFINITY;
+        }
+        if a.is_nan() {
+            nan = true;
+        } else if a > max {
+            max = a;
+        }
+    }
+    if nan {
+        return f64::NAN;
+    }
+    if max == 0.0 {
+        return 0.0;
+    }
+    let (mut sum, mut comp) = (0.0f64, 0.0f64);
+    for x in v {
+        let n = x.abs() / max;
+        let summand = n * n - comp;
+        let pre = sum + summand;
+        comp = (pre - sum) - summand;
+        sum = pre;
+    }
+    sum.sqrt() * max
+}
+fn cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn unit(a: V3) -> Option<V3> {
+    let l = len(a);
+    if l > 1e-9 {
+        Some(scale(a, 1.0 / l))
+    } else {
+        None
+    }
+}
+/// JavaScript's Math.round (half up, toward +infinity)
+pub fn js_round(x: f64) -> f64 {
+    (x + 0.5).floor()
+}
+
+fn affine(ex: V3, ey: V3, ez: V3, t: V3) -> M4 {
+    [
+        ex[0], ex[1], ex[2], 0.0, ey[0], ey[1], ey[2], 0.0, ez[0], ez[1], ez[2], 0.0, t[0], t[1],
+        t[2], 1.0,
+    ]
+}
+
+pub fn mul4(a: &M4, b: &M4) -> M4 {
+    let mut o = [0.0; 16];
+    for c in 0..4 {
+        for r in 0..4 {
+            let mut s = 0.0;
+            for k in 0..4 {
+                s += a[k * 4 + r] * b[c * 4 + k];
+            }
+            o[c * 4 + r] = s;
+        }
+    }
+    o
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Singular;
+
+/// Inverse of an affine 4x4 (the 3x3 part by cofactors); a flat matrix is refused.
+pub fn inv_affine(m: &M4) -> Result<M4, Singular> {
+    let (a, b, c, d, e, f, g, h, i) = (m[0], m[4], m[8], m[1], m[5], m[9], m[2], m[6], m[10]);
+    let ca = e * i - f * h;
+    let cb = -(d * i - f * g);
+    let cc = d * h - e * g;
+    let det = a * ca + b * cb + c * cc;
+    if det.is_nan() || det.abs() <= 1e-12 {
+        return Err(Singular);
+    }
+    let k = 1.0 / det;
+    let r = [
+        ca * k,
+        (c * h - b * i) * k,
+        (b * f - c * e) * k,
+        cb * k,
+        (a * i - c * g) * k,
+        (c * d - a * f) * k,
+        cc * k,
+        (b * g - a * h) * k,
+        (a * e - b * d) * k,
+    ];
+    let t = [m[12], m[13], m[14]];
+    let it = [
+        -(r[0] * t[0] + r[1] * t[1] + r[2] * t[2]),
+        -(r[3] * t[0] + r[4] * t[1] + r[5] * t[2]),
+        -(r[6] * t[0] + r[7] * t[1] + r[8] * t[2]),
+    ];
+    Ok([
+        r[0], r[3], r[6], 0.0, r[1], r[4], r[7], 0.0, r[2], r[5], r[8], 0.0, it[0], it[1], it[2],
+        1.0,
+    ])
+}
+
+pub fn apply4(m: &M4, p: V3, w: f64) -> V3 {
+    [
+        m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12] * w,
+        m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13] * w,
+        m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14] * w,
+    ]
+}
+
+/// "a\\b\\c" (a DICOM multi-valued decimal string) -> numbers; None when any of the first `count` is not one
+pub fn ds_nums(s: Option<&str>, count: usize) -> Option<Vec<f64>> {
+    let s = s?;
+    let v: Vec<f64> = s.split('\\').map(js_parse_float).collect();
+    if v.len() >= count && v[..count].iter().all(|x| x.is_finite()) {
+        Some(v[..count].to_vec())
+    } else {
+        None
+    }
+}
+/// JavaScript's parseFloat: leading blanks, then the longest decimal prefix; NaN when there is none
+fn js_parse_float(s: &str) -> f64 {
+    let t = s.trim_start();
+    let b = t.as_bytes();
+    let mut i = 0;
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        i += 1;
+    }
+    if t[i..].starts_with("Infinity") {
+        return if b.first() == Some(&b'-') {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        };
+    }
+    let digits_from = i;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    let mut seen = i > digits_from;
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        let f0 = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        seen = seen || i > f0;
+    }
+    if !seen {
+        return f64::NAN;
+    }
+    let mut end = i;
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        let mut j = i + 1;
+        if j < b.len() && (b[j] == b'+' || b[j] == b'-') {
+            j += 1;
+        }
+        let e0 = j;
+        while j < b.len() && b[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j > e0 {
+            end = j;
+        }
+    }
+    t[..end].parse::<f64>().unwrap_or(f64::NAN)
+}
+
+// ---- inputs and results (the JSON shapes of the browser's calls, field names as the page uses them) ----
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Budget {
+    #[cfg_attr(feature = "serde", serde(rename = "maxXY"))]
+    pub max_xy: usize,
+    #[cfg_attr(feature = "serde", serde(rename = "maxZ"))]
+    pub max_z: usize,
+}
+
+/// volume size by device class: a phone must not hold a big texture and its CPU copy beside the slice cache
+pub fn volume_budget(device_memory: Option<f64>) -> Budget {
+    let m = match device_memory {
+        Some(x) if x != 0.0 && !x.is_nan() => x,
+        _ => 4.0,
+    };
+    if m <= 2.0 {
+        Budget {
+            max_xy: 128,
+            max_z: 192,
+        }
+    } else if m <= 4.0 {
+        Budget {
+            max_xy: 192,
+            max_z: 320,
+        }
+    } else {
+        Budget {
+            max_xy: 256,
+            max_z: 512,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct SpacingIn {
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub r: Option<f64>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub c: Option<f64>,
+}
+
+/// one slice's header fields (null where absent or not a number)
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Header {
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub iop: Option<Vec<Option<f64>>>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub ipp: Option<Vec<Option<f64>>>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub spacing: Option<SpacingIn>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub thickness: Option<f64>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub cols: Option<f64>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub rows: Option<f64>,
+    #[cfg_attr(feature = "serde", serde(default, rename = "frameUID"))]
+    pub frame_uid: Option<String>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub modality: Option<String>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub samples: Option<f64>,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub frames: Option<f64>,
+}
+
+/// a position as JavaScript's finite3 takes it: three or more entries, the first three finite numbers
+pub fn finite3(v: &Option<Vec<Option<f64>>>) -> Option<V3> {
+    let v = v.as_ref()?;
+    match (v.first(), v.get(1), v.get(2)) {
+        (Some(Some(a)), Some(Some(b)), Some(Some(c)))
+            if a.is_finite() && b.is_finite() && c.is_finite() =>
+        {
+            Some([*a, *b, *c])
+        }
+        _ => None,
+    }
+}
+fn arr3(v: &[f64]) -> V3 {
+    [v[0], v[1], v[2]]
+}
+fn truthy(x: Option<f64>) -> Option<f64> {
+    x.filter(|v| *v != 0.0 && !v.is_nan())
+}
+
+/// What one series contributes: the ends' header numbers, and for an uneven stack every slice's position.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Stack {
+    pub n: usize,
+    pub cols: usize,
+    pub rows: usize,
+    #[cfg_attr(feature = "serde", serde(rename = "X"))]
+    pub x: V3,
+    #[cfg_attr(feature = "serde", serde(rename = "Y"))]
+    pub y: V3,
+    #[cfg_attr(feature = "serde", serde(rename = "N"))]
+    pub nrm: V3,
+    pub dc: f64,
+    pub dr: f64,
+    pub first: V3,
+    pub step: V3,
+    pub dir: V3,
+    pub gap: f64,
+    #[cfg_attr(feature = "serde", serde(rename = "frameUID"))]
+    pub frame_uid: Option<String>,
+    pub modality: String,
+    pub oriented: bool,
+    pub positioned: bool,
+    pub uneven: bool,
+    pub pos: Option<Vec<Option<V3>>>,
+    #[cfg_attr(feature = "serde", serde(rename = "use"))]
+    pub used: Option<Vec<u8>>,
+    pub ends: [usize; 2],
+    #[cfg_attr(
+        feature = "serde",
+        serde(rename = "maxGap", default, skip_serializing_if = "Option::is_none")
+    )]
+    pub max_gap: Option<f64>,
+}
+
+/// One series as a stack, from its first and last slice's header fields, and (four or more slices) the
+/// second and the second-to-last. None when it cannot be a 3D stack: one image, a colour or multi-frame
+/// clip, no size, orientation that turns, every image at one position (a time series). Slices that do not
+/// advance evenly flag `uneven` (every slice's own position is needed: `with_positions`).
+pub fn stack_info(
+    h_first: Option<&Header>,
+    h_last: Option<&Header>,
+    n: usize,
+    h_second: Option<&Header>,
+    h_penult: Option<&Header>,
+) -> Option<Stack> {
+    let (hf, hl) = (h_first?, h_last?);
+    if n < 2 {
+        return None;
+    }
+    if truthy(hf.samples).unwrap_or(1.0) != 1.0 || truthy(hf.frames).unwrap_or(1.0) > 1.0 {
+        return None;
+    }
+    let (cols, rows) = match (hf.cols, hf.rows) {
+        (Some(c), Some(r)) if c > 0.0 && r > 0.0 => (c, r),
+        _ => return None,
+    };
+    if hl.cols != Some(cols) || hl.rows != Some(rows) {
+        return None;
+    }
+    let (mut x, mut y, mut oriented) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], false);
+    if let Some(iop) = iop6(&hf.iop) {
+        if let (Some(ux), Some(uy)) = (unit(arr3(&iop[0..3])), unit(arr3(&iop[3..6]))) {
+            if dot(ux, uy).abs() < 0.1 {
+                x = ux;
+                y = uy;
+                oriented = true;
+            }
+        }
+    }
+    if oriented && hl.iop.is_some() {
+        let li = iop6(&hl.iop).unwrap_or([f64::NAN; 6]);
+        let ok = match (unit(arr3(&li[0..3])), unit(arr3(&li[3..6]))) {
+            (Some(lx), Some(ly)) => dot(lx, x) >= 0.99 && dot(ly, y) >= 0.99,
+            _ => false,
+        };
+        if !ok {
+            return None; // the orientation turns within the series: not one stack
+        }
+    }
+    let nrm = unit(cross(x, y))?;
+    let sp = hf.spacing.clone().unwrap_or_default();
+    let dc = match sp.c {
+        Some(c) if c > 0.0 => c,
+        _ => 1.0,
+    };
+    let dr = match sp.r {
+        Some(r) if r > 0.0 => r,
+        _ => 1.0,
+    };
+    let first = finite3(&hf.ipp);
+    let mut step: Option<V3> = None;
+    let mut uneven = false;
+    if let (Some(f), Some(l)) = (first, finite3(&hl.ipp)) {
+        if len(sub(l, f)) < 0.01 {
+            return None; // every image at one position: a time series, not a stack
+        }
+        let s = scale(sub(l, f), 1.0 / (n as f64 - 1.0));
+        let along = dot(s, nrm);
+        let pairs = [
+            (Some(f), h_second.and_then(|h| finite3(&h.ipp))),
+            (h_penult.and_then(|h| finite3(&h.ipp)), Some(l)),
+        ];
+        for (a, b) in pairs {
+            if let (true, Some(a), Some(b)) = (n >= 4, a, b) {
+                if (dot(sub(b, a), nrm) - along).abs() > 0.25 * along.abs() + 0.01 {
+                    uneven = true;
+                }
+            }
+        }
+        let l2 = len(s);
+        // a stack moves along its normal; one that slides sideways or not at all is a scout set or a time series
+        step = if !(l2 > 0.01 && l2 < 50.0) || dot(s, nrm).abs() / l2 < 0.5 {
+            None
+        } else {
+            Some(s)
+        };
+    }
+    let positioned = step.is_some();
+    let step = step.unwrap_or_else(|| {
+        let t = match hf.thickness {
+            Some(t) if t > 0.0 => t,
+            _ => dc.min(dr),
+        };
+        scale(nrm, t)
+    });
+    let first = first.unwrap_or([0.0, 0.0, 0.0]);
+    Some(Stack {
+        n,
+        cols: cols as usize,
+        rows: rows as usize,
+        x,
+        y,
+        nrm,
+        dc,
+        dr,
+        first,
+        step,
+        dir: unit(step).unwrap_or(nrm),
+        gap: len(step),
+        frame_uid: hf.frame_uid.clone().filter(|s| !s.is_empty()),
+        modality: hf.modality.clone().unwrap_or_default(),
+        oriented,
+        positioned,
+        uneven: positioned && uneven,
+        pos: None,
+        used: None,
+        ends: [0, n - 1],
+        max_gap: None,
+    })
+}
+// an orientation as JavaScript reads it: a null entry counts as 0, a missing one as NaN (then no unit vector)
+fn iop6(v: &Option<Vec<Option<f64>>>) -> Option<[f64; 6]> {
+    let v = v.as_ref()?;
+    let mut o = [f64::NAN; 6];
+    for (k, x) in v.iter().take(6).enumerate() {
+        o[k] = x.unwrap_or(0.0);
+    }
+    Some(o)
+}
+
+/// The position of slice i: its own, when the stack has every slice's (an uneven one), else first + i * step.
+pub fn slice_pos(st: &Stack, i: usize) -> V3 {
+    if let Some(Some(p)) = st.pos.as_ref().and_then(|v| v.get(i)) {
+        return *p;
+    }
+    add(st.first, scale(st.step, i as f64))
+}
+fn ends_of(st: &Stack) -> [usize; 2] {
+    st.ends
+}
+
+/// An uneven stack with every slice's ImagePositionPatient (None where unreadable): the first image at each
+/// position is used (two images per position would mix two contrasts), the ends are the lowest and highest
+/// along the normal, `gap` the finest distance between used positions and `max_gap` the widest. None when
+/// fewer than two positions are known.
+pub fn with_positions(st: &Stack, ipps: &[Option<V3>]) -> Option<Stack> {
+    let nrm = st.nrm;
+    let mut seen: Vec<f64> = Vec::new();
+    let mut used = vec![0u8; st.n];
+    let mut pos: Vec<Option<V3>> = vec![None; st.n];
+    for i in 0..st.n {
+        let p = match ipps.get(i).copied().flatten() {
+            Some(p) if p.iter().all(|x| x.is_finite()) => p,
+            _ => continue,
+        };
+        pos[i] = Some(p);
+        let z = dot(p, nrm);
+        if seen.iter().any(|q| (q - z).abs() < 0.01) {
+            continue;
+        }
+        seen.push(z);
+        used[i] = 1;
+    }
+    if seen.len() < 2 {
+        return None;
+    }
+    let mut zs = seen.clone();
+    zs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let mut gaps: Vec<f64> = zs.windows(2).map(|w| w[1] - w[0]).collect();
+    gaps.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let gap = gaps[0].max(0.01);
+    let max_gap = *gaps.last().unwrap();
+    let (mut lo, mut hi): (Option<usize>, Option<usize>) = (None, None);
+    for i in 0..st.n {
+        if used[i] == 0 {
+            continue;
+        }
+        let z = dot(pos[i].unwrap(), nrm);
+        if lo.is_none_or(|k| z < dot(pos[k].unwrap(), nrm)) {
+            lo = Some(i);
+        }
+        if hi.is_none_or(|k| z > dot(pos[k].unwrap(), nrm)) {
+            hi = Some(i);
+        }
+    }
+    let (lo, hi) = (lo?, hi?);
+    Some(Stack {
+        first: pos[lo].unwrap(),
+        pos: Some(pos),
+        used: Some(used),
+        gap,
+        max_gap: Some(max_gap),
+        ends: [lo, hi],
+        dir: nrm,
+        step: scale(nrm, gap),
+        ..st.clone()
+    })
+}
+
+/// Read every slice's position before building? Always from a file on this device; over HTTP only for a
+/// stack whose ends already show it is uneven (each header is a read; the panel asks first).
+pub fn read_all_positions(st: Option<&Stack>, remote: bool) -> bool {
+    st.is_some_and(|s| !remote || s.uneven)
+}
+
+/// The stacks that join the reference in "all series": the same scan (frame of reference) and modality,
+/// with position tags. A CT's Hounsfield units mean the same in every series, so any orientation joins.
+/// Other modalities differ in contrast series to series, so only same-orientation sections that add new
+/// ground join.
+pub fn merge_set(stacks: &[Option<Stack>], reference: usize, is_ct: bool) -> Vec<usize> {
+    let r = match stacks.get(reference) {
+        Some(Some(r)) => r,
+        _ => return vec![],
+    };
+    let mut out = vec![reference];
+    if !r.positioned {
+        return out;
+    }
+    let slab = |st: &Stack| {
+        let [e0, e1] = ends_of(st);
+        let a = dot(slice_pos(st, e0), r.nrm);
+        let b = dot(slice_pos(st, e1), r.nrm);
+        let g = st.gap / 2.0;
+        (a.min(b) - g, a.max(b) + g)
+    };
+    for (k, st) in stacks.iter().enumerate() {
+        let st = match st {
+            Some(s) if k != reference => s,
+            _ => continue,
+        };
+        if !st.positioned || !st.oriented || !r.oriented {
+            continue;
+        }
+        if let (Some(a), Some(b)) = (&r.frame_uid, &st.frame_uid) {
+            if a != b {
+                continue;
+            }
+        }
+        if st.modality != r.modality {
+            continue;
+        }
+        if !is_ct {
+            if dot(r.nrm, st.nrm).abs() < 0.996 || dot(r.x, st.x).abs() < 0.996 {
+                continue;
+            }
+            let (a0, a1) = slab(st);
+            let overlaps = out.iter().any(|&j| {
+                let (b0, b1) = slab(stacks[j].as_ref().unwrap());
+                let ov = a1.min(b1) - a0.max(b0);
+                ov > 0.5 * (a1 - a0).min(b1 - b0)
+            });
+            if overlaps {
+                continue;
+            }
+        }
+        out.push(k);
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Dims {
+    pub nx: usize,
+    pub ny: usize,
+    pub nz: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Grid {
+    #[cfg_attr(feature = "serde", serde(rename = "X"))]
+    pub x: V3,
+    #[cfg_attr(feature = "serde", serde(rename = "Y"))]
+    pub y: V3,
+    #[cfg_attr(feature = "serde", serde(rename = "N"))]
+    pub nrm: V3,
+    pub origin: V3,
+    pub vox: V3,
+    pub dims: Dims,
+    pub m: M4,
+    pub center: V3,
+    pub radius: f64,
+    pub voxel: f64,
+}
+
+/// The grid over the stacks (the first is the reference: its axes are the grid's). Voxels as fine as the
+/// finest stack, coarsened to fit the budget.
+pub fn plan_grid(stacks: &[Stack], budget: Budget) -> Grid {
+    let r = &stacks[0];
+    let (gx, gy, gn) = (r.x, r.y, r.nrm);
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    let (mut px, mut gap) = (f64::INFINITY, f64::INFINITY);
+    for st in stacks {
+        px = px.min(st.dc).min(st.dr);
+        gap = gap.min(st.gap);
+        for i in ends_of(st) {
+            let p0 = slice_pos(st, i);
+            let (cm, rm) = (st.cols as f64 - 0.5, st.rows as f64 - 0.5);
+            for (c, rr) in [(-0.5, -0.5), (cm, -0.5), (-0.5, rm), (cm, rm)] {
+                let p = add(add(p0, scale(st.x, c * st.dc)), scale(st.y, rr * st.dr));
+                let q = [dot(p, gx), dot(p, gy), dot(p, gn)];
+                for a in 0..3 {
+                    lo[a] = lo[a].min(q[a]);
+                    hi[a] = hi[a].max(q[a]);
+                }
+            }
+            // the slab of slice thickness around its centre
+            let (g, qn) = (st.gap / 2.0, dot(p0, gn));
+            lo[2] = lo[2].min(qn - g);
+            hi[2] = hi[2].max(qn + g);
+        }
+    }
+    let (ex, ey, ez) = (hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+    let vxy = px.max(ex.max(ey) / budget.max_xy as f64);
+    let vz = gap.max(ez / budget.max_z as f64);
+    let fit = |e: f64, v: f64, max: usize| ((e / v - 1e-9).ceil() as usize).clamp(1, max.max(1));
+    let nx = fit(ex, vxy, budget.max_xy);
+    let ny = fit(ey, vxy, budget.max_xy);
+    let nz = fit(ez, vz, budget.max_z);
+    let origin = add(add(scale(gx, lo[0]), scale(gy, lo[1])), scale(gn, lo[2]));
+    let (vx, vy, vzz) = (ex / nx as f64, ey / ny as f64, ez / nz as f64);
+    let m = affine(scale(gx, ex), scale(gy, ey), scale(gn, ez), origin);
+    let center = add(
+        origin,
+        scale(add(add(scale(gx, ex), scale(gy, ey)), scale(gn, ez)), 0.5),
+    );
+    Grid {
+        x: gx,
+        y: gy,
+        nrm: gn,
+        origin,
+        vox: [vx, vy, vzz],
+        dims: Dims { nx, ny, nz },
+        m,
+        center,
+        radius: hypot3(ex, ey, ez) / 2.0,
+        voxel: vx.min(vy).min(vzz),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Chosen {
+    pub list: Vec<usize>,
+    pub spacing: f64,
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub sides: Option<Vec<[f64; 2]>>,
+}
+
+/// The slices of a stack worth reading: one per voxel along the stack's own direction, always the last
+/// one too; by position (with each slice's own two sides) when the stack has every position.
+pub fn choose_slices(grid: &Grid, st: &Stack) -> Chosen {
+    let d = st.dir;
+    let along = hypot3(
+        dot(d, grid.x) * grid.vox[0],
+        dot(d, grid.y) * grid.vox[1],
+        dot(d, grid.nrm) * grid.vox[2],
+    );
+    if let (Some(pos), Some(used)) = (&st.pos, &st.used) {
+        let z = |i: usize| dot(pos[i].unwrap(), st.nrm);
+        let mut idx: Vec<usize> = (0..st.n).filter(|&i| used[i] != 0).collect();
+        idx.sort_by(|&a, &b| z(a).partial_cmp(&z(b)).unwrap());
+        let mut list: Vec<usize> = Vec::new();
+        let last = *idx.last().unwrap();
+        for &i in &idx {
+            if list.is_empty() || z(i) - z(*list.last().unwrap()) >= along * 0.9 || i == last {
+                list.push(i);
+            }
+        }
+        // each chosen slice covers half the way to each neighbour; a gap much wider than the usual one is a
+        // hole (missing files) and stays empty: that side gets only the usual half
+        let gaps: Vec<f64> = list.windows(2).map(|w| z(w[1]) - z(w[0])).collect();
+        let usual = if gaps.is_empty() {
+            st.gap
+        } else {
+            let mut s = gaps.clone();
+            s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            s[s.len() >> 1]
+        };
+        let half = |g: f64| (if g > 1.5 * usual { usual } else { g }) / 2.0;
+        let sides: Vec<[f64; 2]> = (0..list.len())
+            .map(|k| {
+                [
+                    if k > 0 {
+                        half(gaps[k - 1])
+                    } else {
+                        usual / 2.0
+                    },
+                    if k < gaps.len() {
+                        half(gaps[k])
+                    } else {
+                        usual / 2.0
+                    },
+                ]
+            })
+            .collect();
+        let widest = sides
+            .iter()
+            .map(|s| s[0].max(s[1]))
+            .fold(f64::NEG_INFINITY, f64::max);
+        return Chosen {
+            list,
+            spacing: 2.0 * widest,
+            sides: Some(sides),
+        };
+    }
+    let k = (js_round(along / st.gap) as usize).max(1);
+    let mut out: Vec<usize> = (0..st.n).step_by(k).collect();
+    if *out.last().unwrap() != st.n - 1 {
+        out.push(st.n - 1);
+    }
+    Chosen {
+        list: out,
+        spacing: k as f64 * st.gap,
+        sides: None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct PlanEntry {
+    pub s: usize,
+    pub j: usize,
+    pub i: usize,
+    pub reach: usize,
+}
+
+/// Coarse to fine over all stacks: about eight spread slices of every stack first, then the midpoints,
+/// down to all. reach = how many chosen slices on either side this one stands in for until they arrive.
+pub fn build_plan(lists: &[Vec<usize>]) -> Vec<PlanEntry> {
+    let mut passes: Vec<Vec<PlanEntry>> = Vec::new();
+    for (s, list) in lists.iter().enumerate() {
+        let mut st = 1usize;
+        while st * 8 < list.len() {
+            st *= 2;
+        }
+        let mut seen = vec![false; list.len()];
+        let mut p = 0;
+        let mut k = st;
+        while k >= 1 {
+            if passes.len() <= p {
+                passes.push(Vec::new());
+            }
+            let mut j = 0;
+            while j < list.len() {
+                if !seen[j] {
+                    seen[j] = true;
+                    passes[p].push(PlanEntry {
+                        s,
+                        j,
+                        i: list[j],
+                        reach: k,
+                    });
+                }
+                j += k;
+            }
+            k /= 2;
+            p += 1;
+        }
+    }
+    passes.concat()
+}
+
+/// The volume being built: values (1..255; 0 = no slice reached this voxel) and, per voxel, the quality
+/// byte of `place_slice` (distance to the slice that wrote it in 1/8 voxel, low 7 bits; bit 7 = inside
+/// that slice's own slab; 255 = none).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Volume {
+    pub dims: Dims,
+    pub vol: Vec<u8>,
+    pub qual: Vec<u8>,
+}
+pub fn volume_buffers(dims: Dims) -> Volume {
+    let n = dims.nx * dims.ny * dims.nz;
+    Volume {
+        dims,
+        vol: vec![0; n],
+        qual: vec![255; n],
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Range {
+    pub lo: f64,
+    pub hi: f64,
+}
+pub const CT_LO: f64 = -1024.0;
+pub const CT_HI: f64 = 3071.0;
+/// a CT's padding (outside the scanned range): exactly the lowest stored number, never noisy real air
+pub const CT_PAD: f64 = -1024.0;
+
+/// The stored range in rescaled units (CT: fixed Hounsfield units; others: around the file's own window).
+pub fn store_range(is_ct: bool, wc0: Option<f64>, ww0: Option<f64>) -> Range {
+    if is_ct {
+        return Range {
+            lo: CT_LO,
+            hi: CT_HI,
+        };
+    }
+    let w = match ww0 {
+        Some(w) if w.is_finite() && w > 1.0 => w,
+        _ => 256.0,
+    };
+    let c = match wc0 {
+        Some(c) if c.is_finite() => c,
+        _ => w / 2.0,
+    };
+    Range {
+        lo: c - w / 2.0,
+        hi: c + w,
+    }
+}
+pub fn to_norm(value: f64, r: Range) -> f64 {
+    ((value - r.lo) / (r.hi - r.lo)).clamp(0.0, 1.0)
+}
+
+/// a slice's own slab: one half-thickness, or one each way along the stack normal (lo toward lower positions)
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(untagged))]
+pub enum Final {
+    Both(f64),
+    Sides { lo: f64, hi: f64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Slab {
+    #[cfg_attr(feature = "serde", serde(rename = "final"))]
+    pub fin: Final,
+    pub half: f64,
+}
+
+/// The slab of one planned slice: its own (final) half-thickness, and the wider one while it stands in for
+/// neighbours not read yet (reach).
+pub fn slab_for(spacing: f64, reach: usize, voxel: f64) -> Slab {
+    let fin = spacing / 2.0 + voxel * 0.01;
+    Slab {
+        fin: Final::Both(fin),
+        half: (spacing * reach as f64) / 2.0 + voxel * 0.01,
+    }
+}
+/// The slab of entry j of a chosen list: by its own sides when the stack has every position.
+pub fn slab_of(chosen: &Chosen, j: usize, reach: usize, voxel: f64) -> Slab {
+    match &chosen.sides {
+        None => slab_for(chosen.spacing, reach, voxel),
+        Some(sides) => {
+            let [lo, hi] = sides[j];
+            let e = voxel * 0.01;
+            Slab {
+                fin: Final::Sides {
+                    lo: lo + e,
+                    hi: hi + e,
+                },
+                half: lo.max(hi) * reach as f64 + e,
+            }
+        }
+    }
+}
+
+/// One slice into the volume: every voxel within `half_slab` mm of the slice plane that the slice covers
+/// takes the slice's value there (k x k pixels averaged over a voxel's width), unless a nearer slice
+/// already wrote it; never past the stack's own ends. Pixels at or below `pad_at` (rescaled) are padding:
+/// a voxel of only padding is written as "no data" (0) by position. Any orientation: the march runs over the
+/// two grid axes closest to the slice plane and solves the third. Returns the [z0, z1) layers touched.
+#[allow(clippy::too_many_arguments)]
+pub fn place_slice<T: Copy + Into<f64>>(
+    grid: &Grid,
+    buf: &mut Volume,
+    st: &Stack,
+    pos: V3,
+    px: &[T],
+    slope: f64,
+    icept: f64,
+    range: Range,
+    half_slab: f64,
+    pad_at: Option<f64>,
+    fin: Option<Final>,
+) -> Option<(usize, usize)> {
+    let Dims { nx, ny, nz } = grid.dims;
+    let [vx, vy, vz] = grid.vox;
+    let n = st.nrm;
+    let a = [
+        vx * dot(n, grid.x),
+        vy * dot(n, grid.y),
+        vz * dot(n, grid.nrm),
+    ]; // mm per voxel step, along the normal
+    let b = dot(n, sub(pos, grid.origin));
+    let mut d_ax = 0;
+    for k in 1..3 {
+        if a[k].abs() > a[d_ax].abs() {
+            d_ax = k;
+        }
+    }
+    let u_ax = if d_ax == 0 { 1 } else { 0 };
+    let v_ax = if d_ax == 2 { 1 } else { 2 };
+    let size = [nx, ny, nz];
+    let strides = [1, nx, nx * ny];
+    let (cols, rows) = (st.cols, st.rows);
+    // the slice's corners in voxel coordinates bound the (u, v) march
+    let (mut u0, mut u1, mut v0, mut v1) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    let (cm, rm) = (cols as f64 - 0.5, rows as f64 - 0.5);
+    for (c, r) in [(-0.5, -0.5), (cm, -0.5), (-0.5, rm), (cm, rm)] {
+        let p = sub(
+            add(add(pos, scale(st.x, c * st.dc)), scale(st.y, r * st.dr)),
+            grid.origin,
+        );
+        let g = [
+            dot(p, grid.x) / vx,
+            dot(p, grid.y) / vy,
+            dot(p, grid.nrm) / vz,
+        ];
+        u0 = u0.min(g[u_ax]);
+        u1 = u1.max(g[u_ax]);
+        v0 = v0.min(g[v_ax]);
+        v1 = v1.max(g[v_ax]);
+    }
+    let ua = u0.floor().max(0.0) as i64;
+    let ub = (u1.ceil() as i64).min(size[u_ax] as i64);
+    let va = v0.floor().max(0.0) as i64;
+    let vb = (v1.ceil() as i64).min(size[v_ax] as i64);
+    if !u0.is_finite() || !v0.is_finite() || ua >= ub || va >= vb {
+        return None;
+    }
+    let ad = a[d_ax];
+    let slab_vox = (half_slab / ad.abs()).max(0.5);
+    let in_plane = grid.vox[u_ax].max(grid.vox[v_ax]); // a voxel's width across the slice
+    let kc = (js_round(in_plane / st.dc) as i64).clamp(1, 4);
+    let kr = (js_round(in_plane / st.dr) as i64).clamp(1, 4);
+    let scale_q = 255.0 / (range.hi - range.lo);
+    let q_unit = grid.voxel / 8.0;
+    let fin = fin.unwrap_or(Final::Both(half_slab));
+    let pad = pad_at.unwrap_or(f64::NEG_INFINITY);
+    // never past the stack's own ends: a stand-in slab must not paint ground no slice of this series covers
+    let [e0, e1] = ends_of(st);
+    let (n0, n1) = (dot(slice_pos(st, e0), n), dot(slice_pos(st, e1), n));
+    let g2 = st.max_gap.filter(|g| *g != 0.0).unwrap_or(st.gap) / 2.0;
+    let (n_lo, n_hi, pos_n) = (n0.min(n1) - g2, n0.max(n1) + g2, dot(pos, n));
+    let axes = [grid.x, grid.y, grid.nrm];
+    let (mut z0, mut z1) = (i64::MAX, i64::MIN);
+    let mut g = [0.0f64; 3];
+    for v in va..vb {
+        for u in ua..ub {
+            g[u_ax] = u as f64 + 0.5;
+            g[v_ax] = v as f64 + 0.5;
+            let gd = (b - a[u_ax] * g[u_ax] - a[v_ax] * g[v_ax]) / ad; // where the plane crosses this column
+            g[d_ax] = gd;
+            // the plane point in patient mm -> slice pixel
+            let p = add(
+                grid.origin,
+                add(
+                    add(scale(axes[0], g[0] * vx), scale(axes[1], g[1] * vy)),
+                    scale(axes[2], g[2] * vz),
+                ),
+            );
+            let q = sub(p, pos);
+            let cc = dot(q, st.x) / st.dc;
+            let rr = dot(q, st.y) / st.dr;
+            if cc < -0.5 || cc > cm || rr < -0.5 || rr > rm {
+                continue;
+            }
+            let (mut sum, mut cnt) = (0.0f64, 0u32);
+            let ca = js_round(cc - (kc as f64 - 1.0) / 2.0) as i64;
+            let ra = js_round(rr - (kr as f64 - 1.0) / 2.0) as i64;
+            for r in ra.max(0)..(ra + kr).min(rows as i64) {
+                for c in ca.max(0)..(ca + kc).min(cols as i64) {
+                    // a pixel the buffer lacks reads as NaN in JavaScript: never above the padding level
+                    let raw: f64 = match px.get(r as usize * cols + c as usize) {
+                        Some(x) => (*x).into(),
+                        None => continue,
+                    };
+                    if raw * slope + icept > pad {
+                        sum += raw;
+                        cnt += 1;
+                    }
+                }
+            }
+            // only padding under this voxel: the slice measured nothing here - "no data" (0), by position
+            let byte = if cnt == 0 {
+                0u8
+            } else {
+                let val = js_round(((sum / cnt as f64) * slope + icept - range.lo) * scale_q);
+                val.clamp(1.0, 255.0) as u8 // 0 is kept for "no slice here"
+            };
+            let sd = size[d_ax] as f64;
+            if gd < -slab_vox || gd > sd + slab_vox {
+                continue; // the plane passes this column outside the grid
+            }
+            let lo = ((gd - slab_vox - 0.5).ceil().max(0.0)) as i64;
+            let hi = ((gd + slab_vox - 0.5).floor()).min(sd - 1.0) as i64;
+            let near = (gd.floor().max(0.0)).min(sd - 1.0) as i64;
+            let (from, to) = (lo.min(near), hi.max(near));
+            let base = u as usize * strides[u_ax] + v as usize * strides[v_ax];
+            for d in from..=to {
+                let signed = ad * (d as f64 + 0.5 - gd);
+                let dist = signed.abs();
+                if pos_n + signed < n_lo || pos_n + signed > n_hi {
+                    continue;
+                }
+                // quality: distance in 1/8 voxel (low 7 bits, nearer wins), bit 7 = within this slice's own slab
+                let own = match fin {
+                    Final::Both(h) => dist <= h,
+                    Final::Sides { lo, hi } => {
+                        if signed < 0.0 {
+                            -signed <= lo
+                        } else {
+                            signed <= hi
+                        }
+                    }
+                };
+                let qv = (js_round(dist / q_unit).min(126.0) as u8) | if own { 128 } else { 0 };
+                let idx = base + d as usize * strides[d_ax];
+                let old = buf.qual[idx];
+                // nearer wins; at the same (quantised) distance a voxel inside its writer's own slab is never
+                // handed to a slice it lies outside of (else finishing would clear whole layers)
+                if (qv & 127) < (old & 127)
+                    || ((qv & 127) == (old & 127) && ((qv & 128) != 0 || (old & 128) == 0))
+                {
+                    buf.qual[idx] = qv;
+                    buf.vol[idx] = byte;
+                    let z = if d_ax == 2 { d } else { v }; // the grid's third axis is either the depth or v
+                    z0 = z0.min(z);
+                    z1 = z1.max(z);
+                }
+            }
+        }
+    }
+    if z0 <= z1 {
+        Some((z0 as usize, z1 as usize + 1))
+    } else {
+        None
+    }
+}
+
+/// The build has placed every planned slice: a voxel only a stand-in reached becomes "no data", so the
+/// finished volume is the same whatever order the slices arrived in. Returns how many it cleared.
+pub fn finish_volume(buf: &mut Volume) -> usize {
+    let mut n = 0;
+    for i in 0..buf.vol.len() {
+        if buf.qual[i] & 128 == 0 && buf.vol[i] != 0 {
+            buf.vol[i] = 0;
+            buf.qual[i] = 255;
+            n += 1;
+        }
+    }
+    n
+}
+
+/// a 256-bin histogram of 8-bit values
+pub fn histogram(layer: &[u8], hist: &mut [u32; 256]) {
+    for &v in layer {
+        hist[v as usize] += 1;
+    }
+}
+/// Otsu's threshold over a 256-bin histogram (separates air from tissue on an MR)
+pub fn otsu(hist: &[f64; 256]) -> usize {
+    let (mut total, mut sum) = (0.0, 0.0);
+    for (i, &h) in hist.iter().enumerate() {
+        total += h;
+        sum += i as f64 * h;
+    }
+    if total == 0.0 {
+        return 64;
+    }
+    let (mut wb, mut sumb, mut best, mut at) = (0.0, 0.0, 0.0, 64usize);
+    for (t, &h) in hist.iter().enumerate().take(255) {
+        wb += h;
+        if wb == 0.0 {
+            continue;
+        }
+        let wf = total - wb;
+        if wf == 0.0 {
+            break;
+        }
+        sumb += t as f64 * h;
+        let (mb, mf) = (sumb / wb, (sum - sumb) / wf);
+        let v = wb * wf * (mb - mf) * (mb - mf);
+        if v > best {
+            best = v;
+            at = t;
+        }
+    }
+    at
+}
+/// a slice's histogram over the stored range (every step-th pixel), for the Otsu surface level
+pub fn frame_histogram<T: Copy + Into<f64>>(
+    px: &[T],
+    slope: f64,
+    icept: f64,
+    r: Range,
+    step: usize,
+) -> [u32; 256] {
+    let mut h = [0u32; 256];
+    let k = 255.0 / (r.hi - r.lo);
+    let mut i = 0;
+    while i < px.len() {
+        let raw: f64 = px[i].into();
+        let q = js_round((raw * slope + icept - r.lo) * k);
+        h[q.clamp(0.0, 255.0) as usize] += 1;
+        i += step.max(1);
+    }
+    h
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Look {
+    pub key: String,
+    pub kind: String,
+    pub level: f64,
+}
+/// The looks a series offers: a CT has fixed Hounsfield thresholds, anything else a surface at its Otsu
+/// threshold. level = the surface threshold (0..1) or, for the projections, the brightness (0..1).
+pub fn looks(is_ct: bool, otsu_t: f64) -> Vec<Look> {
+    let l = |k: &str, kind: &str, level: f64| Look {
+        key: k.into(),
+        kind: kind.into(),
+        level,
+    };
+    if is_ct {
+        let r = Range {
+            lo: CT_LO,
+            hi: CT_HI,
+        };
+        return vec![
+            l("skin", "surface", to_norm(-300.0, r)),
+            l("bone", "surface", to_norm(300.0, r)),
+            l("xray", "xray", 0.5),
+        ];
+    }
+    vec![
+        l("surface", "surface", otsu_t.max(8.0) / 255.0),
+        l("mip", "mip", 0.5),
+    ]
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct LevelRange {
+    pub min: f64,
+    pub max: f64,
+}
+pub fn level_range(kind: &str, is_ct: bool) -> LevelRange {
+    if kind != "surface" {
+        return LevelRange { min: 0.0, max: 1.0 };
+    }
+    if is_ct {
+        let r = Range {
+            lo: CT_LO,
+            hi: CT_HI,
+        };
+        LevelRange {
+            min: to_norm(-900.0, r),
+            max: to_norm(1800.0, r),
+        }
+    } else {
+        LevelRange {
+            min: 0.01,
+            max: 0.9,
+        }
+    }
+}
+/// what the slider's value means: Hounsfield units on a CT surface, a percent otherwise
+pub fn level_text(kind: &str, is_ct: bool, level: f64) -> String {
+    if kind == "surface" && is_ct {
+        format!("{} HU", js_round(CT_LO + level * (CT_HI - CT_LO)) as i64)
+    } else {
+        format!("{} %", js_round(level * 100.0) as i64)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct View {
+    pub yaw: f64,
+    pub pitch: f64,
+    #[cfg_attr(feature = "serde", serde(default = "one"))]
+    pub zoom: f64,
+}
+#[cfg(feature = "serde")]
+fn one() -> f64 {
+    1.0
+}
+pub const DEFAULT_VIEW: View = View {
+    yaw: -0.5,
+    pitch: 0.35,
+    zoom: 1.0,
+};
+
+/// patient LPS -> view (x right, y up, z toward the viewer). yaw 0 / pitch 0 = facing the patient (their
+/// left on our right, head up); pitch > 0 looks down from above, yaw turns about the vertical. Rows.
+pub fn view_rotation(yaw: f64, pitch: f64) -> [V3; 3] {
+    let (cy, sy, cp, sp) = (yaw.cos(), yaw.sin(), pitch.cos(), pitch.sin());
+    let b = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]];
+    let ry = [[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]];
+    let rx = [[1.0, 0.0, 0.0], [0.0, cp, -sp], [0.0, sp, cp]];
+    let m3 = |p: [V3; 3], q: [V3; 3]| {
+        let mut o = [[0.0; 3]; 3];
+        for (r, row) in p.iter().enumerate() {
+            for j in 0..3 {
+                o[r][j] = row[0] * q[0][j] + row[1] * q[1][j] + row[2] * q[2][j];
+            }
+        }
+        o
+    };
+    m3(rx, m3(ry, b))
+}
+pub fn clamp_pitch(p: f64) -> f64 {
+    p.clamp(-1.5, 1.5)
+}
+pub fn clamp_zoom3d(z: f64) -> f64 {
+    z.clamp(0.5, 8.0)
+}
+
+/// view -> texture: tex = M^-1 (center + radius * R^T view)
+pub fn ray_matrix(grid: &Grid, view: View) -> Result<M4, Singular> {
+    let r = view_rotation(view.yaw, view.pitch);
+    let k = grid.radius;
+    Ok(mul4(
+        &inv_affine(&grid.m)?,
+        &affine(scale(r[0], k), scale(r[1], k), scale(r[2], k), grid.center),
+    ))
+}
+pub fn view_half(aspect: f64, zoom: f64) -> [f64; 2] {
+    if aspect >= 1.0 {
+        [aspect / zoom, 1.0 / zoom]
+    } else {
+        [1.0 / zoom, 1.0 / (aspect * zoom)]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Plane {
+    pub n: V3,
+    pub c: f64,
+}
+/// The slice at pos (normal dir) as a plane in texture space: dot(n, p) = c, n unit length, turned toward the
+/// viewer so that with the cut on the half dot(n, p) > c goes and the cut face always faces the camera.
+pub fn slice_plane(grid: &Grid, pos: V3, dir: V3, view: View) -> Plane {
+    let r = view_rotation(view.yaw, view.pitch);
+    let toward = if dot(r[2], dir) >= 0.0 { 1.0 } else { -1.0 };
+    let m = &grid.m;
+    let d = scale(dir, toward);
+    let n = [
+        m[0] * d[0] + m[1] * d[1] + m[2] * d[2],
+        m[4] * d[0] + m[5] * d[1] + m[6] * d[2],
+        m[8] * d[0] + m[9] * d[1] + m[10] * d[2],
+    ];
+    let c = dot(sub(pos, [m[12], m[13], m[14]]), d);
+    let l = len(n);
+    Plane {
+        n: scale(n, 1.0 / l),
+        c: c / l,
+    }
+}
+
+/// ray / unit box in texture space: [t_near, t_far]
+pub fn box_hit(o: V3, d: V3) -> Option<[f64; 2]> {
+    let (mut t0, mut t1) = (f64::NEG_INFINITY, f64::INFINITY);
+    for a in 0..3 {
+        if d[a].abs() < 1e-12 {
+            if o[a] < 0.0 || o[a] > 1.0 {
+                return None;
+            }
+            continue;
+        }
+        let (mut ta, mut tb) = ((0.0 - o[a]) / d[a], (1.0 - o[a]) / d[a]);
+        if ta > tb {
+            std::mem::swap(&mut ta, &mut tb);
+        }
+        t0 = t0.max(ta);
+        t1 = t1.min(tb);
+    }
+    if t1 > t0.max(0.0) {
+        Some([t0.max(0.0), t1])
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Clip {
+    pub o: V3,
+    pub d: V3,
+    pub t0: f64,
+    pub t1: f64,
+    #[cfg_attr(feature = "serde", serde(rename = "viaFace"))]
+    pub via_face: bool,
+}
+/// the ray through view point (sx, sy) clipped to the box and the cut
+pub fn clip_ray(a: &M4, sx: f64, sy: f64, cut: bool, plane: Option<Plane>) -> Option<Clip> {
+    let o = apply4(a, [sx, sy, 2.0], 1.0);
+    let d = apply4(a, [0.0, 0.0, -1.0], 0.0);
+    let [mut t0, mut t1] = box_hit(o, d)?;
+    let mut via_face = false;
+    if cut {
+        let pl = plane?;
+        let dn = dot(pl.n, d);
+        let on = dot(pl.n, o) - pl.c;
+        if dn.abs() <= 1e-12 {
+            if on > 0.0 {
+                return None; // parallel to the cut, on the removed side
+            }
+        } else {
+            let tp = -on / dn;
+            if dn < 0.0 {
+                if tp > t0 {
+                    t0 = tp;
+                    via_face = true;
+                }
+            } else {
+                t1 = t1.min(tp);
+            }
+        }
+        if t1 <= t0 {
+            return None;
+        }
+    }
+    Some(Clip {
+        o,
+        d,
+        t0,
+        t1,
+        via_face,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct PickOpt {
+    pub kind: String,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub level: f64,
+    pub step: f64,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub cut: bool,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub plane: Option<Plane>,
+    #[cfg_attr(feature = "serde", serde(default, rename = "faceLevel"))]
+    pub face_level: Option<f64>,
+}
+/// The screen point -> the texture point it shows, by the same march as the shader (nearest voxel): the
+/// first voxel at or over the surface level, or the brightest one for a projection; a ray entering through
+/// the cut face stops on the slice itself when tissue is there.
+pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOpt) -> Option<V3> {
+    let r = clip_ray(a, sx, sy, opt.cut, opt.plane)?;
+    let (o, d) = (r.o, r.d);
+    let p = |t: f64| [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
+    let at = |q: V3| {
+        let ix = |v: f64, n: usize| ((v * n as f64).floor().max(0.0) as usize).min(n - 1);
+        vol.get((ix(q[2], dims.nz) * dims.ny + ix(q[1], dims.ny)) * dims.nx + ix(q[0], dims.nx))
+            .copied()
+            .unwrap_or(0) as f64
+    };
+    let face = opt.face_level.unwrap_or(f64::NAN);
+    if r.via_face && at(p(r.t0 + opt.step * 0.5)) >= face * 255.0 {
+        return Some(p(r.t0));
+    }
+    if opt.step.is_nan() || opt.step <= 0.0 {
+        return None;
+    }
+    let (mut best, mut best_t) = (-1.0, -1.0);
+    let mut t = r.t0;
+    while t <= r.t1 {
+        let v = at(p(t));
+        if opt.kind == "surface" {
+            if v >= opt.level * 255.0 {
+                return Some(p(t));
+            }
+        } else if v > best {
+            best = v;
+            best_t = t;
+        }
+        t += opt.step;
+    }
+    if opt.kind != "surface" && best > 0.0 {
+        Some(p(best_t))
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Pick {
+    pub s: usize,
+    pub i: usize,
+}
+/// A patient point -> the slice to show: the current stack's nearest slice when the point lies within it,
+/// else the first other stack of the same scan and modality that holds it, else the current one clamped.
+pub fn slice_pick(stacks: &[Option<Stack>], current: usize, p: V3) -> Option<Pick> {
+    // along the slice normal, not the step: a gantry-tilted stack steps sideways too
+    let k_of = |st: &Stack| -> f64 {
+        match (&st.pos, &st.used) {
+            (Some(pos), Some(used)) => {
+                let (mut best, mut bd) = (None, f64::INFINITY);
+                for i in 0..st.n {
+                    if used[i] == 0 {
+                        continue;
+                    }
+                    let dd = dot(sub(p, pos[i].unwrap()), st.nrm).abs();
+                    if dd < bd {
+                        bd = dd;
+                        best = Some(i);
+                    }
+                }
+                if bd <= st.max_gap.filter(|g| *g != 0.0).unwrap_or(st.gap) {
+                    best.map_or(-1.0, |b| b as f64)
+                } else if dot(sub(p, st.first), st.nrm) < 0.0 {
+                    -1.0
+                } else {
+                    st.n as f64
+                }
+            }
+            _ => dot(sub(p, st.first), st.nrm) / dot(st.step, st.nrm),
+        }
+    };
+    let inside = |st: &Stack| -> Option<usize> {
+        let k = k_of(st);
+        if !(k >= -0.5 && k <= st.n as f64 - 0.5) {
+            return None;
+        }
+        let i = js_round(k) as usize;
+        let q = sub(p, slice_pos(st, i));
+        let (c, r) = (dot(q, st.x) / st.dc, dot(q, st.y) / st.dr);
+        if c >= -0.5 && c <= st.cols as f64 - 0.5 && r >= -0.5 && r <= st.rows as f64 - 0.5 {
+            Some(i)
+        } else {
+            None
+        }
+    };
+    let cur = stacks.get(current).and_then(|s| s.as_ref());
+    if let Some(c) = cur {
+        if let Some(i) = inside(c) {
+            return Some(Pick { s: current, i });
+        }
+    }
+    let same_scan = |st: &Stack| match cur {
+        None => true,
+        Some(c) => {
+            st.modality == c.modality
+                && match (&c.frame_uid, &st.frame_uid) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                }
+        }
+    };
+    for (s, st) in stacks.iter().enumerate() {
+        let st = match st {
+            Some(x) if s != current && same_scan(x) => x,
+            _ => continue, // another scan (frame of reference) or modality never takes a tap
+        };
+        if let Some(i) = inside(st) {
+            return Some(Pick { s, i });
+        }
+    }
+    let c = cur?;
+    let k = k_of(c);
+    Some(Pick {
+        s: current,
+        i: js_round(k).max(0.0).min(c.n as f64 - 1.0) as usize,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct AxisLabel {
+    pub t: String,
+    pub x: f64,
+    pub y: f64,
+    pub show: bool,
+    pub front: bool,
+}
+/// The orientation letters around the 3D view (H / F for head / feet, as the slice view's edge letters):
+/// where each patient direction points on screen, hidden when it points mostly out of the screen.
+pub fn axis_labels(view: View) -> Vec<AxisLabel> {
+    let r = view_rotation(view.yaw, view.pitch);
+    let dirs: [(&str, V3); 6] = [
+        ("L", [1.0, 0.0, 0.0]),
+        ("R", [-1.0, 0.0, 0.0]),
+        ("P", [0.0, 1.0, 0.0]),
+        ("A", [0.0, -1.0, 0.0]),
+        ("H", [0.0, 0.0, 1.0]),
+        ("F", [0.0, 0.0, -1.0]),
+    ];
+    dirs.iter()
+        .map(|(t, v)| {
+            let (x, y, z) = (dot(r[0], *v), dot(r[1], *v), dot(r[2], *v));
+            let l = js_hypot(&[x, y]);
+            AxisLabel {
+                t: (*t).into(),
+                x: if l > 1e-6 { x / l } else { 0.0 },
+                y: if l > 1e-6 { y / l } else { 0.0 },
+                show: l > 0.35,
+                front: z > 0.0,
+            }
+        })
+        .collect()
+}
+
+/// a tap, not a drag: short and still
+pub fn is_tap(ms: f64, moved_px: f64) -> bool {
+    ms < 450.0 && moved_px < 8.0
+}
+/// texture point -> patient mm
+pub fn tex_to_patient(grid: &Grid, p: V3) -> V3 {
+    apply4(&grid.m, p, 1.0)
+}
+
+#[cfg(test)]
+mod tests;

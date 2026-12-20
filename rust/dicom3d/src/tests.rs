@@ -1,0 +1,276 @@
+// The engine's own checks; the browser's suites (test/dicom_vol*.test.js, test/review/) run against the
+// WebAssembly build and compare it with the old JavaScript engine (test/dicom_vol_parity.test.js).
+use super::*;
+
+fn hdr(ipp: V3) -> Header {
+    Header {
+        iop: Some(vec![
+            Some(1.0),
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+            Some(1.0),
+            Some(0.0),
+        ]),
+        ipp: Some(ipp.iter().map(|v| Some(*v)).collect()),
+        spacing: Some(SpacingIn {
+            r: Some(1.0),
+            c: Some(1.0),
+        }),
+        thickness: Some(1.0),
+        cols: Some(16.0),
+        rows: Some(16.0),
+        frame_uid: Some("1.2".into()),
+        modality: Some("CT".into()),
+        samples: Some(1.0),
+        frames: Some(1.0),
+    }
+}
+fn even(n: usize) -> Stack {
+    stack_info(
+        Some(&hdr([0.0; 3])),
+        Some(&hdr([0.0, 0.0, n as f64 - 1.0])),
+        n,
+        None,
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn js_round_is_half_up() {
+    assert_eq!(js_round(0.5), 1.0);
+    assert_eq!(js_round(-0.5), 0.0);
+    assert_eq!(js_round(-1.5), -1.0);
+    assert_eq!(js_round(2.4999), 2.0);
+}
+
+#[test]
+fn inverse_of_an_affine_and_a_flat_one() {
+    let m = affine(
+        [2.0, 0.0, 0.0],
+        [0.0, 3.0, 0.0],
+        [0.0, 1.0, 4.0],
+        [5.0, 6.0, 7.0],
+    );
+    let i = inv_affine(&m).unwrap();
+    let id = mul4(&m, &i);
+    for (k, v) in id.iter().enumerate() {
+        let want = if k % 5 == 0 { 1.0 } else { 0.0 };
+        assert!((v - want).abs() < 1e-12, "{k}: {v}");
+    }
+    assert_eq!(inv_affine(&[0.0; 16]), Err(Singular));
+}
+
+#[test]
+fn stacks_and_what_is_not_one() {
+    let st = even(16);
+    assert!(st.positioned && st.oriented && !st.uneven);
+    assert_eq!(st.gap, 1.0);
+    assert_eq!(slice_pos(&st, 3), [0.0, 0.0, 3.0]);
+    // one image, a time series, a colour clip
+    assert!(stack_info(Some(&hdr([0.0; 3])), Some(&hdr([0.0; 3])), 1, None, None).is_none());
+    assert!(stack_info(Some(&hdr([0.0; 3])), Some(&hdr([0.0; 3])), 9, None, None).is_none());
+    let mut colour = hdr([0.0; 3]);
+    colour.samples = Some(3.0);
+    assert!(stack_info(Some(&colour), Some(&hdr([0.0, 0.0, 9.0])), 10, None, None).is_none());
+    // a second slice 3 mm on where the average step is 1 mm: uneven
+    let un = stack_info(
+        Some(&hdr([0.0; 3])),
+        Some(&hdr([0.0, 0.0, 9.0])),
+        10,
+        Some(&hdr([0.0, 0.0, 3.0])),
+        Some(&hdr([0.0, 0.0, 8.0])),
+    )
+    .unwrap();
+    assert!(un.uneven);
+}
+
+#[test]
+fn positions_drop_duplicates_and_keep_the_ends() {
+    let st = even(5);
+    let ipps = [
+        Some([0.0, 0.0, 4.0]),
+        Some([0.0, 0.0, 0.0]),
+        Some([0.0, 0.0, 0.0]),
+        None,
+        Some([0.0, 0.0, 1.0]),
+    ];
+    let w = with_positions(&st, &ipps).unwrap();
+    assert_eq!(w.used.as_ref().unwrap(), &vec![1, 1, 0, 0, 1]);
+    assert_eq!(w.ends, [1, 0]);
+    assert_eq!(w.gap, 1.0);
+    assert_eq!(w.max_gap, Some(3.0));
+    assert!(with_positions(&st, &[Some([0.0; 3]), None, None, None, None]).is_none());
+}
+
+#[test]
+fn one_slice_lands_on_its_layer_and_ties_keep_the_own_slab() {
+    let st = even(16);
+    let g = plan_grid(
+        std::slice::from_ref(&st),
+        Budget {
+            max_xy: 4096,
+            max_z: 4096,
+        },
+    );
+    assert_eq!(
+        g.dims,
+        Dims {
+            nx: 16,
+            ny: 16,
+            nz: 16
+        }
+    );
+    let mut buf = volume_buffers(g.dims);
+    let px = vec![100u16; 256];
+    let r = Range { lo: 0.0, hi: 255.0 };
+    assert_eq!(
+        place_slice(
+            &g,
+            &mut buf,
+            &st,
+            slice_pos(&st, 5),
+            &px,
+            1.0,
+            0.0,
+            r,
+            0.5,
+            None,
+            None
+        ),
+        Some((5, 6))
+    );
+    assert_eq!(buf.vol[(5 * 16 + 4) * 16 + 4], 100);
+    assert_eq!(buf.qual[(4 * 16 + 4) * 16 + 4], 255);
+    // padding only: no data, written by position
+    let pad = vec![0u16; 256];
+    place_slice(
+        &g,
+        &mut buf,
+        &st,
+        slice_pos(&st, 7),
+        &pad,
+        1.0,
+        -1024.0,
+        r,
+        0.5,
+        Some(CT_PAD),
+        None,
+    );
+    assert_eq!(buf.vol[(7 * 16 + 4) * 16 + 4], 0);
+    assert_ne!(buf.qual[(7 * 16 + 4) * 16 + 4], 255);
+    // a short pixel buffer is padding where it lacks pixels, never a crash
+    place_slice(
+        &g,
+        &mut buf,
+        &st,
+        slice_pos(&st, 9),
+        &px[..10],
+        1.0,
+        0.0,
+        r,
+        0.5,
+        None,
+        None,
+    );
+    assert_eq!(buf.vol[(9 * 16) * 16 + 3], 100);
+    assert_eq!(buf.vol[(9 * 16 + 4) * 16 + 4], 0);
+    assert_eq!(finish_volume(&mut buf), 0);
+}
+
+#[test]
+fn plan_is_coarse_to_fine_and_complete() {
+    let lists = vec![(0..40).collect::<Vec<_>>(), vec![0, 1, 2]];
+    let p = build_plan(&lists);
+    assert_eq!(p.len(), 43);
+    assert_eq!(
+        p[0],
+        PlanEntry {
+            s: 0,
+            j: 0,
+            i: 0,
+            reach: 8
+        }
+    );
+    let mut seen: Vec<_> = p.iter().filter(|e| e.s == 0).map(|e| e.j).collect();
+    seen.sort();
+    assert_eq!(seen, (0..40).collect::<Vec<_>>());
+}
+
+#[test]
+fn ds_nums_reads_like_parse_float() {
+    assert_eq!(
+        ds_nums(Some(" 1.5\\-2e1\\3x"), 3),
+        Some(vec![1.5, -20.0, 3.0])
+    );
+    assert_eq!(ds_nums(Some("1\\\\3"), 3), None);
+    assert_eq!(
+        ds_nums(Some(".5\\5.\\-.25e-1"), 3),
+        Some(vec![0.5, 5.0, -0.025])
+    );
+    assert_eq!(ds_nums(Some("Infinity\\1\\2"), 3), None);
+    assert_eq!(ds_nums(None, 1), None);
+}
+
+#[test]
+fn pick_and_view() {
+    let st = even(16);
+    let g = plan_grid(
+        std::slice::from_ref(&st),
+        Budget {
+            max_xy: 4096,
+            max_z: 4096,
+        },
+    );
+    let mut vol = vec![0u8; 16 * 16 * 16];
+    for z in 10..16 {
+        for i in 0..256 {
+            vol[z * 256 + i] = 200;
+        }
+    }
+    let a = ray_matrix(
+        &g,
+        View {
+            yaw: 0.0,
+            pitch: -1.5,
+            zoom: 1.0,
+        },
+    )
+    .unwrap(); // from below: the feet side
+    let opt = PickOpt {
+        kind: "surface".into(),
+        level: 0.5,
+        step: 0.002,
+        cut: false,
+        plane: None,
+        face_level: None,
+    };
+    let p = pick_point(&vol, g.dims, &a, 0.0, 0.0, &opt).unwrap();
+    assert!((p[2] - 10.0 / 16.0).abs() < 0.02, "{p:?}");
+    let pick = slice_pick(&[Some(st)], 0, tex_to_patient(&g, p)).unwrap();
+    assert_eq!(pick, Pick { s: 0, i: 10 });
+    assert_eq!(
+        level_text(
+            "surface",
+            true,
+            to_norm(
+                -300.0,
+                Range {
+                    lo: CT_LO,
+                    hi: CT_HI
+                }
+            )
+        ),
+        "-300 HU"
+    );
+    assert_eq!(
+        axis_labels(View {
+            yaw: 0.0,
+            pitch: 0.0,
+            zoom: 1.0
+        })[4]
+            .t,
+        "H"
+    );
+}
