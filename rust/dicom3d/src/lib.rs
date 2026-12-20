@@ -1844,12 +1844,12 @@ pub fn slice_pick(
     })
 }
 
-// The kind of each image of a stack read slice by slice (diffusion b0 / b1000, echoes): (pass, place at its
-// position). A series has as many kinds as most of its positions have images; with one, every image is one kind.
-// Stored kind after kind, the kind is the pass: a pass ends where the positions jump back against the series' own
-// direction (a lost file does not move that). Stored interleaved, it is the place in a run of one position - which a
-// lost file shifts, so where the instance numbers run on with few holes each image's slot gives the place. None for
-// an image without a position.
+// The kind of each image of a stack read slice by slice (diffusion b0 / b1000, echoes): (kind stored after kind, place
+// at its position). A series has as many kinds as most of its positions have images; with one, every image is one
+// kind. Stored kind after kind, a kind ends in file order where one of its positions comes again (a lost file does not
+// move that, nor does acquisition order). Stored interleaved, it is the place in a run of one position - which a lost
+// file shifts, so where the instance numbers run on with few holes each image's slot gives the place. None for an
+// image without a position.
 fn image_kinds(st: &Stack) -> Vec<Option<(usize, usize)>> {
     let zs: Vec<Option<f64>> = (0..st.n)
         .map(|i| {
@@ -1876,20 +1876,12 @@ fn kinds_from(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Vec<Option<(u
     if kinds <= 1 {
         return one();
     }
-    let mut dir = 0.0;
-    let mut last = None;
-    for v in zs.iter().flatten() {
-        if let Some(l) = last {
-            let d: f64 = v - l;
-            if d.abs() >= 0.01 {
-                dir += d.signum();
-            }
-        }
-        last = Some(*v);
-    }
+    // in file order: a kind ends where one of its positions comes again (a lost file never does that, nor does a kind
+    // stored in acquisition order, odd slices then even); runs of one position, for the interleaved layout
     let mut out = Vec::with_capacity(zs.len());
-    let mut runs = Vec::<(usize, usize)>::new(); // (first image, length) of each run of one position
-    let (mut pass, mut run, mut last) = (0usize, 0usize, None::<f64>);
+    let mut runs = Vec::<(usize, usize)>::new(); // (first image, length)
+    let mut in_kind: Vec<f64> = Vec::new();
+    let (mut kind, mut run, mut last) = (0usize, 0usize, None::<f64>);
     for (i, v) in zs.iter().enumerate() {
         let Some(v) = *v else {
             out.push(None);
@@ -1897,24 +1889,27 @@ fn kinds_from(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Vec<Option<(u
         };
         match last {
             Some(l) if (v - l).abs() < 0.01 => run += 1,
-            Some(l) => {
-                if (v - l) * dir < 0.0 {
-                    pass += 1;
-                }
+            _ => {
                 run = 0;
                 runs.push((i, 0));
             }
-            None => runs.push((i, 0)),
         }
         if let Some(r) = runs.last_mut() {
             r.1 += 1;
         }
+        if run == 0 {
+            if in_kind.iter().any(|q| (q - v).abs() < 0.01) {
+                kind += 1;
+                in_kind.clear();
+            }
+            in_kind.push(v);
+        }
         last = Some(v);
-        out.push(Some((pass, run)));
+        out.push(Some((kind, run)));
     }
-    // kind after kind (runs of one image): the pass
+    // kind after kind (runs of one image)
     if mode(runs.iter().map(|r| r.1 as i64)).unwrap_or(1) <= 1 {
-        return out.into_iter().map(|k| k.map(|(p, _)| (p, 0))).collect();
+        return out.into_iter().map(|k| k.map(|(k, _)| (k, 0))).collect();
     }
     // interleaved: the place in the run, from the slots where they can be had
     let Some(slot) = slots(zs, inst) else {
