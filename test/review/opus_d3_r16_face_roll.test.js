@@ -26,7 +26,7 @@
 // owner and his doctor comparing the canal in the two pictures turn one of them in the head.
 // EXPECTED. For a near-axial slice whose normal leans by up to 2 degrees in any direction: the picture's up within 20
 // degrees of the image's up (as for an exact axial and for a gantry tilt), the eye within 2 degrees of the normal (a
-// lean this small is invisible; looking straight down with the image's up is within it).
+// lean this small is invisible; looking straight down with the image's up is within it; 1e-6 deg of float slack).
 // WHERE. rust/dicom3d/src/lib.rs cam_face: the two-pose branch is taken for any h > 1e-9; when neither pose's up is
 // near the image's up (a lean the camera cannot follow without a roll) it should look straight along the head's axis
 // with the image's up, as the h == 0 branch does.
@@ -74,7 +74,7 @@ for (const [name, X0, Y0] of cases) {
       assert.ok(c, 'setup: something to face');
       const R = rot(c.yaw, c.pitch);
       const off = deg(Math.abs(dot(R[2], st.N))), upOff = deg(dot(R[1], up));
-      if (off > 2 || upOff > 20) bad.push(`from ${pitch > 0 ? 'above' : 'below'}: the eye ${off.toFixed(2)} deg off the normal, the picture's up ${upOff.toFixed(1)} deg from the image's up (yaw ${c.yaw.toFixed(3)}, pitch ${c.pitch.toFixed(4)})`);
+      if (off > 2 + 1e-6 || upOff > 20) bad.push(`from ${pitch > 0 ? 'above' : 'below'}: the eye ${off.toFixed(2)} deg off the normal, the picture's up ${upOff.toFixed(1)} deg from the image's up (yaw ${c.yaw.toFixed(3)}, pitch ${c.pitch.toFixed(4)})`);
     }
     assert.deepEqual(bad, []);
   });

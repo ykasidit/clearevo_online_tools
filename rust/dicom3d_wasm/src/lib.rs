@@ -360,6 +360,7 @@ fn dispatch(s: &mut State, f: &str, a: &[Value]) -> R {
         "camTurn" => to_json(&d::cam_turn(arg(a, 0)?, arg(a, 1)?, arg(a, 2)?)),
         "camInside" => to_json(&d::cam_inside(&grid(a, 0)?, arg(a, 1)?)),
         "camTop" => to_json(&d::cam_top(&grid(a, 0)?, arg(a, 1)?)),
+        "flyReaches" => to_json(&d::fly_reaches(&grid(a, 0)?, arg(a, 1)?)),
         "camFace" => to_json(&d::cam_face(
             &grid(a, 0)?,
             &arg::<d::Cam>(a, 1)?,

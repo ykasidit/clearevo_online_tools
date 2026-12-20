@@ -912,3 +912,37 @@ fn a_tilted_slice_is_faced_along_its_normal_with_its_up_on_top() {
         }
     }
 }
+
+#[test]
+fn a_slice_leaning_sideways_keeps_its_up() {
+    let (_, g, _) = ball();
+    let at = [5.0, -3.0, 2.0];
+    // a near-axial slice leaning about the front-back axis (noise in Image Orientation): the image's up on top
+    for ldeg in [0.01f64, 1.0, 10.0] {
+        let t = ldeg.to_radians();
+        let (x, y) = ([t.cos(), 0.0, t.sin()], [0.0, 1.0, 0.0]);
+        let n = cross(x, y);
+        let up = scale(y, -1.0);
+        let mut c0 = cam_default(&g, DEFAULT_VIEW);
+        c0.pos = [0.0, 0.0, 500.0];
+        let c = cam_face(&g, &c0, at, n, up).unwrap();
+        let r = view_rotation(c.yaw, c.pitch);
+        assert!(dot(r[1], up) > 0.99, "{ldeg}: up {:?}", r[1]);
+        assert!(
+            dot(r[2], n).abs() > (ldeg + 0.5).to_radians().cos(),
+            "{ldeg}: {:?}",
+            r[2]
+        );
+    }
+    // (a drag past straight down: test/review/opus_d3_r16_turn_past.test.js)
+}
+
+#[test]
+fn a_flight_reaches_only_a_point_in_the_scan_box() {
+    let (_, g, _) = ball();
+    assert!(fly_reaches(&g, g.center));
+    let sp = box_span(&g);
+    assert!(!fly_reaches(&g, [sp[0][1] + 1.0, g.center[1], g.center[2]]));
+    assert!(!fly_reaches(&g, [g.center[0], g.center[1], sp[2][0] - 1.0]));
+    assert!(!fly_reaches(&g, [f64::NAN, 0.0, 0.0]));
+}

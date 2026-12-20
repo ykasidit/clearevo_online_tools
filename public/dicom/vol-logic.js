@@ -185,6 +185,7 @@ export function camAim(grid, yaw, pitch, target = null, eye = null) { return cal
 // a long press on the slice view: where the pressed pixel lies, and the eye facing that slice there (null: nothing to face)
 export function slicePoint(ipp, X, Y, dc, dr, col, row) { return call('slicePoint', ipp, X, Y, dc, dr, col, row); }
 export function camFace(grid, cam, p, nrm, up) { return call('camFace', grid, cam, p, nrm, up); }
+export function flyReaches(grid, p) { return call('flyReaches', grid, p); }
 // the see-through look: { look, levels (0..1), alphas }, and a layer's opacity for the slider
 export function seeThrough(isCT, otsuT) { return call('seeThrough', !!isCT, otsuT); }
 export function glassAlpha(alpha, level) { return call('glassAlpha', alpha, level); }

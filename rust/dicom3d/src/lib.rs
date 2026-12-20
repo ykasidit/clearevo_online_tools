@@ -2458,7 +2458,8 @@ pub fn cam_turn(cam: Cam, dyaw: f64, dpitch: f64) -> Cam {
     cam_at(
         cam.target,
         cam.dist,
-        cam.yaw + dyaw,
+        // past straight up / down the picture is upside down: the scene still follows the finger
+        cam.yaw + if cam.pitch.cos() < 0.0 { -dyaw } else { dyaw },
         turn_pitch(cam.pitch, dpitch),
     )
 }
@@ -2491,6 +2492,11 @@ fn box_span(grid: &Grid) -> [[f64; 2]; 3] {
         }
     }
     sp
+}
+/// Can a flight come down over this point and reach it: inside the scan box's span (cam_top keeps the eye over it).
+pub fn fly_reaches(grid: &Grid, p: V3) -> bool {
+    let sp = box_span(grid);
+    (0..3).all(|k| p[k].is_finite() && p[k] >= sp[k][0] && p[k] <= sp[k][1])
 }
 /// The fly-through's start: the eye just above the top of the scan looking straight down, the face toward the top of
 /// the picture and the patient's left on the left (as seen from above); over the point the eye looks at now (aim
@@ -2532,21 +2538,8 @@ pub fn cam_face(grid: &Grid, cam: &Cam, p: V3, nrm: V3, up: V3) -> Option<Cam> {
         w = scale(w, -1.0);
     }
     let pi = std::f64::consts::PI;
-    let h = js_hypot(&[w[0], w[1]]);
-    let (yaw, pitch) = if h > 1e-9 {
-        // two poses look along w (the picture's left-right stays level): the one whose up is nearer the image's up,
-        // past straight up / down where the slice is tilted that way
-        let (y0, p0) = ((-w[0]).atan2(-w[1]), w[2].atan2(h));
-        let alt = (wrap_pi(y0 + pi), wrap_pi(pi - p0));
-        let fit = |(y, q): (f64, f64)| dot(view_rotation(y, q)[1], up);
-        if fit(alt) > fit((y0, p0)) {
-            alt
-        } else {
-            (y0, p0)
-        }
-    } else {
-        // straight along the head's axis: the picture's up, sin(pitch) (sin yaw, cos yaw, 0), is the image's up
-        let k = if w[2] >= 0.0 { 1.0 } else { -1.0 };
+    // straight along the head's axis: the picture's up, sin(pitch) (sin yaw, cos yaw, 0), is the image's up
+    let axis = |k: f64| {
         let (ux, uy) = (up[0] * k, up[1] * k);
         let y = if ux.abs() + uy.abs() > 1e-9 {
             ux.atan2(uy)
@@ -2554,6 +2547,31 @@ pub fn cam_face(grid: &Grid, cam: &Cam, p: V3, nrm: V3, up: V3) -> Option<Cam> {
             pi
         };
         (y, k * CAM_PITCH_MAX)
+    };
+    let h = js_hypot(&[w[0], w[1]]);
+    let k = if w[2] >= 0.0 { 1.0 } else { -1.0 };
+    let (yaw, pitch) = if h > 1e-9 {
+        // two poses look along w (the picture's left-right stays level): the one whose up is nearer the image's up,
+        // past straight up / down where the slice is tilted that way
+        let (y0, p0) = ((-w[0]).atan2(-w[1]), w[2].atan2(h));
+        let alt = (wrap_pi(y0 + pi), wrap_pi(pi - p0));
+        let fit = |(y, q): (f64, f64)| dot(view_rotation(y, q)[1], up) / len(up).max(1e-12);
+        let best = if fit(alt) > fit((y0, p0)) {
+            alt
+        } else {
+            (y0, p0)
+        };
+        // with no roll, a slice leaning sideways from the axial would come out turned: then looking along the
+        // head's axis is nearer (off the normal by the lean only, the image's up on top)
+        let lean = w[2].abs().clamp(-1.0, 1.0).acos();
+        let turned = fit(best).clamp(-1.0, 1.0).acos();
+        if w[2].abs() > 0.5 && turned > lean {
+            axis(k)
+        } else {
+            best
+        }
+    } else {
+        axis(k)
     };
     let d = cam_default(
         grid,
@@ -2591,7 +2609,7 @@ pub fn cam_aim(grid: &Grid, yaw: f64, pitch: f64, target: Option<V3>, eye: Optio
         .map(|e| len(sub(e, t)))
         .unwrap_or(f64::INFINITY);
     // a pose past straight up / down (cam_face) stays as it was
-    let pitch = if pitch.is_finite() && pitch.abs() > CAM_PITCH_MAX {
+    let pitch = if pitch.is_finite() && pitch.abs() >= CAM_PITCH_MAX {
         wrap_pi(pitch)
     } else {
         d.pitch

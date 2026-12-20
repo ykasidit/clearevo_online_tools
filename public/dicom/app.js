@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camAim, camFace, slicePoint, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
+import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camAim, camFace, slicePoint, flyReaches, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree, volSlice } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -1276,10 +1276,13 @@ async function v3FlyRun(signal, resume, aim) {
     last = now;
     if (v3.vs && v3.vs.lost) continue;   // nothing is drawn: the eye waits for the picture
     const before = v3.cam.pos;
-    v3Swim(0, 0, V3_FLY * (v3.flyTest || 1) * dt);   // flyTest: a faster flight in the browser tests
+    // the last 10 mm to a chosen point at a quarter of the pace: its surroundings come into view, not in one step
+    const near = v3.flyAt && !v3.flyAt.passed && v3.cam.target[2] - v3.flyAt.p[2] < 10 ? 0.25 : 1;
+    v3Swim(0, 0, V3_FLY * near * (v3.flyTest || 1) * dt);   // flyTest: a faster flight in the browser tests
     // at the height of the aimed point the flight pauses once: the person looks there (and at the slice view)
     if (v3.flyAt && !v3.flyAt.passed) {
-      const dz = v3.cam.pos[2] - v3.flyAt.p[2];
+      // the point the view turns around reaches it: the aimed point is under the centre mark, a drag looks around it
+      const dz = v3.cam.target[2] - v3.flyAt.p[2];
       if (dz <= 0) {
         v3.flyAt.passed = true;
         if (v3.fly && v3.fly.signal === signal) { v3.fly = null; v3.flyPaused = true; v3FlyButton(); toast(T.v3FlyAtPoint); }
@@ -1298,8 +1301,8 @@ $('vFly').onclick = () => {
   // a second tap pauses where it is, the next goes on from there (Reset starts again from the top)
   if (v3.fly) { v3.fly.abort(); v3.fly = null; v3.flyPaused = true; v3FlyButton(); return; }
   // the slice steps aside in a flight: with the 3D layer off there would be nothing to see
-  if (!v3.grid || !v3.cam || !v3.done || !(v3.op3 > 0)) { toast(T.v3NothingYet); return; }
-  $('vHint').hidden = true;
+  if (!v3.grid || !v3.cam || !v3.done) { toast(T.v3NotBuilt); return; }
+  if (!(v3.op3 > 0)) { toast(T.v3FlyNeeds3d); return; }
   const resume = v3.flyPaused && !camBelow(v3.grid, v3.cam);
   v3.flyPaused = false;
   // a new flight comes down over what the centre mark is on (else over the view's centre)
@@ -1308,9 +1311,12 @@ $('vFly').onclick = () => {
     // a chosen point (a long press, a Detail box around one) is also where the flight pauses on its way down
     const chosen = !!v3.aimP && v3.aimP.cam === v3.cam;
     const c = $('vcv'), p = v3AimPoint(v3Ray(c.clientWidth, c.clientHeight));
+    // a chosen point outside the box on view (a Detail box elsewhere): the flight could not come down over it
+    if (chosen && p && !flyReaches(v3.grid, p)) { toast(T.v3FlyOutside); return; }
     if (p) aim = { ...v3.cam, target: p };
     v3.flyAt = p && chosen ? { p, passed: false, shown: null } : null;
   }
+  $('vHint').hidden = true;
   const ac = new AbortController(); v3.fly = ac; v3FlyButton();
   void v3FlyRun(ac.signal, resume, aim);
 };
@@ -1325,7 +1331,7 @@ $('vDetail').onclick = () => {
   v3.detailAsk = null;   // a question no longer on screen is no question
   // in a Detail box: back to the whole scan - unless a long press has just aimed somewhere: a new box there
   if (v3.detail && !(v3.aimP && v3.aimP.press && v3.aimP.cam === v3.cam)) { v3.camNext = v3.cam && { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: null, eye: null }; v3.detail = null; v3DetailButton(); v3Sync(); return; }
-  if (!v3.grid || !v3.buf || !v3.done || !v3.cam) { toast(T.v3NothingYet); return; }
+  if (!v3.grid || !v3.buf || !v3.done || !v3.cam) { toast(T.v3NotBuilt); return; }
   const c = $('vcv'), ray = v3Ray(c.clientWidth, c.clientHeight);
   if (!(v3.op3 > 0) && !(v3.aimP && v3.aimP.cam === v3.cam)) { toast(T.v3DetailNeeds3d); return; }
   const aim = v3AimPoint(ray);
