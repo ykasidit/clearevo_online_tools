@@ -343,7 +343,7 @@ fn dispatch(s: &mut State, f: &str, a: &[Value]) -> R {
         )),
         "camTurn" => to_json(&d::cam_turn(arg(a, 0)?, arg(a, 1)?, arg(a, 2)?)),
         "camInside" => to_json(&d::cam_inside(&grid(a, 0)?, arg(a, 1)?)),
-        "camTop" => to_json(&d::cam_top(&grid(a, 0)?)),
+        "camTop" => to_json(&d::cam_top(&grid(a, 0)?, arg(a, 1)?)),
         "camBelow" => to_json(&d::cam_below(&grid(a, 0)?, arg(a, 1)?)),
         "seeThrough" => to_json(&d::see_through(
             arg::<Option<bool>>(a, 0)?.unwrap_or(false),

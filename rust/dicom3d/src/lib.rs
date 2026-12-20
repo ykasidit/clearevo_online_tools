@@ -2251,23 +2251,31 @@ pub fn cam_turn(cam: Cam, dyaw: f64, dpitch: f64) -> Cam {
         (cam.pitch + dpitch).clamp(-CAM_PITCH_MAX, CAM_PITCH_MAX),
     )
 }
-// the scan's lowest and highest point along the patient's head-foot axis (LPS z), patient mm
-fn box_span_z(grid: &Grid) -> (f64, f64) {
-    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+// the scan box's span along each patient axis (LPS), patient mm: [lo, hi] for x, y, z
+fn box_span(grid: &Grid) -> [[f64; 2]; 3] {
+    let mut sp = [[f64::INFINITY, f64::NEG_INFINITY]; 3];
     for c in 0..8 {
         let t = [(c & 1) as f64, ((c >> 1) & 1) as f64, ((c >> 2) & 1) as f64];
-        let z = apply4(&grid.m, t, 1.0)[2];
-        lo = lo.min(z);
-        hi = hi.max(z);
+        let p = apply4(&grid.m, t, 1.0);
+        for k in 0..3 {
+            sp[k][0] = sp[k][0].min(p[k]);
+            sp[k][1] = sp[k][1].max(p[k]);
+        }
     }
-    (lo, hi)
+    sp
 }
-/// The fly-through's start: the eye just above the top of the scan over its middle, looking straight down, the face
-/// toward the top of the picture and the patient's left on the left (as seen from above).
-pub fn cam_top(grid: &Grid) -> Cam {
-    let (_, hi) = box_span_z(grid);
+/// The fly-through's start: the eye just above the top of the scan looking straight down, the face toward the top of
+/// the picture and the patient's left on the left (as seen from above); over the point the eye looks at now (aim
+/// first, then fly), kept over the scan, else over its middle.
+pub fn cam_top(grid: &Grid, aim: Option<Cam>) -> Cam {
+    let sp = box_span(grid);
     let k = grid.radius;
-    let eye = [grid.center[0], grid.center[1], hi + FLY_ABOVE * k];
+    let over = |v: f64, i: usize| v.clamp(sp[i][0], sp[i][1]);
+    let at = aim
+        .map(|c| c.target)
+        .filter(|t| t.iter().all(|v| v.is_finite()))
+        .unwrap_or(grid.center);
+    let eye = [over(at[0], 0), over(at[1], 1), sp[2][1] + FLY_ABOVE * k];
     cam_at(
         sub(eye, [0.0, 0.0, CAM_NEAR * k]),
         CAM_NEAR * k,
@@ -2277,7 +2285,7 @@ pub fn cam_top(grid: &Grid) -> Cam {
 }
 /// Has the eye passed below the bottom of the scan (the fly-through is over)?
 pub fn cam_below(grid: &Grid, cam: Cam) -> bool {
-    let (lo, _) = box_span_z(grid);
+    let lo = box_span(grid)[2][0];
     cam_at(cam.target, cam.dist, cam.yaw, cam.pitch).pos[2] < lo - FLY_ABOVE * grid.radius
 }
 /// Is the eye inside the scan's box?

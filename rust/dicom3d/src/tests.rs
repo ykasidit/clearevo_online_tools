@@ -671,7 +671,7 @@ fn the_volume_is_one_kind_and_a_lost_file_stays_a_gap() {
 #[test]
 fn the_fly_through_starts_above_the_head_looking_down_and_ends_below() {
     let (_, g, _) = ball();
-    let c = cam_top(&g);
+    let c = cam_top(&g, None);
     let r = view_rotation(c.yaw, c.pitch);
     // the eye above the top of the scan (z 0..31 mm, LPS z = up), looking straight down, the face up the picture
     assert!(c.pos[2] > 31.0 && c.pos[2] < 31.0 + g.radius, "{:?}", c.pos);
@@ -704,4 +704,28 @@ fn the_fly_through_starts_above_the_head_looking_down_and_ends_below() {
     // a drag can look straight down too (no jump at the first touch), and no further
     assert_eq!(cam_turn(c, 0.0, 0.0).pitch, CAM_PITCH_MAX);
     assert_eq!(cam_turn(c, 0.0, 0.3).pitch, CAM_PITCH_MAX);
+}
+
+#[test]
+fn the_fly_through_starts_over_the_point_looked_at() {
+    let (_, g, _) = ball();
+    // aimed at a point off the middle: the flight starts over it; aimed outside the scan: over its edge
+    let mut aim = cam_default(&g, DEFAULT_VIEW);
+    aim.target = [5.0, 25.0, 3.0];
+    let c = cam_top(&g, Some(aim));
+    assert!(
+        (c.pos[0] - 5.0).abs() < 1e-9 && (c.pos[1] - 25.0).abs() < 1e-9,
+        "{:?}",
+        c.pos
+    );
+    aim.target = [500.0, -500.0, 0.0];
+    let c = cam_top(&g, Some(aim));
+    let sp = box_span(&g);
+    assert!(
+        (c.pos[0] - sp[0][1]).abs() < 1e-9 && (c.pos[1] - sp[1][0]).abs() < 1e-9,
+        "{:?}",
+        c.pos
+    );
+    aim.target = [f64::NAN, 0.0, 0.0];
+    assert_eq!(cam_top(&g, Some(aim)).pos[0], g.center[0]);
 }

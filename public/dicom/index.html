@@ -99,6 +99,7 @@ body.simple .adv{display:none!important}
 #vol3d.tight #vPad button{width:30px;height:30px;font-size:13px}
 #vol3d.tight #vHint{display:none}
 #vFly.on{background:#0d3a5c;border-color:#2aa9e0;color:#8fd8ff}
+#vCtl .aside{opacity:.45}
 #vol3d.tight #vLevelName{display:none}
 .tbtn.na{opacity:.45}
 #vol3d[hidden]{display:none!important}
@@ -199,11 +200,11 @@ body.simple .adv{display:none!important}
       <div id="vCtl">
         <div class="vop"><label><input type="checkbox" id="v3On" checked> <span id="v3OnTxt"></span></label><span class="vopr"><input type="range" id="vOp3" min="0" max="100" value="100"> <span id="vOp3Txt"></span></span></div>
         <div class="vop"><label><input type="checkbox" id="vSlOn" checked> <span id="vSlOnTxt"></span></label><span class="vopr"><input type="range" id="vOpS" min="0" max="100" value="100"> <span id="vOpSTxt"></span></span></div>
+        <button id="vFly" class="vbtn" type="button" aria-pressed="false"></button>
         <select id="vSrc"></select>
         <select id="vLook"></select>
         <label id="vLevelLbl"><span id="vLevelName"></span> <input type="range" id="vLevel" min="0" max="1000" value="500"> <span id="vLevelTxt"></span></label>
         <button id="vCut" class="vbtn on" type="button" aria-pressed="true"></button>
-        <button id="vFly" class="vbtn" type="button" aria-pressed="false"></button>
         <button id="vReset" class="vbtn" type="button"></button>
         <button id="vSave" class="vbtn" type="button"></button>
       </div>

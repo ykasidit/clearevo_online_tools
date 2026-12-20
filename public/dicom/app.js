@@ -716,7 +716,7 @@ const v3 = {
   // slice's own image inside it, each with its opacity (a tick = 0 % or back to where it was)
   cam: null, glass: null, op3: 1, opS: 1, op3Last: 1, opSLast: 1, sliceKey: null,
   done: 0, skipped: 0, missing: 0, ref: null, otsuT: 64, agreed: new Set(), planBytes: 0, testDelay: 0, range: null, rangeKey: null,
-  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0,
+  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false,
 };
 function v3Panel() { return $('vol3d'); }
 // the panel's progress and message boxes hold a spec ({ t: string key, a: its arguments, go: the button's key }),
@@ -1059,9 +1059,13 @@ let frameIdNext = 1;
 function frameId(fr) { if (!frameIds.has(fr)) frameIds.set(fr, frameIdNext++); return frameIds.get(fr); }
 // the slice layer: the current slice's image as the slice view draws it (window, invert), placed where it lies; none
 // until the frame of the current slice is decoded (never the one before at the new place)
+// during a flight the slice layer and the cut step aside: the eye flies beside or through the current slice (an upright
+// slice is a wall along the way, the cut takes away the eye's own side); both come back when it ends
+function v3SliceA() { return v3.fly ? 0 : v3.opS; }
+function v3CutOn(l, pl) { return v3.cut && !v3.fly && !!pl && l.kind === 'surface'; }
 function v3SliceLayer(pl) {
   const st = cur && v3.stacks.get(seriesIndex(cur));
-  if (!pl || !frameIsCurrent() || !st || !(v3.opS > 0)) return null;
+  if (!pl || !frameIsCurrent() || !st || !(v3SliceA() > 0)) return null;
   const key = `${frameId(frame)}:${wc}:${ww}:${invert}`;
   if (key !== v3.sliceKey) { v3.sliceKey = key; volSlice(v3.vs, frame.bitmap ?? paint(frame, wc, ww, invert)); }
   return sliceMap(v3.grid, frame.ipp || slicePos(st, idx), st.X, st.Y, st.dc, st.dr, frame.cols || st.cols, frame.rows || st.rows);
@@ -1084,8 +1088,8 @@ function v3Paint() {
   const ga = l.kind === 'glass' ? v3.glass.alphas.map((a) => glassAlpha(a, v3.level)) : [0, 0];
   volDraw(v3.vs, {
     A: ray.A, half: ray.half, persp: ray.persp, kind: KIND[l.kind], level: lv.level,
-    level2: lv.level2 ?? -1, alpha: [ga[0], ga[1] || 0], color2: V3_COLOR.bone, a3: v3.op3, sliceMap: sm, sliceA: v3.opS,
-    plane: pl || { n: [0, 0, 1], c: -10 }, cut: v3.cut && !!pl && l.kind === 'surface',
+    level2: lv.level2 ?? -1, alpha: [ga[0], ga[1] || 0], color2: V3_COLOR.bone, a3: v3.op3, sliceMap: sm, sliceA: v3SliceA(),
+    plane: pl || { n: [0, 0, 1], c: -10 }, cut: v3CutOn(l, pl),
     face: v3.isCT ? toNorm(-500, r) : Math.max(8, v3.otsuT * 0.6) / 255,
     step: (g.voxel / g.radius) * (v3.dragging || v3.job ? 1.6 : 0.7),   // coarser while it moves or builds (a phone's GPU)
     color: l.kind === 'glass' ? (v3.isCT ? V3_COLOR.skin : V3_COLOR.surface) : V3_COLOR[l.key] || V3_COLOR.surface,
@@ -1176,7 +1180,8 @@ $('vcv').addEventListener('pointercancel', (e) => { v3pts.delete(e.pointerId); v
 // keys on the focused 3D view (the slice keys stay with the slice view): arrows turn, + / - swim in and out, Shift +
 // arrows move, 0 starts again
 const V3_MOVE = 0.06;
-$('vcv').addEventListener('keydown', (e) => {
+// the keys of the picture; Fly down passes them on too (the flight is steered from the button it was started with)
+function v3Key(e) {
   const k = e.key, step = 0.12;
   if (!v3.cam) return;
   const mv = { '+': [0, 0, 1], '=': [0, 0, 1], PageUp: [0, 0, 1], '-': [0, 0, -1], _: [0, 0, -1], PageDown: [0, 0, -1],
@@ -1187,7 +1192,9 @@ $('vcv').addEventListener('keydown', (e) => {
   else if (k === '0' || k === 'Home') v3Home();
   else return;
   e.preventDefault(); e.stopPropagation();
-});
+}
+$('vcv').addEventListener('keydown', v3Key);
+$('vFly').addEventListener('keydown', (e) => { if (e.key !== 'Enter' && e.key !== ' ') v3Key(e); });
 // a wheel notch in pixels, whatever unit the browser sends (Firefox: lines)
 $('vcv').addEventListener('wheel', (e) => { e.preventDefault(); v3Swim(0, 0, -e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1) * 0.0012); }, { passive: false });
 // the pad: hold a button to keep moving (one loop per hold, stopped when the finger lifts); Enter / Space move one step
@@ -1211,24 +1218,33 @@ function v3HoldStop() { if (v3hold) { v3hold.abort(); v3hold = null; } }
 // the fly-through: from just above the head straight down through it, at a steady pace (the scan's radius a second
 // times V3_FLY); the pad, keys, drag and fingers still steer. One loop per flight (v3.fly, its AbortController); it ends
 // below the scan, where the eye can go no further, or on a second tap, Reset or a new volume.
-const V3_FLY = 0.14;
+const V3_FLY = 0.1;
 function v3FlyStop() {
   if (v3.fly) { v3.fly.abort(); v3.fly = null; }
+  v3.flyPaused = false;
   v3FlyButton();
 }
 function v3FlyButton() {
   const on = !!v3.fly;
   $('vFly').classList.toggle('on', on); $('vFly').setAttribute('aria-pressed', String(on));
-  $('vFly').textContent = on ? T.v3FlyStop : T.v3Fly; $('vFly').title = T.v3FlyTitle;
+  $('vFly').textContent = T.v3Fly; $('vFly').title = T.v3FlyTitle;   // one name; pressed while it flies
+  for (const el of [$('vSlOn').closest('.vop'), $('vCut')]) {
+    el.classList.toggle('aside', on);
+    if (on) el.title = T.v3FlyAside; else el.removeAttribute('title');
+  }
+  if (!on) $('vCut').title = T.v3CutTitle;
+  v3Draw();
 }
-async function v3FlyRun(signal) {
-  v3.cam = camTop(v3.grid); v3Draw();
+async function v3FlyRun(signal, resume) {
+  if (!resume) v3.cam = camTop(v3.grid, v3.cam);
+  v3Draw();
   let last = performance.now(), still = 0;
   for (;;) {
     try { await sleep(40, signal); } catch { return; }
     if (signal.aborted || !v3.grid || !v3.cam) return;
     const now = performance.now(), dt = Math.min(0.25, Math.max(0, now - last) / 1000);
     last = now;
+    if (v3.vs && v3.vs.lost) continue;   // nothing is drawn: the eye waits for the picture
     const before = v3.cam.pos;
     v3Swim(0, 0, V3_FLY * (v3.flyTest || 1) * dt);   // flyTest: a faster flight in the browser tests
     // the end: below the scan, or held where it can go no further for a second
@@ -1236,14 +1252,17 @@ async function v3FlyRun(signal) {
     still = moved < 1e-6 ? still + dt : 0;
     if (camBelow(v3.grid, v3.cam) || still > 1) break;
   }
-  if (v3.fly && v3.fly.signal === signal) { v3.fly = null; v3FlyButton(); }
+  if (v3.fly && v3.fly.signal === signal) { v3.fly = null; v3.flyPaused = false; v3FlyButton(); }
 }
 $('vFly').onclick = () => {
-  if (v3.fly) { v3FlyStop(); return; }
-  if (!v3.grid || !v3.cam) { toast(T.v3NothingYet); return; }
+  // a second tap pauses where it is, the next goes on from there (Reset starts again from the top)
+  if (v3.fly) { v3.fly.abort(); v3.fly = null; v3.flyPaused = true; v3FlyButton(); return; }
+  if (!v3.grid || !v3.cam || !v3.done) { toast(T.v3NothingYet); return; }
   $('vHint').hidden = true;
+  const resume = v3.flyPaused && !camBelow(v3.grid, v3.cam);
+  v3.flyPaused = false;
   const ac = new AbortController(); v3.fly = ac; v3FlyButton();
-  void v3FlyRun(ac.signal);
+  void v3FlyRun(ac.signal, resume);
 };
 $('vPad').addEventListener('pointerdown', (e) => {
   const b = /** @type {HTMLElement} */ (e.target).closest('button[data-move]');
@@ -1269,7 +1288,7 @@ async function v3Tap(cx, cy) {
   const l = v3.looks[v3.look], pl = v3Plane(), lv = v3Levels(l), sm = v3SliceLayer(pl);
   const p = pickPoint(v3.buf.vol, v3.grid.dims, ray.A, sx, sy, {
     kind: l.kind, level: lv.level, level2: lv.level2, persp: ray.persp, step: (v3.grid.voxel / v3.grid.radius) * 0.7,
-    cut: v3.cut && !!pl && l.kind === 'surface', slice: sm && pl ? { plane: pl, map: sm, alpha: v3.opS } : null, a3: v3.op3,
+    cut: v3CutOn(l, pl), slice: sm && pl ? { plane: pl, map: sm, alpha: v3SliceA() } : null, a3: v3.op3,
     // what the picture draws, so the tap goes to the layer that shows most there
     alphas: l.kind === 'glass' ? v3.glass.alphas.map((a) => glassAlpha(a, v3.level)) : null,
     win: v3Win(v3.range || storeRange(true)), air: toNorm(-1000, v3.range || storeRange(true)), mmPerUnit: v3.grid.radius,
@@ -1349,7 +1368,7 @@ for (const [id, which] of [['vOp3', '3d'], ['vOpS', 'slice']]) {
 }
 $('vSave').onclick = () => {
   // never an empty picture: nothing built yet, or both layers off
-  if (!v3.grid || !v3.done || v3Panel().hidden || !v3.vs || v3.vs.lost || (!(v3.op3 > 0) && !(v3.opS > 0 && v3SliceLayer(v3Plane())))) { toast(T.v3NothingYet); return; }
+  if (!v3.grid || !v3.done || v3Panel().hidden || !v3.vs || v3.vs.lost || (!(v3.op3 > 0) && !(v3SliceA() > 0 && v3SliceLayer(v3Plane())))) { toast(T.v3NothingYet); return; }
   v3Paint();
   const a = document.createElement('a'); a.href = $('vcv').toDataURL('image/png');
   a.download = `${defaultPngName().replace(/\.png$/i, '')}_3d.png`; a.click();
