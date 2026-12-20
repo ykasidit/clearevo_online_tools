@@ -47,13 +47,15 @@ if (await openBall()) {
   check('setup: at 30 % the 3D layer at the centre is not the cut face (it is the surface behind it)', diff(drawn, face) > 60,
     JSON.stringify({ face, drawn3d: drawn }));
   await setView({ op3: 100 });
-  await tap(g0.x, g0.y);
+  // the centre where it is now (the control row can wrap anew when the look changes, and the canvas with it)
+  const mid = await evalJs(`(() => { const r = document.getElementById('vcv').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  await tap(mid[0], mid[1]);
   const after = await evalJs(`${H}.idx`);
   check('a tap there goes to the slice of the bone the picture shows', after === g0.behind,
     `slice ${g0.idx} -> ${after}, the bone drawn there is on slice ${g0.behind}: pick_t answered the cut face the shader does not draw`);
   // control: the same tap with the cut off lands on the shell's near side, another slice (taps do reach the view)
   await setView({ cut: false });
-  await tap(g0.x, g0.y);
+  await tap(mid[0], mid[1]);
   const ctl = await evalJs(`${H}.idx`);
   check('control: with the cut off the same tap moves to another slice', ctl !== after, `${after} -> ${ctl}`);
 }
