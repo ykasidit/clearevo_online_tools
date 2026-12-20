@@ -50,8 +50,9 @@ before phase 2: the parser files and their `review_*` / `*_tests.rs` are now in 
 - **Questions and decisions** for the owner go into `bluetooth_gnss/TODO.md` (owner: "put all further questions and
   decisions gaps etc in todo"), not only into a chat.
 - **Review method (owner):** after a phase or a fix round, an independent reviewer (a separate agent in review mode,
-  in its own git worktree, own ports; owner, 2026-12-20: Opus reviewers while the Fable limit is kept for other work -
-  the same model reviewing is a different point of view from it writing) writes one FAILING test per finding and commits it on a `review-*` branch; the main session
+  in its own git worktree, own ports; owner, 2026-12-20: an Opus and a Sonnet reviewer side by side while the Fable limit is
+  kept for other work - a different model is a different point of view, and the same model reviewing differs from it
+  writing; each in its own worktree pair, the two reports merged) writes one FAILING test per finding and commits it on a `review-*` branch; the main session
   cherry-picks the tests, fixes, re-runs every suite and starts the next round; the loop ends only with a round of
   no findings. Read why a test fails, not only that it fails; a test that passes by accident is no finding. A rule
   learned in review gets a gate in the tests in the same commit (section 3, "Gates live in tests"). Implement the
