@@ -135,6 +135,21 @@ pub fn header_bytes(h: &Header) -> Vec<u8> {
 
 // ---------------------------------------------------------------- tile ids (Hilbert order)
 
+/// The zoom level of a tile id (ids of zoom z start at (4^z - 1) / 3).
+pub fn zoom_of(id: u64) -> u8 {
+    let mut z = 0u8;
+    let mut start = 0u64;
+    while z < 31 {
+        let next = start.saturating_add(1u64 << (2 * z as u32));
+        if id < next {
+            break;
+        }
+        start = next;
+        z += 1;
+    }
+    z
+}
+
 pub fn zxy_to_tileid(z: u8, x: u32, y: u32) -> Option<u64> {
     if z > 31 || (x as u64) >= (1u64 << z) || (y as u64) >= (1u64 << z) {
         return None;
@@ -592,8 +607,10 @@ pub fn layout(
     h.clustered = true;
     // the region met with the source's own claims; where they do not meet (a source whose header bounds
     // are off), the region's own: min <= max always (R2-P3)
-    h.min_zoom = r.min_zoom.max(src.min_zoom);
-    h.max_zoom = r.max_zoom.min(src.max_zoom);
+    // the zoom of the tiles written, never the source's claim (a writer that left 0/0: R8S-1); w is sorted by id and
+    // ids grow with zoom
+    h.min_zoom = zoom_of(w[0].tile_id);
+    h.max_zoom = zoom_of(w[w.len() - 1].tile_id);
     if h.min_zoom > h.max_zoom {
         (h.min_zoom, h.max_zoom) = (r.min_zoom, r.max_zoom);
     }
