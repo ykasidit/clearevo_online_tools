@@ -716,7 +716,7 @@ const v3 = {
   // slice's own image inside it, each with its opacity (a tick = 0 % or back to where it was)
   cam: null, glass: null, op3: 1, opS: 1, op3Last: 1, opSLast: 1, sliceKey: null,
   done: 0, skipped: 0, missing: 0, ref: null, otsuT: 64, agreed: new Set(), planBytes: 0, testDelay: 0, range: null, rangeKey: null,
-  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false, detail: null, detailN: 0, camNext: null, detailAsk: null, aimP: null,
+  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false, detail: null, detailN: 0, camNext: null, detailAsk: null, aimP: null, flyAt: null,
 };
 function v3Panel() { return $('vol3d'); }
 // the panel's progress and message boxes hold a spec ({ t: string key, a: its arguments, go: the button's key }),
@@ -895,6 +895,8 @@ async function v3Run(k, all, ac) {
     if (!v3.grid) v3.grid = planGrid(set, budget);
     // a new volume: the eye starts outside with all of it in sight (Detail here on / off: from where it looked)
     v3.cam = v3.camNext ? camAim(v3.grid, v3.camNext.yaw, v3.camNext.pitch, v3.camNext.target, v3.camNext.eye) : camDefault(v3.grid, DEFAULT_VIEW);
+    // a Detail box built around a point keeps it as the aim (Fly down goes there) until the eye moves
+    v3.aimP = v3.camNext && v3.camNext.target ? { p: v3.camNext.target, cam: v3.cam, press: false } : null;
     v3.camNext = null;
     v3.chosen = v3.set.map((j) => chooseSlices(v3.grid, stacks[j]));
     v3.plan = buildPlan(v3.chosen.map((c) => c.list));
@@ -1007,7 +1009,8 @@ function v3SetInfo() {
   const head = v3.set.length > 1 ? T.v3Joined(v3.set.length) : `S${s.num ?? '?'} ${s.modality} ${(s.desc || '').slice(0, 28)}`;
   const ref = v3.stacks.get(v3.ref);
   const notes = [v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : '', v3.key && v3.key.startsWith('all:') && v3.set.length === 1 ? T.v3OnlyOne : '',
-    v3.detail ? T.v3DetailOn(Math.round(2 * v3.detail.half)) : '', v3Aside() ? T.v3FlyAsideNote : ''].filter(Boolean);
+    v3.detail ? T.v3DetailOn(Math.round(2 * v3.detail.half)) : '', v3Aside() ? T.v3FlyAsideNote : '',
+    v3Aside() && v3.flyAt && !v3.flyAt.passed && v3.flyAt.shown !== null ? T.v3FlyBelow(v3.flyAt.shown) : ''].filter(Boolean);
   // the voxel's coarse side too: across a slice (in-plane) and between slices - the finest alone flatters the volume
   const [vx, vy, vz] = v3.grid.vox;
   // the series lines step aside in a panel too short for them and the move pad; the notes (what the picture lacks) stay
@@ -1244,6 +1247,7 @@ function v3HoldStop() { if (v3hold) { v3hold.abort(); v3hold = null; } }
 const V3_FLY = 0.1;
 function v3FlyStop() {
   if (v3.fly) { v3.fly.abort(); v3.fly = null; }
+  v3.flyAt = null;
   v3.flyPaused = false;
   v3FlyButton();
 }
@@ -1273,6 +1277,16 @@ async function v3FlyRun(signal, resume, aim) {
     if (v3.vs && v3.vs.lost) continue;   // nothing is drawn: the eye waits for the picture
     const before = v3.cam.pos;
     v3Swim(0, 0, V3_FLY * (v3.flyTest || 1) * dt);   // flyTest: a faster flight in the browser tests
+    // at the height of the aimed point the flight pauses once: the person looks there (and at the slice view)
+    if (v3.flyAt && !v3.flyAt.passed) {
+      const dz = v3.cam.pos[2] - v3.flyAt.p[2];
+      if (dz <= 0) {
+        v3.flyAt.passed = true;
+        if (v3.fly && v3.fly.signal === signal) { v3.fly = null; v3.flyPaused = true; v3FlyButton(); toast(T.v3FlyAtPoint); }
+        return;
+      }
+      if (Math.round(dz) !== v3.flyAt.shown) { v3.flyAt.shown = Math.round(dz); v3SetInfo(); }
+    }
     // the end: below the scan, or held where it can go no further for a second
     const moved = Math.hypot(v3.cam.pos[0] - before[0], v3.cam.pos[1] - before[1], v3.cam.pos[2] - before[2]);
     still = moved < 1e-6 ? still + dt : 0;
@@ -1291,8 +1305,11 @@ $('vFly').onclick = () => {
   // a new flight comes down over what the centre mark is on (else over the view's centre)
   let aim = v3.cam;
   if (!resume) {
+    // a chosen point (a long press, a Detail box around one) is also where the flight pauses on its way down
+    const chosen = !!v3.aimP && v3.aimP.cam === v3.cam;
     const c = $('vcv'), p = v3AimPoint(v3Ray(c.clientWidth, c.clientHeight));
     if (p) aim = { ...v3.cam, target: p };
+    v3.flyAt = p && chosen ? { p, passed: false, shown: null } : null;
   }
   const ac = new AbortController(); v3.fly = ac; v3FlyButton();
   void v3FlyRun(ac.signal, resume, aim);
@@ -1307,10 +1324,10 @@ $('vDetail').onclick = () => {
   if (v3.detailAsk && v3.msg && v3.msg.detail) { v3.detailAsk = null; v3SetMsg(null); return; }
   v3.detailAsk = null;   // a question no longer on screen is no question
   // in a Detail box: back to the whole scan - unless a long press has just aimed somewhere: a new box there
-  if (v3.detail && !(v3.aimP && v3.aimP.cam === v3.cam)) { v3.camNext = v3.cam && { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: null, eye: null }; v3.detail = null; v3DetailButton(); v3Sync(); return; }
+  if (v3.detail && !(v3.aimP && v3.aimP.press && v3.aimP.cam === v3.cam)) { v3.camNext = v3.cam && { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: null, eye: null }; v3.detail = null; v3DetailButton(); v3Sync(); return; }
   if (!v3.grid || !v3.buf || !v3.done || !v3.cam) { toast(T.v3NothingYet); return; }
   const c = $('vcv'), ray = v3Ray(c.clientWidth, c.clientHeight);
-  if (!(v3.op3 > 0)) { toast(T.v3DetailNeeds3d); return; }
+  if (!(v3.op3 > 0) && !(v3.aimP && v3.aimP.cam === v3.cam)) { toast(T.v3DetailNeeds3d); return; }
   const aim = v3AimPoint(ray);
   if (!aim) { toast(T.v3DetailMiss); return; }
   const stacks = v3.set.map((j) => v3.stacks.get(j)).filter(Boolean);
@@ -1736,7 +1753,7 @@ function v3AimAt(x, y) {
   const cam = camFace(v3.grid, v3.cam || camDefault(v3.grid, DEFAULT_VIEW), P, st.N, st.Y.map((v) => -v));
   if (!cam) return;
   v3FlyStop();
-  v3.cam = cam; v3.aimP = { p: P, cam };
+  v3.cam = cam; v3.aimP = { p: P, cam, press: true };
   $('vHint').hidden = true;
   toast(T.v3Aimed);
   v3SetInfo(); v3Draw();

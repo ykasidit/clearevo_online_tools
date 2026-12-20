@@ -196,6 +196,15 @@ await evalJs(`document.getElementById('vDetail').click()`);
 const builtA = await until(`${H}.v3.detail && ${H}.v3.done === ${H}.v3.plan.length && ${H}.v3.plan.length > 0 && !${H}.v3.job`, 60000);
 const atA = await evalJs(`(() => { const a = ${H}.v3.detail.center, t = ${H}.v3.aimP.p; return Math.hypot(a[0] - t[0], a[1] - t[1], a[2] - t[2]); })()`);
 check('...and Detail here builds its box around that point', builtA && atA < 1e-6, `${atA} mm off`);
+// Fly down from there says how far below the aimed point is, and pauses at its height
+await evalJs(`(() => { ${H}.v3.flyTest = 4; document.getElementById('vFly').click(); return 1; })()`);
+let below = '';
+for (let k = 0; k < 40 && !/mm below/.test(below); k++) { await sleep(50); below = await evalJs(`(document.getElementById('vNotes')?.textContent || '')`); }
+const atPt = await until(`!${H}.v3.fly && ${H}.v3.flyPaused`, 30000);
+const fz = await evalJs(`({ dz: ${H}.v3.cam.pos[2] - ${H}.v3.aimP?.p[2], dz2: ${H}.v3.cam.pos[2] - ${H}.v3.flyAt.p[2], toast: document.getElementById('toast')?.textContent || '' })`);
+check('Fly down after the aim says how far below the aimed point is, and pauses at its height', /aimed point: \d+ mm below/.test(below) && atPt && fz.dz2 <= 0 && fz.dz2 > -8 && /height of the aimed point/.test(fz.toast), JSON.stringify({ below, ...fz }));
+await evalJs(`(() => { ${H}.v3.flyTest = 0; document.getElementById('vReset').click(); return 1; })()`);
+await sleep(200);
 await evalJs(`document.getElementById('vDetail').click()`);
 await until(`!${H}.v3.detail && ${H}.v3.done === ${H}.v3.plan.length && !${H}.v3.job`, 60000);
 const cv0 = cvR;
