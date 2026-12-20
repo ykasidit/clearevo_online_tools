@@ -91,6 +91,9 @@ check('the phantom is drawn (a good part of the canvas is not background)', fill
 // ---- one view: the 3D and the current slice's image inside it, each with its opacity; the eye turns and swims in ----
 const ui = await evalJs(`(() => ({ look: ${H}.v3.looks[${H}.v3.look].key, on3: document.getElementById('v3On').checked, onS: document.getElementById('vSlOn').checked,
   op3: document.getElementById('vOp3').value, opS: document.getElementById('vOpS').value, pad: !document.getElementById('vPad').hidden }))()`);
+const aim = await evalJs(`(() => { const a = document.getElementById('vAim').getBoundingClientRect(), c = document.getElementById('vcv').getBoundingClientRect();
+  return { shown: !document.getElementById('vAim').hidden, dx: a.left + a.width / 2 - (c.left + c.width / 2), dy: a.top + a.height / 2 - (c.top + c.height / 2) }; })()`);
+check('a mark at the centre of the picture shows what Detail here and Fly down aim at', aim.shown && Math.abs(aim.dx) < 1.5 && Math.abs(aim.dy) < 1.5, JSON.stringify(aim));
 check('one view by default: see-through 3D and the slice both ticked at 100 %, the move pad shown', ui.look === 'glass' && ui.on3 && ui.onS && ui.op3 === '100' && ui.opS === '100' && ui.pad, JSON.stringify(ui));
 // the layers: unticking moves the slider to 0, ticking brings it back; the slider ticks the box
 const layers = async (on3, onS) => {

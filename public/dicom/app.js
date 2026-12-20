@@ -1099,6 +1099,9 @@ function v3Paint() {
   if (!w || !h) return;
   const dpr = (window.devicePixelRatio || 1) * ((document.body.style.zoom && parseFloat(document.body.style.zoom) / 100) || 1);
   volFit(v3.vs, w, h, dpr, (navigator.deviceMemory || 4) <= 4 ? 420000 : 900000);
+  // the aim: the centre of the picture, what Detail here and Fly down go for (with something drawn to aim at)
+  $('vAim').hidden = !(v3.done > 0 && v3.op3 > 0);
+  $('vAim').style.top = `${c.offsetTop + h / 2}px`;
   const l = v3.looks[v3.look], g = v3.grid, r = v3.range || storeRange(true);
   const pl = v3Plane(), ray = v3Ray(w, h), lv = v3Levels(l), sm = v3SliceLayer(pl);
   const [lo, hi] = v3Win(r);
