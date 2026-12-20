@@ -196,6 +196,8 @@ fn put_varint(out: &mut Vec<u8>, mut v: u64) {
 
 pub fn decompress(b: &[u8], comp: u8) -> Result<Vec<u8>, String> {
     match comp {
+        // a stored directory is bounded as an inflated one is (R4-P1): the header's compression is the server's
+        COMP_NONE | 0 if b.len() > DIR_MAX => Err("a directory over 16 MB".into()),
         COMP_NONE | 0 => Ok(b.to_vec()),
         COMP_GZIP => {
             let mut out = Vec::new();
@@ -204,7 +206,7 @@ pub fn decompress(b: &[u8], comp: u8) -> Result<Vec<u8>, String> {
                 .read_to_end(&mut out)
                 .map_err(|e| format!("gzip: {e}"))?;
             if out.len() > DIR_MAX {
-                return Err("a directory over 64 MB".into());
+                return Err("a directory over 16 MB".into());
             }
             Ok(out)
         }
