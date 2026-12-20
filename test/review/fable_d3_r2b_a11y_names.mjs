@@ -41,6 +41,8 @@ await c.load(1440, 900, false);
 await c.drop(DATA, vol);
 await c.until(`${H}.series().length === 3`);
 await c.until(built);
+// (round 3: the default look is See-through since the owner's one-view decision; this test picks the look it is about)
+await c.evalJs(`(() => { const s = document.getElementById('vLook'); s.value = String(${H}.v3.looks.findIndex((l) => l.key === 'skin')); s.dispatchEvent(new Event('change')); return 1; })()`);
 await sleep(300);
 const cut = await ax('vCut'), src = await ax('vSrc'), look = await ax('vLook'), cv = await ax('vcv'), lvl = await ax('vLevel');
 c.check('setup: the Cut at slice toggle has a name (the tree is readable)', cut.name === 'Cut at slice', JSON.stringify(cut));
@@ -57,5 +59,5 @@ await c.until(`${H}.series().length === 3`);
 await c.until(built);
 await sleep(500);
 const lvlPhone = await ax('vLevel');
-c.check('on a phone the level slider still says what it sets', /level|surface|bright/i.test(lvlPhone.name), `its name is ${JSON.stringify(lvlPhone.name)}`);
+c.check('on a phone the level slider still says what it sets', /level|surface|bright|layer/i.test(lvlPhone.name), `its name is ${JSON.stringify(lvlPhone.name)}`);
 c.finish();

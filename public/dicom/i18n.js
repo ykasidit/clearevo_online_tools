@@ -56,7 +56,7 @@ export const I18N = {
     v3: '3D', v3Title: 'show or hide the 3D view of the series',
     v3This: 'This series', v3All: 'All series', v3Look: { glass: 'See-through', skin: 'Skin', bone: 'Bone', xray: 'X-ray', surface: 'Surface', mip: 'Brightest (MIP)' },
     v3Show3d: '3D', v3ShowSlice: 'Slice', v3Op3Label: 'Opacity of the 3D', v3OpSLabel: 'Opacity of the current slice inside the 3D',
-    v3LevelLayers: 'Layers', v3InsideNow: 'inside the scan', v3PadLabel: 'Move in the 3D view',
+    v3LevelLayers: 'Layer strength', v3InsideNow: 'inside the scan', v3PadLabel: 'Move in the 3D view',
     v3Pad: { in: 'Swim in', out: 'Swim back', up: 'Move up', down: 'Move down', left: 'Move left', right: 'Move right' },
     v3Cut: 'Cut at slice', v3CutTitle: 'remove the part in front of the current slice so the slice shows inside the 3D view',
     v3Reset: 'Reset view', v3Save: 'Save 3D image', v3LevelSurface: 'Surface level', v3LevelBright: 'Brightness',

@@ -54,10 +54,11 @@ for (const dy of [-0.18, 0.18, -0.1, 0.1, -0.25, 0.25]) {
   }
 }
 c.check('setup: a single tap on the head goes to another slice', spot !== null, `started at slice ${start + 1}`);
+// (round 3: the view is the camera, v3.cam, since the owner's one-view decision)
 // back to the slice under study; a turned view; then the double tap at that same spot
 await c.evalJs(`(() => { const s = document.getElementById('slice'); s.value = '${start}'; s.dispatchEvent(new Event('input')); return 1; })()`);
 await sleep(500);
-const turned = JSON.parse(await c.evalJs(`JSON.stringify(${H}.v3.view)`));
+const turned = JSON.parse(await c.evalJs(`JSON.stringify(${H}.v3.cam)`));
 const before = await idx();
 await mouse('mousePressed', cx, spot, 1);
 await mouse('mouseReleased', cx, spot, 1);
@@ -65,7 +66,7 @@ await sleep(120);
 await mouse('mousePressed', cx, spot, 2);
 await mouse('mouseReleased', cx, spot, 2);
 await sleep(700);
-const view = JSON.parse(await c.evalJs(`JSON.stringify(${H}.v3.view)`)), after = await idx();
+const view = JSON.parse(await c.evalJs(`JSON.stringify(${H}.v3.cam)`)), after = await idx();
 c.check('setup: the double tap resets the turned view', view.yaw !== turned.yaw || view.pitch !== turned.pitch, `${JSON.stringify(turned)} -> ${JSON.stringify(view)}`);
 c.check('a double tap leaves the 2D slice where it was', after === before, `slice ${before + 1} -> ${after + 1} after a double tap on the 3D view`);
 c.finish();

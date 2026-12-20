@@ -44,13 +44,14 @@ for (let i = 0; i < 30; i++) {
 c.check('setup: Tab reaches the panel controls', seen.includes('vSrc') && seen.includes('vSave'), seen.join(' '));
 c.check('Tab reaches the 3D canvas', seen.includes('vcv'), `tab order: ${seen.join(' ')}`);
 await c.evalJs(`document.getElementById('vcv').focus()`);
-const v0 = JSON.parse(await c.evalJs(`JSON.stringify(${H}.v3.view)`));
+const v0 = JSON.parse(await c.evalJs(`JSON.stringify(${H}.v3.cam)`));
 await key('ArrowLeft', 37);
 await key('ArrowLeft', 37);
 await key('ArrowUp', 38);
 await key('+', 187, '+');
 await sleep(300);
-const v1 = JSON.parse(await c.evalJs(`JSON.stringify(${H}.v3.view)`));
+const v1 = JSON.parse(await c.evalJs(`JSON.stringify(${H}.v3.cam)`));
 c.check('keys on the focused canvas turn the view', v1.yaw !== v0.yaw || v1.pitch !== v0.pitch, `view before ${JSON.stringify(v0)} after ${JSON.stringify(v1)}`);
-c.check('a key on the focused canvas zooms the view', v1.zoom !== v0.zoom, `zoom ${v0.zoom} -> ${v1.zoom}`);
+// round 3: the one view has no zoom - + swims in (the eye comes nearer)
+c.check('a key on the focused canvas swims the view in', v1.dist < v0.dist, `distance ${v0.dist} -> ${v1.dist}`);
 c.finish();

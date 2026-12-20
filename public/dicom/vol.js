@@ -130,8 +130,6 @@ void main() {
   vec2 fw = max(fwidth(uv), vec2(1e-6));
   vec2 h = boxHit(o, d);
   if (h.x >= h.y) { oColor = vec4(BG, 1.0); return; }
-  // the eye inside the scan passes through the tissue it is in: a surface counts once the ray has left it
-  bool eyeIn = uPersp > 0.0 && h.x <= 0.0;
   float t0 = h.x, t1 = h.y;
   bool viaFace = false;
   if (uCut != 0.0) {
@@ -143,6 +141,9 @@ void main() {
       t1 = min(t1, tp);
     }
   }
+  // the eye inside the scan passes through the tissue it is in (a surface counts once the ray has left it) - unless
+  // the cut took that tissue away: then the ray starts on the cut face, as the tap's march does
+  bool eyeIn = uPersp > 0.0 && t0 <= 0.0;
   // the slice layer: its own image (as the slice view shows it) where the ray meets it, a cyan line round its edge
   bool sOn = uSliceA > 0.0 && !par && tp >= t0 - 1e-5 && tp <= h.y + 1e-5 && all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)));
   vec3 sCol = vec3(0.0);

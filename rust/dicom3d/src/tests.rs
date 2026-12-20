@@ -102,6 +102,17 @@ fn positions_drop_duplicates_and_keep_the_ends() {
     assert_eq!(w.gap, 1.0);
     assert_eq!(w.max_gap, Some(3.0));
     assert!(with_positions(&st, &[Some([0.0; 3]), None, None, None, None]).is_none());
+    // no position tags anywhere: the stack stays as it was (placed by its slice thickness), never "not a stack"
+    let bare = Header {
+        ipp: None,
+        iop: None,
+        ..hdr([0.0; 3])
+    };
+    let un = stack_info(Some(&bare), Some(&bare), 5, Some(&bare), Some(&bare)).unwrap();
+    assert!(!un.positioned);
+    assert_eq!(with_positions(&un, &[None; 5]), Some(un.clone()));
+    // a positioned stack whose positions could not be read again is still refused
+    assert!(with_positions(&st, &[None; 5]).is_none());
 }
 
 #[test]
@@ -241,6 +252,7 @@ fn pick_and_view() {
     let opt = PickOpt {
         persp: 0.0,
         level2: None,
+        slice: None,
         kind: "surface".into(),
         level: 0.5,
         step: 0.002,
@@ -330,6 +342,7 @@ fn the_swimming_eye_sees_all_from_outside_and_passes_through_what_it_is_in() {
         face_level: None,
         persp: SWIM_PERSP,
         level2: None,
+        slice: None,
     };
     let at = |p: V3| js_hypot(&[p[0] * 32.0 - 16.0, p[1] * 32.0 - 16.0, p[2] * 32.0 - 16.0]);
     let a = cam_matrix(&g, cam).unwrap();
@@ -442,4 +455,84 @@ fn the_cut_takes_the_eyes_side() {
         let on = apply4(&mi, pos, 1.0);
         assert!((dot(pl.n, on) - pl.c).abs() < 1e-9);
     }
+}
+
+#[test]
+fn a_tap_on_an_opaque_slice_image_is_on_the_slice() {
+    let (st, g, vol) = ball();
+    let cam = cam_default(&g, DEFAULT_VIEW);
+    let a = cam_matrix(&g, cam).unwrap();
+    let pos = slice_pos(&st, 16);
+    let plane = slice_plane_eye(&g, pos, st.nrm, cam.pos);
+    let map = slice_map(&g, pos, st.x, st.y, st.dc, st.dr, 32.0, 32.0);
+    let mut opt = PickOpt {
+        kind: "glass".into(),
+        level: 0.5,
+        step: 0.002,
+        cut: false,
+        plane: None,
+        face_level: None,
+        persp: SWIM_PERSP,
+        level2: None,
+        slice: Some(SliceLayer {
+            plane,
+            map,
+            alpha: 1.0,
+        }),
+    };
+    let mi = inv_affine(&g.m).unwrap();
+    let on_slice = |q: V3| (dot(plane.n, q) - plane.c).abs() < 1e-9;
+    assert!(pick_point(
+        &vol,
+        g.dims,
+        &a,
+        0.0,
+        0.0,
+        &PickOpt {
+            slice: None,
+            ..opt.clone()
+        }
+    )
+    .is_some());
+    // a ray to a corner of the slice image, past the ball: only the slice is there, the tap is on it
+    let corner = apply4(
+        &mi,
+        add(add(pos, scale(st.x, 2.0 * st.dc)), scale(st.y, 2.0 * st.dr)),
+        1.0,
+    );
+    let vq = apply4(&inv_affine(&a).unwrap(), corner, 1.0);
+    let (sx, sy) = (vq[0] / -vq[2] / SWIM_PERSP, vq[1] / -vq[2] / SWIM_PERSP);
+    let hit = pick_point(&vol, g.dims, &a, sx, sy, &opt).unwrap();
+    assert!(on_slice(hit), "{hit:?}");
+    let pick = slice_pick(&[Some(st.clone())], 0, tex_to_patient(&g, hit)).unwrap();
+    assert_eq!(pick.i, 16);
+    // a faint slice hides nothing: the 3D's own layer
+    opt.slice = Some(SliceLayer {
+        plane,
+        map,
+        alpha: 0.3,
+    });
+    let c = apply4(&mi, g.center, 1.0);
+    let hit2 = pick_point(&vol, g.dims, &a, 0.0, 0.0, &opt).unwrap();
+    assert!(
+        !on_slice(hit2) && len(sub(hit2, c)) * 32.0 > 11.0,
+        "the outer shell, in front of the slice"
+    );
+}
+
+#[test]
+fn swimming_on_at_the_reach_limit_stops_and_never_slides() {
+    let (_, g, _) = ball();
+    let mut c = cam_move(&g, cam_default(&g, DEFAULT_VIEW), 1.0, 0.0, 0.0);
+    let r = view_rotation(c.yaw, c.pitch);
+    let start = c.pos;
+    for _ in 0..200 {
+        c = cam_move(&g, c, 0.0, 0.0, 0.05);
+        assert!(len(sub(c.target, g.center)) <= CAM_TARGET_REACH * g.radius + 1e-9);
+    }
+    let moved = sub(c.pos, start);
+    assert!(
+        dot(moved, r[0]).abs() < 1e-6 && dot(moved, r[1]).abs() < 1e-6,
+        "no sideways slide: {moved:?}"
+    );
 }

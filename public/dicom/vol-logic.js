@@ -72,7 +72,7 @@ export function stackInfo(hFirst, hLast, n, hSecond = null, hPenult = null) { re
 export function slicePos(st, i) { return st.pos && st.pos[i] ? st.pos[i] : call('slicePos', st, i); }
 export function withPositions(st, ipps) {
   const r = call('withPositions', st, ipps);
-  return r && { ...st, ...r, use: Uint8Array.from(r.use) };
+  return r && { ...st, ...r, use: r.use ? Uint8Array.from(r.use) : null };
 }
 export function readAllPositions(st, remote) { return call('readAllPositions', st || null, !!remote); }
 export function mergeSet(stacks, ref, isCT) { return call('mergeSet', stacks, ref, !!isCT); }
@@ -180,7 +180,7 @@ export function pickPoint(vol, dims, A, sx, sy, opt) {
     const [, n] = putPixels(vol instanceof Uint8Array ? vol : Uint8Array.from(vol));
     src = { n };
   }
-  return call('pickPoint', src, dims, A, sx, sy, { ...opt, cut: !!opt.cut, plane: opt.plane || null, persp: opt.persp || 0, level2: opt.level2 ?? null });
+  return call('pickPoint', src, dims, A, sx, sy, { ...opt, cut: !!opt.cut, plane: opt.plane || null, persp: opt.persp || 0, level2: opt.level2 ?? null, slice: opt.slice || null });
 }
 export function slicePick(stacks, current, P) { return call('slicePick', stacks, current, P); }
 export function axisLabels(view) { return call('axisLabels', view); }

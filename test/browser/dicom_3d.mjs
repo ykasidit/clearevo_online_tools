@@ -94,7 +94,7 @@ const ui = await evalJs(`(() => ({ look: ${H}.v3.looks[${H}.v3.look].key, on3: d
 check('one view by default: see-through 3D and the slice both ticked at 100 %, the move pad shown', ui.look === 'glass' && ui.on3 && ui.onS && ui.op3 === '100' && ui.opS === '100' && ui.pad, JSON.stringify(ui));
 // the layers: unticking moves the slider to 0, ticking brings it back; the slider ticks the box
 const layers = async (on3, onS) => {
-  for (const [id, want] of [['v3On', on3], ['vSlOn', onS]]) await evalJs(`(() => { const b = document.getElementById('${id}'); if (b.checked !== ${want}) b.click(); return 1; })()`);
+  for (const [box, want] of [['v3On', on3], ['vSlOn', onS]]) await evalJs(`(() => { const b = document.getElementById('${box}'); if (b.checked !== ${want}) b.click(); return 1; })()`);
   await redraw(); return painted();
 };
 const both = await layers(true, true), sliceOnly = await layers(false, true), none = await layers(false, false);

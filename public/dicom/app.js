@@ -720,18 +720,26 @@ function v3Panel() { return $('vol3d'); }
 // the panel's progress and message boxes hold a spec ({ t: string key, a: its arguments, go: the button's key }),
 // not text, so a language switch and a restored graphics context can say them again
 function v3Text(t, a) { const v = T[t]; return typeof v === 'function' ? v(...(a || [])) : v; }
-function v3SetProg(spec, frac) {
+// the progress text is a live region: it is said again at most twice a second (a screen reader would get every slice)
+let v3ProgSaid = 0;
+function v3SetProg(spec, frac, force = false) {
   v3.prog = spec ? { ...spec, frac: frac || 0 } : null;
   const p = $('vProg');
-  if (!spec) { p.hidden = true; return; }
-  p.hidden = false; $('vProgTxt').textContent = v3Text(spec.t, spec.a); $('vProgBar').style.width = `${Math.round((frac || 0) * 100)}%`;
+  if (!spec) { p.hidden = true; v3PadShow(); return; }
+  const now = performance.now(), wasHidden = p.hidden;
+  p.hidden = false; $('vProgBar').style.width = `${Math.round((frac || 0) * 100)}%`;
+  if (force || wasHidden || now - v3ProgSaid >= 500) { $('vProgTxt').textContent = v3Text(spec.t, spec.a); v3ProgSaid = now; }
+  v3PadShow();
 }
+// the move pad steps aside while the panel says something (it would cover the end of the text)
+function v3PadShow() { $('vPad').hidden = !$('vProg').hidden || !$('vMsg').hidden; }
 function v3SetMsg(spec) {
   v3.msg = spec;
   const m = $('vMsg');
-  if (!spec) { m.hidden = true; return; }
+  if (!spec) { m.hidden = true; v3PadShow(); return; }
   m.hidden = false; $('vMsgTxt').textContent = v3Text(spec.t, spec.a);
   $('vGo').hidden = !spec.go; if (spec.go) $('vGo').textContent = v3Text(spec.go);
+  v3PadShow();
 }
 // the series index of the current series, its stack (header numbers of its first and last slice, read once)
 function seriesIndex(s) { return series.indexOf(s); }
@@ -991,6 +999,7 @@ function v3SetLevelUi() {
   const l = v3.looks[v3.look]; if (!l) return;
   const r = levelRange(l.kind, v3.isCT);
   const name = l.kind === 'surface' ? T.v3LevelSurface : l.kind === 'glass' ? T.v3LevelLayers : T.v3LevelBright;
+  $('vCut').hidden = l.kind !== 'surface';   // the cut takes away a surface's front; the other looks have none
   $('vLevelName').textContent = name;
   $('vLevel').setAttribute('aria-label', name);
   $('vLevel').setAttribute('aria-valuetext', levelText(l.kind, v3.isCT, v3.level));
@@ -1143,7 +1152,8 @@ $('vcv').addEventListener('keydown', (e) => {
   else return;
   e.preventDefault(); e.stopPropagation();
 });
-$('vcv').addEventListener('wheel', (e) => { e.preventDefault(); v3Swim(0, 0, -e.deltaY * 0.0012); }, { passive: false });
+// a wheel notch in pixels, whatever unit the browser sends (Firefox: lines)
+$('vcv').addEventListener('wheel', (e) => { e.preventDefault(); v3Swim(0, 0, -e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1) * 0.0012); }, { passive: false });
 // the pad: hold a button to keep moving (one loop per hold, stopped when the finger lifts); Enter / Space move one step
 const V3_PAD = { in: [0, 0, 1], out: [0, 0, -1], up: [0, 1, 0], down: [0, -1, 0], left: [-1, 0, 0], right: [1, 0, 0] };
 let v3hold = null;
@@ -1183,10 +1193,10 @@ async function v3Tap(cx, cy) {
   const c = $('vcv'), r = c.getBoundingClientRect(), w = c.clientWidth, h = c.clientHeight;
   const ray = v3Ray(w, h), half = ray.half;
   const sx = (((cx - r.left) / r.width) * 2 - 1) * half[0], sy = (1 - ((cy - r.top) / r.height) * 2) * half[1];
-  const l = v3.looks[v3.look], pl = v3Plane(), lv = v3Levels(l);
+  const l = v3.looks[v3.look], pl = v3Plane(), lv = v3Levels(l), sm = v3SliceLayer(pl);
   const p = pickPoint(v3.buf.vol, v3.grid.dims, ray.A, sx, sy, {
     kind: l.kind, level: lv.level, level2: lv.level2, persp: ray.persp, step: (v3.grid.voxel / v3.grid.radius) * 0.7,
-    cut: v3.cut && !!pl && l.kind === 'surface',
+    cut: v3.cut && !!pl && l.kind === 'surface', slice: sm && pl ? { plane: pl, map: sm, alpha: v3.opS } : null,
     plane: pl, faceLevel: v3.isCT ? toNorm(-500, v3.range) : Math.max(8, v3.otsuT * 0.6) / 255,
   });
   if (!p) return;
@@ -1248,9 +1258,11 @@ $('vSave').onclick = () => {
 };
 $('vCancel').onclick = () => {
   if (!v3.job) return;
+  const had = document.activeElement === $('vCancel');
   v3.job.abort(); v3.job = null;
   v3SetProg(null);
   v3SetMsg(v3.plan.length ? { t: 'v3Stopped', a: [v3.done, v3.plan.length], go: 'v3Continue' } : { t: 'v3StoppedNone', go: 'v3Build' });
+  if (had) $('vGo').focus();   // the keyboard stays in the panel, on what comes next
 };
 $('vGo').onclick = () => {
   if (v3.msg && v3.msg.pos !== undefined) {
@@ -1283,7 +1295,7 @@ function v3Lang() {
   $('vSrc').setAttribute('aria-label', T.v3SrcLabel); $('vLook').setAttribute('aria-label', T.v3LookLabel);
   $('vcv').setAttribute('aria-label', T.v3CanvasLabel);
   if (v3.looks.length) v3SetLooks();
-  v3SetMsg(v3.msg); if (v3.prog) v3SetProg(v3.prog, v3.prog.frac);
+  v3SetMsg(v3.msg); if (v3.prog) v3SetProg(v3.prog, v3.prog.frac, true);
   if (v3.grid) v3SetInfo();
   v3Show();
 }

@@ -34,6 +34,8 @@ await c.load(1440, 900, false);
 await c.drop(DATA, mr);
 await c.until(`${H}.series().length === 1`);
 await c.until(built);
+// (round 3: the default look is See-through since the owner's one-view decision; this test picks the look it is about)
+await c.evalJs(`(() => { const s = document.getElementById('vLook'); s.value = String(${H}.v3.looks.findIndex((l) => l.key === 'surface')); s.dispatchEvent(new Event('change')); return 1; })()`);
 // voxels by patient position: the ball's centre (tissue 400) and its rim at x = +27 mm (tissue 800)
 const r = await c.evalJs(`(() => { const v = ${H}.v3, g = v.grid, d = g.dims;
   const at = (x, y, z) => { const i = Math.floor((x - g.origin[0]) / g.vox[0]), j = Math.floor((y - g.origin[1]) / g.vox[1]), k = Math.floor((z - g.origin[2]) / g.vox[2]); return v.buf.vol[(k * d.ny + j) * d.nx + i]; };

@@ -37,6 +37,8 @@ import { H, built, load, drop, dataFiles, until, evalJs, redraw, sleep, check, d
 await load('this');
 await drop(dataFiles('r2a_pad_'));
 check('the padded series opens and its 3D builds', await until(`!!${H}.cur && ${H}.series().length === 1`) && await until(built, 30000));
+// (round 3: the default look is See-through since the owner's one-view decision; this test picks the look it is about)
+await evalJs(`(() => { const s = document.getElementById('vLook'); s.value = String(${H}.v3.looks.findIndex((l) => l.key === 'skin')); s.dispatchEvent(new Event('change')); return 1; })()`);
 // the volume itself is right: the padded band is no data, the plane behind it tissue
 const vol = await evalJs(`(() => { const v = ${H}.v3, { nx, ny, nz } = v.grid.dims, at = (x, y, z) => v.buf.vol[(z * ny + y) * nx + x];
   return { pad: at(nx >> 1, 4, nz >> 1), tissue: at(nx >> 1, ny - 8, nz >> 1), skin: Math.round(v.level * 255), look: v.looks[v.look].key }; })()`);
@@ -46,7 +48,7 @@ check('the volume holds no data in the padding and tissue behind it', vol.pad ==
 async function colours(yaw) {
   await evalJs(`(() => { const s = document.getElementById('slice'); s.value = '0'; s.dispatchEvent(new Event('input')); return 1; })()`);
   await until(`${H}.idx === 0`, 5000);
-  await evalJs(`(() => { const v = ${H}.v3; if (v.cut) document.getElementById('vCut').click(); v.view.yaw = ${yaw}; v.view.pitch = 0.12; v.view.zoom = 1;
+  await evalJs(`(() => { const v = ${H}.v3; if (v.cut) document.getElementById('vCut').click(); ${H}.face(${yaw}, 0.12);   /* round 3: the one view's camera */
     document.getElementById('vLevel').dispatchEvent(new Event('input')); return 1; })()`);
   await redraw();
   await sleep(600);

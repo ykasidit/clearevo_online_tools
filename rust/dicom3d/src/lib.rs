@@ -478,7 +478,7 @@ fn ends_of(st: &Stack) -> [usize; 2] {
 /// An uneven stack with every slice's ImagePositionPatient (None where unreadable): the first image at each
 /// position is used (two images per position would mix two contrasts), the ends are the lowest and highest
 /// along the normal, `gap` the finest distance between used positions and `max_gap` the widest. None when
-/// fewer than two positions are known.
+/// fewer than two positions are known - except a stack with no position tags at all, which stays as it was.
 pub fn with_positions(st: &Stack, ipps: &[Option<V3>]) -> Option<Stack> {
     let nrm = st.nrm;
     let mut seen: Vec<f64> = Vec::new();
@@ -496,6 +496,10 @@ pub fn with_positions(st: &Stack, ipps: &[Option<V3>]) -> Option<Stack> {
         }
         seen.push(z);
         used[i] = 1;
+    }
+    if seen.is_empty() && !st.positioned {
+        // a series without position tags at all: no slice told us more, it stays placed by its slice thickness
+        return Some(st.clone());
     }
     if seen.len() < 2 {
         return None;
@@ -1434,12 +1438,82 @@ pub struct PickOpt {
     /// "glass": a second boundary level (bone on a CT)
     #[cfg_attr(feature = "serde", serde(default))]
     pub level2: Option<f64>,
+    /// the slice layer as drawn: its plane, where a point lies on its image (slice_map) and its opacity
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub slice: Option<SliceLayer>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct SliceLayer {
+    pub plane: Plane,
+    pub map: [f64; 8],
+    pub alpha: f64,
+}
+/// at this opacity or more the slice image hides what lies behind it (a tap goes to the slice itself)
+pub const SLICE_HIDES: f64 = 0.5;
+
+// does the trilinear footprint of texture point q (its 2 x 2 x 2 voxels) touch a voxel no slice wrote? (the shader's
+// touchesNoData: real air is never 0)
+fn touches_no_data(vol: &[u8], dims: Dims, q: V3) -> bool {
+    let n = [dims.nx, dims.ny, dims.nz];
+    let base: Vec<i64> = (0..3)
+        .map(|a| (q[a] * n[a] as f64 - 0.5).floor() as i64)
+        .collect();
+    for dz in 0..2 {
+        for dy in 0..2 {
+            for dx in 0..2 {
+                let c = [base[0] + dx, base[1] + dy, base[2] + dz];
+                let ix: Vec<usize> = (0..3)
+                    .map(|a| c[a].clamp(0, n[a] as i64 - 1) as usize)
+                    .collect();
+                if vol
+                    .get((ix[2] * dims.ny + ix[1]) * dims.nx + ix[0])
+                    .copied()
+                    .unwrap_or(0)
+                    == 0
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 /// The screen point -> the texture point it shows, by the same march as the shader (nearest voxel): the
 /// first voxel at or over the surface level, or the brightest one for a projection; a ray entering through
 /// the cut face stops on the slice itself when tissue is there.
 pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOpt) -> Option<V3> {
     let r = clip_ray(a, sx, sy, opt.persp, opt.cut, opt.plane)?;
+    let (o, d) = (r.o, r.d);
+    let p = |t: f64| [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
+    // the slice image where the ray meets it, when it is opaque enough to hide what is behind it
+    let ts = opt.slice.filter(|s| s.alpha >= SLICE_HIDES).and_then(|s| {
+        let dn = dot(s.plane.n, d);
+        if dn.abs() <= 1e-12 {
+            return None;
+        }
+        let t = (s.plane.c - dot(s.plane.n, o)) / dn;
+        let q = p(t);
+        let m = s.map;
+        let (u, v) = (
+            dot([m[0], m[1], m[2]], q) + m[3],
+            dot([m[4], m[5], m[6]], q) + m[7],
+        );
+        let on = (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v);
+        (on && t >= r.t0 - 1e-9 && t <= r.t1 + 1e-9).then_some(t)
+    });
+    let t3 = pick_t(vol, dims, &r, opt);
+    let projection = opt.kind != "surface" && opt.kind != "glass";
+    match (ts, t3) {
+        (Some(s), Some(t)) if projection || s <= t => Some(p(s)),
+        (Some(s), None) => Some(p(s)),
+        (_, t) => t.map(p),
+    }
+}
+
+// where along the clipped ray the 3D layer shows something (the shader's march), as a ray parameter
+fn pick_t(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Option<f64> {
     let (o, d) = (r.o, r.d);
     let p = |t: f64| [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
     let at = |q: V3| {
@@ -1450,13 +1524,13 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
     };
     let face = opt.face_level.unwrap_or(f64::NAN);
     if r.via_face && at(p(r.t0 + opt.step * 0.5)) >= face * 255.0 {
-        return Some(p(r.t0));
+        return Some(r.t0);
     }
     if opt.step.is_nan() || opt.step <= 0.0 {
         return None;
     }
     // the swimming eye inside the scan passes through the tissue it is in: a surface counts once the ray has left it
-    let eye_in = opt.persp > 0.0 && r.t0 == 0.0;
+    let eye_in = opt.persp > 0.0 && r.t0 <= 0.0;
     match opt.kind.as_str() {
         "surface" => {
             let lv = opt.level * 255.0;
@@ -1465,7 +1539,7 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
             while t <= r.t1 {
                 if at(p(t)) >= lv {
                     if outside {
-                        return Some(p(t));
+                        return Some(t);
                     }
                 } else {
                     outside = true;
@@ -1475,14 +1549,22 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
             None
         }
         "glass" => {
-            // the first boundary the ray crosses, either way: the nearest layer drawn
+            // the first boundary the ray crosses, either way: the nearest layer drawn; none next to "no data"
+            // (the scanned range ends there: the shader draws no layer)
             let lvs = [Some(opt.level * 255.0), opt.level2.map(|l| l * 255.0)];
+            let vx = opt.step / 0.7;
             let mut prev = at(p(r.t0));
             let mut t = r.t0 + opt.step;
             while t <= r.t1 {
                 let v = at(p(t));
                 if lvs.iter().flatten().any(|&lv| (prev < lv) != (v < lv)) {
-                    return Some(p(t));
+                    let m = t - opt.step * 0.5;
+                    if ![m - vx, m, m + vx]
+                        .iter()
+                        .any(|&u| touches_no_data(vol, dims, p(u)))
+                    {
+                        return Some(t);
+                    }
                 }
                 prev = v;
                 t += opt.step;
@@ -1501,7 +1583,7 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
                 t += opt.step;
             }
             if best > 0.0 {
-                Some(p(best_t))
+                Some(best_t)
             } else {
                 None
             }
@@ -1687,10 +1769,20 @@ pub fn cam_move(grid: &Grid, cam: Cam, right: f64, up: f64, fwd: f64) -> Cam {
         d = CAM_NEAR * k;
     }
     d = d.min(CAM_FAR * k);
-    let off = sub(t, grid.center);
-    let l = len(off);
-    if l > CAM_TARGET_REACH * k {
-        t = add(grid.center, scale(off, CAM_TARGET_REACH * k / l));
+    // the point it turns around stays within CAM_TARGET_REACH of the centre: a move past it stops on the way (along
+    // the move, never sideways: swimming on at the limit must not slide the view)
+    let reach = CAM_TARGET_REACH * k;
+    let (a0, b) = (sub(cam.target, grid.center), sub(t, cam.target));
+    if len(sub(t, grid.center)) > reach {
+        let (bb, ab, aa) = (dot(b, b), dot(a0, b), dot(a0, a0));
+        let disc = ab * ab - bb * (aa - reach * reach);
+        t = if aa <= reach * reach && bb > 0.0 && disc >= 0.0 {
+            let s = ((-ab + disc.sqrt()) / bb).clamp(0.0, 1.0);
+            add(cam.target, scale(b, s))
+        } else {
+            // already outside (an old view): straight back toward the centre
+            add(grid.center, scale(a0, reach / len(a0).max(1e-12)))
+        };
     }
     if !t.iter().all(|v| v.is_finite()) || !d.is_finite() {
         return cam_at(cam.target, cam.dist, cam.yaw, cam.pitch);

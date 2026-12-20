@@ -17,7 +17,7 @@ import {
   dsNums, volumeBudget, stackInfo, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange,
   toNorm, placeSlice, histogram, otsu, looks, levelRange, levelText, viewRotation, rayMatrix, viewHalf, slicePlane,
   boxHit, clipRay, pickPoint, slicePick, axisLabels, isTap, clampPitch, clampZoom3d, invAffine, mul4, apply4,
-  texToPatient, DEFAULT_VIEW, CT_LO, CT_HI, CT_PAD, withPositions, slabFor, finishVolume,
+  texToPatient, DEFAULT_VIEW, CT_LO, CT_HI, CT_PAD, withPositions, slabFor, finishVolume, readAllPositions,
 } from '../public/dicom/vol-logic.js';
 
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
@@ -397,4 +397,13 @@ test('placeSlice: a tie in quantised distance never hands a covered voxel to a s
 
 test('isTap: short and still only', () => {
   assert.ok(isTap(120, 2)); assert.ok(!isTap(800, 2)); assert.ok(!isTap(120, 30));
+});
+
+test('a series without any position tags stays a stack placed by its slice thickness after the positions are read', () => {
+  const h = { iop: null, ipp: null, spacing: { r: 1, c: 0.5 }, thickness: null, cols: 8, rows: 8, frameUID: null, modality: 'CT', samples: 1, frames: 1 };
+  const st = stackInfo(h, h, 5, h, h);
+  assert.ok(st && !st.positioned && readAllPositions(st, false));
+  const w = withPositions(st, [null, null, null, null, null]);
+  assert.ok(w && !w.positioned && w.pos === null && w.use === null, 'kept as it was');
+  assert.equal(planGrid([w], BIG).dims.nz, 5);
 });
