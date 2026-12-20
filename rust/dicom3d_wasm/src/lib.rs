@@ -385,12 +385,14 @@ fn dispatch(s: &mut State, f: &str, a: &[Value]) -> R {
             let c: f64 = arg(a, 1)?;
             let chosen: Option<Vec<Option<d::Chosen>>> = arg(a, 3)?;
             let tol: Option<f64> = arg(a, 4)?;
+            let cur_i: Option<f64> = arg(a, 5)?;
             to_json(&d::slice_pick(
                 &stacks_opt(a, 0)?,
                 c.max(0.0) as usize,
                 v3(a, 2)?,
                 chosen.as_deref(),
                 tol.unwrap_or(0.0),
+                cur_i.filter(|v| *v >= 0.0).map(|v| v as usize),
             ))
         }
         "axisLabels" => to_json(&d::axis_labels(arg(a, 0)?)),

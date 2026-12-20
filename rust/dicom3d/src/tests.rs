@@ -268,7 +268,7 @@ fn pick_and_view() {
     };
     let p = pick_point(&vol, g.dims, &a, 0.0, 0.0, &opt).unwrap();
     assert!((p[2] - 10.0 / 16.0).abs() < 0.02, "{p:?}");
-    let pick = slice_pick(&[Some(st)], 0, tex_to_patient(&g, p), None, 0.0).unwrap();
+    let pick = slice_pick(&[Some(st)], 0, tex_to_patient(&g, p), None, 0.0, None).unwrap();
     assert_eq!(pick, Pick { s: 0, i: 10 });
     assert_eq!(
         level_text(
@@ -528,7 +528,15 @@ fn a_tap_on_an_opaque_slice_image_is_on_the_slice() {
     let (sx, sy) = (vq[0] / -vq[2] / SWIM_PERSP, vq[1] / -vq[2] / SWIM_PERSP);
     let hit = pick_point(&vol, g.dims, &a, sx, sy, &opt).unwrap();
     assert!(on_slice(hit), "{hit:?}");
-    let pick = slice_pick(&[Some(st.clone())], 0, tex_to_patient(&g, hit), None, 0.0).unwrap();
+    let pick = slice_pick(
+        &[Some(st.clone())],
+        0,
+        tex_to_patient(&g, hit),
+        None,
+        0.0,
+        None,
+    )
+    .unwrap();
     assert_eq!(pick.i, 16);
     // a faint slice hides nothing: the 3D's own layer
     opt.slice = Some(SliceLayer {
@@ -558,5 +566,35 @@ fn swimming_on_at_the_reach_limit_stops_and_never_slides() {
     assert!(
         dot(moved, r[0]).abs() < 1e-6 && dot(moved, r[1]).abs() < 1e-6,
         "no sideways slide: {moved:?}"
+    );
+}
+
+#[test]
+fn two_images_per_position_keep_their_kind() {
+    // b0 at 0..4, b1000 at 5..9: one position each, twice
+    let st0 = even(10);
+    let ipps: Vec<Option<V3>> = (0..10)
+        .map(|i| Some([0.0, 0.0, (i % 5) as f64 * 2.0]))
+        .collect();
+    let st = with_positions(&st0, &ipps).unwrap();
+    assert_eq!(
+        st.used.as_ref().unwrap(),
+        &vec![1, 1, 1, 1, 1, 0, 0, 0, 0, 0]
+    );
+    let stacks = [Some(st)];
+    // viewing b1000 at 4 mm (index 7): a tap at 6 mm goes to b1000 at 6 mm (index 8), not b0 (index 3)
+    assert_eq!(
+        slice_pick(&stacks, 0, [8.0, 8.0, 6.0], None, 0.0, Some(7)),
+        Some(Pick { s: 0, i: 8 })
+    );
+    // a tap on the shown image itself stays on it
+    assert_eq!(
+        slice_pick(&stacks, 0, [8.0, 8.0, 4.0], None, 0.0, Some(7)),
+        Some(Pick { s: 0, i: 7 })
+    );
+    // viewing b0: b0
+    assert_eq!(
+        slice_pick(&stacks, 0, [8.0, 8.0, 6.0], None, 0.0, Some(2)),
+        Some(Pick { s: 0, i: 3 })
     );
 }

@@ -734,7 +734,11 @@ function v3SetProg(spec, frac, force = false) {
   v3PadShow();
 }
 // the move pad steps aside while the panel says something (it would cover the end of the text)
-function v3PadShow() { $('vPad').hidden = !$('vProg').hidden || !$('vMsg').hidden; }
+function v3PadShow() {
+  const talk = !$('vProg').hidden || !$('vMsg').hidden;
+  $('vPad').hidden = talk;
+  v3Panel().classList.toggle('talk', talk);   // a short panel's info steps aside for the progress or the message
+}
 function v3SetMsg(spec) {
   v3.msg = spec;
   const m = $('vMsg');
@@ -815,6 +819,7 @@ function v3Show() {
   const vis = v3.on && !!cur && !na;
   // the panel never takes the slice view's room for nothing: hidden when there is nothing it could show
   v3Panel().hidden = !vis;
+  v3Squeeze();
   $('b3d').classList.toggle('on', v3.on && !na);
   $('b3d').classList.toggle('na', !!na);
   $('b3d').setAttribute('aria-pressed', String(v3.on && !na));
@@ -1077,9 +1082,10 @@ function v3Paint() {
     win: [lo, hi], air: toNorm(-1000, r), mmPerUnit: g.radius, huSpan: r.hi - r.lo,
   });
   // orientation letters on a ring inside the panel
-  // the letters' ring: below the control row when a short panel puts it on top
+  // the letters' ring round the picture's centre (where the directions meet), small enough to clear the control row
+  // that a short panel puts on top
   const top = v3Panel().classList.contains('tight') ? $('vCtl').offsetHeight : 0;
-  const R = Math.min(w, h - top) / 2 - 16, cy = top + (h - top) / 2;
+  const R = Math.max(20, Math.min(w / 2, h / 2 - top) - 16), cy = h / 2;
   const ref = v3.stacks.get(v3.ref);
   const inside = camInside(g, v3.cam);
   $('vWhere').textContent = inside ? T.v3InsideNow : '';
@@ -1228,7 +1234,8 @@ async function v3Tap(cx, cy) {
   const stacks = series.map((_, j) => (v3.set.includes(j) ? v3.stacks.get(j) || null : null));
   // the build's chosen slices per series: a point is in a series where the build gave it ground
   const chosen = series.map((_, j) => { const m = v3.set.indexOf(j); return m >= 0 ? v3.chosen[m] || null : null; });
-  const pick = slicePick(stacks, v3.set.includes(k) ? k : v3.ref, texToPatient(v3.grid, p), chosen, v3.grid.voxel / 2);
+  // (the image on view: a series with two images per position - b0 / b1000 - keeps that kind)
+  const pick = slicePick(stacks, v3.set.includes(k) ? k : v3.ref, texToPatient(v3.grid, p), chosen, v3.grid.voxel / 2, v3.set.includes(k) ? idx : null);
   if (!pick) return;
   if (series[pick.s] !== cur) {
     await selectSeries(series[pick.s]);
@@ -1294,7 +1301,7 @@ for (const [id, which] of [['vOp3', '3d'], ['vOpS', 'slice']]) {
 }
 $('vSave').onclick = () => {
   // never an empty picture: nothing built yet, or both layers off
-  if (!v3.grid || !v3.done || v3Panel().hidden || (!(v3.op3 > 0) && !(v3.opS > 0 && v3SliceLayer(v3Plane())))) { toast(T.v3NothingYet); return; }
+  if (!v3.grid || !v3.done || v3Panel().hidden || !v3.vs || v3.vs.lost || (!(v3.op3 > 0) && !(v3.opS > 0 && v3SliceLayer(v3Plane())))) { toast(T.v3NothingYet); return; }
   v3Paint();
   const a = document.createElement('a'); a.href = $('vcv').toDataURL('image/png');
   a.download = `${defaultPngName().replace(/\.png$/i, '')}_3d.png`; a.click();
@@ -1353,6 +1360,16 @@ const v3Fit = new ResizeObserver(() => {
   v3Draw();
 });
 v3Fit.observe(v3Panel()); v3Fit.observe($('vCtl'));
+// a phone's main area too short for the slice view (140 px) and the top of the 3D (140 px) stacked under the series strip: the two
+// go side by side (the panel would start below the fold and no swipe on either view scrolls the page)
+function v3Squeeze() {
+  const m = $('main'), phone = window.matchMedia('(max-width:700px)').matches;
+  const squeeze = phone && !v3Panel().hidden && m.clientHeight < 84 + 140 + 140;   // stacked, the panel's controls on top still show
+  m.classList.toggle('side', squeeze);
+  m.classList.toggle('wide', squeeze && m.clientWidth >= 520);
+  m.classList.toggle('narrow', squeeze && m.clientWidth < 520);
+}
+new ResizeObserver(v3Squeeze).observe($('main'));
 // test hook (?test): the 3D state for the browser tests
 if (/[?&]test\b/.test(location.search)) /** @type {any} */ (window).__dicom3d = { v3, get cur() { return cur; }, get idx() { return idx; }, get frame() { return frame; }, series: () => series, plane: () => v3Plane(),
   face(yaw, pitch) { v3.cam = camDefault(v3.grid, { yaw, pitch, zoom: 1 }); v3Draw(); } };

@@ -183,7 +183,7 @@ export function pickPoint(vol, dims, A, sx, sy, opt) {
   return call('pickPoint', src, dims, A, sx, sy, { ...opt, cut: !!opt.cut, plane: opt.plane || null, persp: opt.persp || 0, level2: opt.level2 ?? null, slice: opt.slice || null, a3: opt.a3 ?? 1,
     alphas: opt.alphas || null, win: opt.win || null, air: opt.air || 0, mmPerUnit: opt.mmPerUnit || 0, huSpan: opt.huSpan || 0 });
 }
-export function slicePick(stacks, current, P, chosen = null, tol = 0) { return call('slicePick', stacks, current, P, chosen, tol); }
+export function slicePick(stacks, current, P, chosen = null, tol = 0, curI = null) { return call('slicePick', stacks, current, P, chosen, tol, curI); }
 export function axisLabels(view) { return call('axisLabels', view); }
 export function isTap(ms, movedPx) { return call('isTap', ms, movedPx); }
 export function texToPatient(grid, p) { return call('texToPatient', grid, p); }

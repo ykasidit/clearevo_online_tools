@@ -87,7 +87,8 @@ body.simple .adv{display:none!important}
 #vol3d.tight #vCtl{flex-wrap:nowrap;overflow-x:auto;position:absolute;left:0;right:0;top:0;bottom:auto;background:rgba(13,31,51,.86);border-top:none;border-bottom:1px solid #1c3550;z-index:3}
 #vol3d.tight #vInfo{top:calc(var(--ctlh,0px) + 6px)}
 #vol3d.tight #vProg,#vol3d.tight #vMsg{top:calc(var(--ctlh,0px) + (100% - var(--ctlh,0px)) / 2)}
-#vol3d.tight #vWhere{top:calc(var(--ctlh,0px) + 8px)}
+#vol3d.tight #vWhere{top:auto;bottom:8px;left:8px;right:auto}
+#vol3d.tight.talk #vInfo{display:none}
 #vol3d.tight #vPad{grid-template-columns:repeat(3,30px);gap:3px}
 #vol3d.tight #vPad button{width:30px;height:30px;font-size:13px}
 #vol3d.tight #vHint{display:none}
@@ -129,6 +130,19 @@ body.simple .adv{display:none!important}
 .vbtn:hover{background:#183350}
 .vbtn.on{background:#0d3a5c;border-color:#2aa9e0;color:#8fd8ff}
 @media (max-width:700px){#main{flex-direction:column}#serieslist{flex:0 0 84px;display:flex;overflow-x:auto;overflow-y:hidden;border-right:none;border-bottom:1px solid #1c3550}.ser{flex:0 0 150px}.tbtn .lbl{display:none}.tbtn{min-width:38px;padding:5px 7px}#main{overflow-y:auto}#vol3d{order:3;border-right:none;border-top:1px solid #1c3550;flex:1 1 0;min-height:200px}#viewport{flex:1 1 0;min-height:140px}#vHint{top:40px;font-size:10px;white-space:normal;text-align:center}#vCtl{padding:5px 6px;gap:5px}#vCtl select{max-width:120px}.vbtn{padding:6px 8px}#vLevelName{display:none}}
+/* a phone whose main area is too short to stack the slice view and the 3D (sideways, A+): the two side by side - with the
+   series list on the left where the width allows (app.js v3Squeeze sets the classes) */
+@media (max-width:700px){
+#main.side{flex-direction:row}
+#main.side.wide #serieslist{flex:0 0 132px;display:block;overflow-x:hidden;overflow-y:auto;border-bottom:none;border-right:1px solid #1c3550}
+#main.side.wide .ser{flex:none}
+#main.side #vol3d{order:0;flex:1 1 0;min-height:0;min-width:0;border-top:none;border-right:1px solid #1c3550}
+#main.side #viewport{order:1;flex:1 1 0;min-height:0;min-width:0}
+#main.side.narrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+#main.side.narrow #serieslist{grid-column:1 / -1;grid-row:1}
+#main.side.narrow #vol3d{grid-column:1;grid-row:2}
+#main.side.narrow #viewport{grid-column:2;grid-row:2}
+}
 </style>
 </head>
 <body>

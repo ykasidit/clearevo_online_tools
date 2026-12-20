@@ -1525,7 +1525,7 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
     // every layer on the ray, front to back, with the opacity it is drawn at; the tap goes to the one that shows most
     // (what it adds to the picture: its opacity times what the layers in front let through: the shader's addLayer)
     let mut layers: Vec<(f64, f64)> = if opt.a3 > 0.0 {
-        pick_layers(vol, dims, &r, opt)
+        pick_layers(vol, dims, &r, opt, ts.is_some())
     } else {
         Vec::new()
     };
@@ -1533,7 +1533,11 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
     if let Some(t) = ts {
         // a projection has no depth: the slice lies over it
         let at = if projection { f64::NEG_INFINITY } else { t };
-        let k = layers.iter().position(|l| l.0 > at).unwrap_or(layers.len());
+        // at the same depth the slice is in front (the shader adds it first)
+        let k = layers
+            .iter()
+            .position(|l| l.0 >= at - 1e-5)
+            .unwrap_or(layers.len());
         layers.insert(k, (t, sl.map_or(0.0, |s| s.alpha.min(1.0))));
     }
     let (mut covered, mut best, mut best_w) = (0.0f64, None, 0.0f64);
@@ -1553,7 +1557,13 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
 
 // The 3D layer's layers along the clipped ray (the shader's march): (ray parameter, opacity as drawn). A surface: its
 // hit; see-through: every boundary crossed; a projection: where it is brightest, at the strength it is drawn.
-fn pick_layers(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Vec<(f64, f64)> {
+fn pick_layers(
+    vol: &[u8],
+    dims: Dims,
+    r: &Clip,
+    opt: &PickOpt,
+    meets_slice: bool,
+) -> Vec<(f64, f64)> {
     let a3 = opt.a3.clamp(0.0, 1.0);
     let (o, d) = (r.o, r.d);
     let p = |t: f64| [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
@@ -1605,11 +1615,11 @@ fn pick_layers(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Vec<(f64, f64
             }
             out
         }
-        "surface" => pick_t(vol, dims, r, opt)
+        "surface" => pick_t(vol, dims, r, opt, meets_slice)
             .map(|t| vec![(t, a3)])
             .unwrap_or_default(),
         _ => {
-            let Some(t) = pick_t(vol, dims, r, opt) else {
+            let Some(t) = pick_t(vol, dims, r, opt, meets_slice) else {
                 return Vec::new();
             };
             // the strength the shader draws the projection at (without its numbers: the 3D's own opacity)
@@ -1637,7 +1647,7 @@ fn pick_layers(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Vec<(f64, f64
 }
 
 // where along the clipped ray the 3D layer shows something (the shader's march), as a ray parameter
-fn pick_t(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Option<f64> {
+fn pick_t(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt, meets_slice: bool) -> Option<f64> {
     let (o, d) = (r.o, r.d);
     let p = |t: f64| [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
     let at = |q: V3| {
@@ -1646,11 +1656,10 @@ fn pick_t(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Option<f64> {
             .copied()
             .unwrap_or(0) as f64
     };
-    // the cut face shows the volume's own values only while the slice layer is off (the shader's rule): with it on,
-    // the slice image is that face, and the march goes on behind it
+    // the cut face shows the volume's own values where the ray does not meet the slice image (the shader's rule):
+    // where it does, the slice image is that face, and the march goes on behind it
     let face = opt.face_level.unwrap_or(f64::NAN);
-    let slice_on = opt.slice.is_some_and(|s| s.alpha > 0.0);
-    if r.via_face && !slice_on && at(p(r.t0 + opt.step * 0.5)) >= face * 255.0 {
+    if r.via_face && !meets_slice && at(p(r.t0 + opt.step * 0.5)) >= face * 255.0 {
         return Some(r.t0);
     }
     if opt.step.is_nan() || opt.step <= 0.0 {
@@ -1728,7 +1737,43 @@ pub struct Pick {
 /// else the first other stack of the same scan and modality that holds it, else the current one clamped.
 /// `chosen`: the build's chosen slices per stack (choose_slices), when known: then a point is inside a stack read
 /// slice by slice exactly where the build gave its chosen slices ground (their sides), give or take `tol` mm.
+/// `cur_i`: the image the slice view shows. A series with several images at one position (diffusion b0 / b1000, dual
+/// echo) answers the image of the same rank at the picked position: the kind of image being read stays.
 pub fn slice_pick(
+    stacks: &[Option<Stack>],
+    current: usize,
+    p: V3,
+    chosen: Option<&[Option<Chosen>]>,
+    tol: f64,
+    cur_i: Option<usize>,
+) -> Option<Pick> {
+    let pick = slice_pick_used(stacks, current, p, chosen, tol)?;
+    let (Some(st), Some(ci)) = (stacks.get(current).and_then(|s| s.as_ref()), cur_i) else {
+        return Some(pick);
+    };
+    match (&st.pos, pick.s == current) {
+        (Some(pos), true) => {
+            let z = |i: usize| pos.get(i).copied().flatten().map(|q| dot(q, st.nrm));
+            let (Some(zc), Some(zp)) = (z(ci), z(pick.i)) else {
+                return Some(pick);
+            };
+            let rank = (0..ci)
+                .filter(|&j| z(j).is_some_and(|v| (v - zc).abs() < 0.01))
+                .count();
+            let same: Vec<usize> = (0..st.n)
+                .filter(|&j| z(j).is_some_and(|v| (v - zp).abs() < 0.01))
+                .collect();
+            Some(Pick {
+                s: pick.s,
+                i: same.get(rank).copied().unwrap_or(pick.i),
+            })
+        }
+        _ => Some(pick),
+    }
+}
+
+// the pick among the images each stack uses (the first at each position)
+fn slice_pick_used(
     stacks: &[Option<Stack>],
     current: usize,
     p: V3,

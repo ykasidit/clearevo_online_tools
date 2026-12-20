@@ -162,8 +162,9 @@ void main() {
       vec3 c3 = vec3(0.0);
       float tHit = -1.0;
       float v0 = vol(o + d * (t0 + uStep * 0.5));
-      if (viaFace && uSliceA <= 0.0 && v0 >= uFace) {
-        // the cut face, with the slice layer off: the volume's own values there
+      if (viaFace && !sOn && v0 >= uFace) {
+        // the cut face where this ray does not meet the slice image (off, or the slice covers less ground): the
+        // volume's own values there
         c3 = mix(vec3(clamp((v0 - uWin.x) / max(1e-4, uWin.y - uWin.x), 0.0, 1.0)), CYAN, 0.10);
         tHit = t0;
       } else if (!eyeIn && !viaFace && v0 >= uLevel) {
