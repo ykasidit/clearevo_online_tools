@@ -2050,8 +2050,8 @@ type Kinds = Vec<Option<(usize, usize)>>;
 // leaves the others' numbers where they were, so this holds where the positions alone cannot tell (the first file of a
 // kind lost) - but which number was the first is itself unknown when the first file is the lost one. So every first
 // number the lost files allow is tried, and the one kept is where the kinds agree slot by slot on the position (each
-// kind is stored in the same order), then whose kinds turn least (positions moving one way), then that agrees most
-// with the positions' own reading. Only when the numbers rise in file order, span the series with few holes, and give
+// kind is stored in the same order), then, on a tie, whose kinds turn least where the order runs one
+// way, else numbering from 1, then what agrees most with the positions' own reading.
 // no kind two images at one position.
 fn kinds_by_number(
     zs: &[Option<f64>],
@@ -2086,7 +2086,14 @@ fn kinds_by_number(
     if missing < 0 || missing > (n / 10).max(1) {
         return None;
     }
-    let mut best: Option<((usize, i64, usize), Kinds)> = None;
+    struct Cand {
+        agree: usize,
+        turns: i64,
+        base: i64,
+        same: usize,
+        out: Kinds,
+    }
+    let mut cands: Vec<Cand> = Vec::new();
     for base in (lo - missing)..=lo {
         if hi - base + 1 > total {
             continue;
@@ -2132,12 +2139,32 @@ fn kinds_by_number(
             .zip(by_pos)
             .filter(|(a, b)| a.is_some() && a == b)
             .count();
-        let score = (agree, -turns, same);
-        if best.as_ref().is_none_or(|b| score > b.0) {
-            best = Some((score, out));
-        }
+        cands.push(Cand {
+            agree,
+            turns,
+            base,
+            same,
+            out,
+        });
     }
-    best.map(|b| b.1)
+    // a lost file at an end leaves two first numbers that agree alike (the empty slot moves from the last kind to the
+    // first): the turns tell them apart only in orders that run one way (or odd then even); in an order that turns at
+    // every step (centre out) one turn more or less is noise, and numbering from 1 is the common habit
+    let top = cands.iter().map(|c| c.agree).max()?;
+    cands.retain(|c| c.agree == top);
+    let least = cands.iter().map(|c| c.turns).min()?;
+    let one_way = least <= 2 * kinds as i64;
+    cands
+        .into_iter()
+        .max_by_key(|c| {
+            (
+                if one_way { -c.turns } else { 0 },
+                c.base == 1,
+                c.same,
+                -c.base,
+            )
+        })
+        .map(|c| c.out)
 }
 
 // the most common value (a tie: the larger, so one lost file does not pick the shorter count)
@@ -2469,7 +2496,7 @@ pub fn cam_top(grid: &Grid, aim: Option<Cam>) -> Cam {
 }
 /// The whole of a new volume in sight from the direction the eye looked before, turning around `target` (the point a
 /// Detail here was aimed at) when it is a finite point, else around the volume's centre.
-pub fn cam_aim(grid: &Grid, yaw: f64, pitch: f64, target: Option<V3>) -> Cam {
+pub fn cam_aim(grid: &Grid, yaw: f64, pitch: f64, target: Option<V3>, eye: Option<V3>) -> Cam {
     let d = cam_default(
         grid,
         View {
@@ -2485,7 +2512,18 @@ pub fn cam_aim(grid: &Grid, yaw: f64, pitch: f64, target: Option<V3>) -> Cam {
     let t = target
         .filter(|t| t.iter().all(|v| v.is_finite()))
         .unwrap_or(grid.center);
-    cam_at(t, d.dist, d.yaw, d.pitch)
+    // the aimed point is the first thing on the eye's ray, so the way from the eye to it is clear: never further back
+    // than the eye was (from inside the scan, backing off would put what the eye was in front of the point)
+    let near = eye
+        .filter(|e| e.iter().all(|v| v.is_finite()))
+        .map(|e| len(sub(e, t)))
+        .unwrap_or(f64::INFINITY);
+    cam_at(
+        t,
+        d.dist.min(near).max(CAM_NEAR * grid.radius),
+        d.yaw,
+        d.pitch,
+    )
 }
 /// Has the eye passed below the bottom of the scan (the fly-through is over)?
 pub fn cam_below(grid: &Grid, cam: Cam) -> bool {

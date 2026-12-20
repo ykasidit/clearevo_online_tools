@@ -894,7 +894,7 @@ async function v3Run(k, all, ac) {
     if (v3.detail && !v3.grid) { v3.detail = null; v3.key = v3Base(v3.key); v3DetailButton(); toast(T.v3DetailMiss); }
     if (!v3.grid) v3.grid = planGrid(set, budget);
     // a new volume: the eye starts outside with all of it in sight (Detail here on / off: from where it looked)
-    v3.cam = v3.camNext ? camAim(v3.grid, v3.camNext.yaw, v3.camNext.pitch, v3.camNext.target) : camDefault(v3.grid, DEFAULT_VIEW);
+    v3.cam = v3.camNext ? camAim(v3.grid, v3.camNext.yaw, v3.camNext.pitch, v3.camNext.target, v3.camNext.eye) : camDefault(v3.grid, DEFAULT_VIEW);
     v3.camNext = null;
     v3.chosen = v3.set.map((j) => chooseSlices(v3.grid, stacks[j]));
     v3.plan = buildPlan(v3.chosen.map((c) => c.list));
@@ -1296,7 +1296,7 @@ function v3DetailButton() {
 $('vDetail').onclick = () => {
   // tapped again while it asks (over HTTP): no - the whole scan stays as it is, nothing read
   if (v3.detailAsk) { v3.detailAsk = null; v3SetMsg(null); return; }
-  if (v3.detail) { v3.camNext = v3.cam && { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: null }; v3.detail = null; v3DetailButton(); v3Sync(); return; }
+  if (v3.detail) { v3.camNext = v3.cam && { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: null, eye: null }; v3.detail = null; v3DetailButton(); v3Sync(); return; }
   if (!v3.grid || !v3.buf || !v3.done || !v3.cam) { toast(T.v3NothingYet); return; }
   const c = $('vcv'), ray = v3Ray(c.clientWidth, c.clientHeight);
   if (!(v3.op3 > 0)) { toast(T.v3DetailNeeds3d); return; }
@@ -1305,7 +1305,7 @@ $('vDetail').onclick = () => {
   const stacks = v3.set.map((j) => v3.stacks.get(j)).filter(Boolean);
   const aim = texToPatient(v3.grid, p), budget = volumeBudget(navigator.deviceMemory);
   const rg = detailRegion(stacks, budget, aim);
-  const next = { ...rg, n: ++v3.detailN, base: v3Base(v3.key) }, cam = { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: aim };
+  const next = { ...rg, n: ++v3.detailN, base: v3Base(v3.key) }, cam = { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: aim, eye: v3.cam.pos };
   const key = `${next.base}|d${next.n}`;
   if (source === 'remote' && !v3.agreed.has(key)) {
     // over HTTP: ask before anything is freed (the whole scan stays on view; a no costs nothing)

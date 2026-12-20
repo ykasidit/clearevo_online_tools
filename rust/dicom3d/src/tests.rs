@@ -793,14 +793,17 @@ fn instance_numbers_place_a_kind_whose_first_file_is_lost() {
 #[test]
 fn a_new_volume_can_keep_the_eyes_direction_and_aim() {
     let (_, g, _) = ball();
-    let c = cam_aim(&g, 1.2, 0.4, Some([3.0, 4.0, 5.0]));
+    let c = cam_aim(&g, 1.2, 0.4, Some([3.0, 4.0, 5.0]), None);
     assert_eq!((c.yaw, c.pitch), (1.2, 0.4));
     assert_eq!(c.target, [3.0, 4.0, 5.0]);
     assert!((c.dist - cam_default(&g, DEFAULT_VIEW).dist).abs() < 1e-9);
     assert_eq!(
-        cam_aim(&g, f64::NAN, f64::NAN, Some([f64::NAN, 0.0, 0.0])).target,
+        cam_aim(&g, f64::NAN, f64::NAN, Some([f64::NAN, 0.0, 0.0]), None).target,
         g.center
     );
+    // an eye nearer than the default stays where it was (from inside: nothing new between it and the point)
+    let e = cam_aim(&g, 1.2, 0.4, Some([3.0, 4.0, 5.0]), Some([3.0, 4.0, 15.0]));
+    assert!((e.dist - 10.0).abs() < 1e-9, "{}", e.dist);
 }
 
 #[test]

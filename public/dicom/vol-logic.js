@@ -181,7 +181,7 @@ export function camBelow(grid, cam) { return call('camBelow', grid, cam); }
 // does a texture-space plane {n, c} pass through the volume's box (a slice beyond a Detail box cuts nothing)
 export function planeMeetsBox(pl) { return call('planeMeetsBox', pl); }
 // a new volume seen from the eye's last direction, around the point it was aimed at (else its centre)
-export function camAim(grid, yaw, pitch, target = null) { return call('camAim', grid, yaw, pitch, target); }
+export function camAim(grid, yaw, pitch, target = null, eye = null) { return call('camAim', grid, yaw, pitch, target, eye); }
 // the see-through look: { look, levels (0..1), alphas }, and a layer's opacity for the slider
 export function seeThrough(isCT, otsuT) { return call('seeThrough', !!isCT, otsuT); }
 export function glassAlpha(alpha, level) { return call('glassAlpha', alpha, level); }

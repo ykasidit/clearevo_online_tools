@@ -362,11 +362,13 @@ fn dispatch(s: &mut State, f: &str, a: &[Value]) -> R {
         "camTop" => to_json(&d::cam_top(&grid(a, 0)?, arg(a, 1)?)),
         "camAim" => {
             let t: Option<Vec<Option<f64>>> = arg(a, 3)?;
+            let e: Option<Vec<Option<f64>>> = arg(a, 4)?;
             to_json(&d::cam_aim(
                 &grid(a, 0)?,
                 arg::<Option<f64>>(a, 1)?.unwrap_or(f64::NAN),
                 arg::<Option<f64>>(a, 2)?.unwrap_or(f64::NAN),
                 t.as_ref().and_then(|t| d::finite3(&Some(t.clone()))),
+                e.as_ref().and_then(|e| d::finite3(&Some(e.clone()))),
             ))
         }
         "camBelow" => to_json(&d::cam_below(&grid(a, 0)?, arg(a, 1)?)),
