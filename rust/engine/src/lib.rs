@@ -29,6 +29,7 @@ mod pvt_fix;
 #[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod gsv_signals;
 pub mod view;
+pub mod view_rows;
 pub mod pmtiles;
 #[cfg(feature = "share")]
 pub mod share;
@@ -228,6 +229,8 @@ mod review_r2_view_tests;
 
 #[cfg(test)]
 mod view_tests;
+#[cfg(test)]
+mod view_rows_tests;
 
 #[cfg(test)]
 mod review_p3_tests;
