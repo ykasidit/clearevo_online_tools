@@ -1882,6 +1882,10 @@ fn kinds_from(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Vec<Option<(u
     let mut runs = Vec::<(usize, usize)>::new(); // (first image, length)
     let mut in_kind: Vec<f64> = Vec::new();
     let (mut kind, mut run, mut last) = (0usize, 0usize, None::<f64>);
+    // the run of positions moving one way that the image is in (a kind's pass starts with a jump back): where the next
+    // kind's first file is the very position the kind before it lost, the repeat comes one image late, and the kind
+    // starts back at that run's start
+    let (mut kind_start, mut mono_start, mut mono_dir) = (0usize, 0usize, 0.0f64);
     for (i, v) in zs.iter().enumerate() {
         let Some(v) = *v else {
             out.push(None);
@@ -1898,9 +1902,35 @@ fn kinds_from(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Vec<Option<(u
             r.1 += 1;
         }
         if run == 0 {
+            match last {
+                Some(l) => {
+                    let d = (v - l).signum();
+                    if mono_dir == 0.0 {
+                        mono_dir = d;
+                    } else if d != mono_dir {
+                        mono_start = i;
+                        mono_dir = 0.0;
+                    }
+                }
+                None => mono_start = i,
+            }
             if in_kind.iter().any(|q| (q - v).abs() < 0.01) {
                 kind += 1;
                 in_kind.clear();
+                let from = if mono_start > kind_start {
+                    mono_start
+                } else {
+                    i
+                };
+                for k in from..i {
+                    if let Some((_, r)) = out[k] {
+                        out[k] = Some((kind, r));
+                        if r == 0 {
+                            in_kind.extend(zs[k]);
+                        }
+                    }
+                }
+                kind_start = from;
             }
             in_kind.push(v);
         }

@@ -404,8 +404,8 @@ fn the_swimming_eye_sees_all_from_outside_and_passes_through_what_it_is_in() {
     let t = cam_turn(c2, 0.3, 9.0);
     assert_eq!(t.target, c2.target);
     assert!((len(sub(t.pos, t.target)) - c2.dist).abs() < 1e-9);
-    assert_eq!(t.pitch, CAM_PITCH_MAX);   // straight down from above at most
-    // swimming on past the point ahead moves it along: the eye goes straight on, as far as asked
+    assert_eq!(t.pitch, CAM_PITCH_MAX); // straight down from above at most
+                                        // swimming on past the point ahead moves it along: the eye goes straight on, as far as asked
     let s1 = cam_move(&g, c2, 0.0, 0.0, 0.5);
     let r = view_rotation(c2.yaw, c2.pitch);
     assert!((dot(sub(c2.pos, s1.pos), r[2]) - 0.5 * g.radius).abs() < 1e-9);
