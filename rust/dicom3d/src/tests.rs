@@ -729,3 +729,63 @@ fn the_fly_through_starts_over_the_point_looked_at() {
     aim.target = [f64::NAN, 0.0, 0.0];
     assert_eq!(cam_top(&g, Some(aim)).pos[0], g.center[0]);
 }
+
+#[test]
+fn a_detail_box_is_sharper_and_reads_only_its_slices() {
+    let (st, _, _) = ball();
+    let b = Budget {
+        max_xy: 8,
+        max_z: 8,
+    };
+    let whole = plan_grid(std::slice::from_ref(&st), b);
+    let rg = detail_region(std::slice::from_ref(&st), b, [10.0, 10.0, 10.0]);
+    assert_eq!(rg.half, DETAIL_HALF_MIN, "a tiny budget: the smallest box");
+    let d = plan_grid_in(std::slice::from_ref(&st), b, Some(&rg)).unwrap();
+    assert!(d.voxel < whole.voxel, "{} vs {}", d.voxel, whole.voxel);
+    // only the slices that meet the box (z 0..20 of 0..31, a slice's half gap either side)
+    let c = choose_slices(&d, &st);
+    assert!(
+        !c.list.is_empty() && c.list.iter().all(|&i| (i as f64) <= 21.0),
+        "{:?}",
+        c.list
+    );
+    // the whole grid still reads the whole stack
+    let w = choose_slices(&whole, &st);
+    assert!(w.list.contains(&0) && w.list.contains(&31));
+    // a box beside the scan: no grid
+    let off = Region {
+        center: [500.0, 0.0, 0.0],
+        half: 10.0,
+    };
+    assert!(plan_grid_in(std::slice::from_ref(&st), b, Some(&off)).is_none());
+    let nan = Region {
+        center: [f64::NAN, 0.0, 0.0],
+        half: 10.0,
+    };
+    assert!(plan_grid_in(std::slice::from_ref(&st), b, Some(&nan)).is_none());
+}
+
+#[test]
+fn instance_numbers_place_a_kind_whose_first_file_is_lost() {
+    // b0 then b1000 over 0..8 mm, stored centre out (4, 6, 2, 8, 0), numbered 1..10; b0 at 4 mm (number 1) lost
+    let order = [4.0, 6.0, 2.0, 8.0, 0.0];
+    let mut zs = Vec::new();
+    let mut inst = Vec::new();
+    for (k, kind) in [0, 1].iter().enumerate() {
+        for (j, z) in order.iter().enumerate() {
+            if *kind == 0 && j == 0 {
+                continue;
+            }
+            zs.push(Some(*z));
+            inst.push(Some((k * 5 + j + 1) as f64));
+        }
+    }
+    let got = kinds_from(&zs, Some(&inst));
+    let want: Vec<Option<(usize, usize)>> =
+        (0..9).map(|i| Some((usize::from(i >= 4), 0))).collect();
+    assert_eq!(got, want);
+    // numbers that do not fit (two of one kind at one position): the positions decide
+    let mut bad = inst.clone();
+    bad[4] = Some(4.5);
+    assert!(kinds_by_number(&zs, Some(&bad), 2, 5).is_none());
+}

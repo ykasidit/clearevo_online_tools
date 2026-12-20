@@ -644,6 +644,37 @@ pub struct Grid {
 /// The grid over the stacks (the first is the reference: its axes are the grid's). Voxels as fine as the
 /// finest stack, coarsened to fit the budget.
 pub fn plan_grid(stacks: &[Stack], budget: Budget) -> Grid {
+    plan_grid_in(stacks, budget, None).expect("a grid over the whole stacks always exists")
+}
+
+/// A box around a point, patient mm: the detail volume's ground (a cube of side 2 x half, on the grid's axes).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Region {
+    pub center: V3,
+    pub half: f64,
+}
+
+/// The detail box around a point: as large as the budget holds at the stacks' own pixel size (the scan's own
+/// sharpness), at least DETAIL_HALF_MIN and at most DETAIL_HALF_MAX mm each way.
+pub const DETAIL_HALF_MIN: f64 = 10.0;
+pub const DETAIL_HALF_MAX: f64 = 40.0;
+pub fn detail_region(stacks: &[Stack], budget: Budget, center: V3) -> Region {
+    let px = stacks
+        .iter()
+        .map(|s| s.dc.min(s.dr))
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .fold(f64::INFINITY, f64::min);
+    let half = if px.is_finite() {
+        (budget.max_xy as f64 * px / 2.0).clamp(DETAIL_HALF_MIN, DETAIL_HALF_MAX)
+    } else {
+        DETAIL_HALF_MIN
+    };
+    Region { center, half }
+}
+
+/// The grid over the stacks, or over the part of them inside `region` (None when the region misses them).
+pub fn plan_grid_in(stacks: &[Stack], budget: Budget, region: Option<&Region>) -> Option<Grid> {
     let r = &stacks[0];
     let (gx, gy, gn) = (r.x, r.y, r.nrm);
     let mut lo = [f64::INFINITY; 3];
@@ -669,6 +700,19 @@ pub fn plan_grid(stacks: &[Stack], budget: Budget) -> Grid {
             hi[2] = hi[2].max(qn + g);
         }
     }
+    if let Some(rg) = region {
+        let c = [dot(rg.center, gx), dot(rg.center, gy), dot(rg.center, gn)];
+        if !c.iter().all(|v| v.is_finite()) || rg.half.is_nan() || rg.half <= 0.0 {
+            return None;
+        }
+        for a in 0..3 {
+            lo[a] = lo[a].max(c[a] - rg.half);
+            hi[a] = hi[a].min(c[a] + rg.half);
+            if hi[a].is_nan() || lo[a].is_nan() || hi[a] <= lo[a] {
+                return None;
+            }
+        }
+    }
     let (ex, ey, ez) = (hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
     let vxy = px.max(ex.max(ey) / budget.max_xy as f64);
     let vz = gap.max(ez / budget.max_z as f64);
@@ -683,7 +727,7 @@ pub fn plan_grid(stacks: &[Stack], budget: Budget) -> Grid {
         origin,
         scale(add(add(scale(gx, ex), scale(gy, ey)), scale(gn, ez)), 0.5),
     );
-    Grid {
+    Some(Grid {
         x: gx,
         y: gy,
         nrm: gn,
@@ -694,7 +738,19 @@ pub fn plan_grid(stacks: &[Stack], budget: Budget) -> Grid {
         center,
         radius: hypot3(ex, ey, ez) / 2.0,
         voxel: vx.min(vy).min(vzz),
+    })
+}
+
+// the grid box's span along a direction, mm (dot of its corners with it)
+fn grid_span_along(grid: &Grid, d: V3) -> (f64, f64) {
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for c in 0..8 {
+        let t = [(c & 1) as f64, ((c >> 1) & 1) as f64, ((c >> 2) & 1) as f64];
+        let z = dot(apply4(&grid.m, t, 1.0), d);
+        lo = lo.min(z);
+        hi = hi.max(z);
     }
+    (lo, hi)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -760,10 +816,15 @@ pub fn choose_slices(grid: &Grid, st: &Stack) -> Chosen {
             .iter()
             .map(|s| s[0].max(s[1]))
             .fold(f64::NEG_INFINITY, f64::max);
+        // a detail grid covers part of the stack: only the slices whose ground meets it are read
+        let (glo, ghi) = grid_span_along(grid, st.nrm);
+        let keep: Vec<usize> = (0..list.len())
+            .filter(|&k| z(list[k]) + sides[k][1] >= glo && z(list[k]) - sides[k][0] <= ghi)
+            .collect();
         return Chosen {
-            list,
+            list: keep.iter().map(|&k| list[k]).collect(),
             spacing: 2.0 * widest,
-            sides: Some(sides),
+            sides: Some(keep.iter().map(|&k| sides[k]).collect()),
         };
     }
     let k = (js_round(along / st.gap) as usize).max(1);
@@ -771,6 +832,12 @@ pub fn choose_slices(grid: &Grid, st: &Stack) -> Chosen {
     if *out.last().unwrap() != st.n - 1 {
         out.push(st.n - 1);
     }
+    let (glo, ghi) = grid_span_along(grid, st.nrm);
+    let reach = k as f64 * st.gap;
+    out.retain(|&i| {
+        let z = dot(slice_pos(st, i), st.nrm);
+        z + reach >= glo && z - reach <= ghi
+    });
     Chosen {
         list: out,
         spacing: k as f64 * st.gap,
@@ -1886,6 +1953,9 @@ fn kinds_from(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Vec<Option<(u
     // kind's first file is the very position the kind before it lost, the repeat comes one image late, and the kind
     // starts back at that run's start
     let (mut kind_start, mut mono_start, mut mono_dir) = (0usize, 0usize, 0.0f64);
+    // the move back is for orders that run one way (or odd then even): in an order that turns at every step (centre
+    // out) the last image of a kind can sit in the next kind's first run, so the first kind's turns gate it
+    let mut turns0 = 0usize;
     for (i, v) in zs.iter().enumerate() {
         let Some(v) = *v else {
             out.push(None);
@@ -1910,6 +1980,9 @@ fn kinds_from(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Vec<Option<(u
                     } else if d != mono_dir {
                         mono_start = i;
                         mono_dir = 0.0;
+                        if kind == 0 {
+                            turns0 += 1;
+                        }
                     }
                 }
                 None => mono_start = i,
@@ -1917,7 +1990,7 @@ fn kinds_from(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Vec<Option<(u
             if in_kind.iter().any(|q| (q - v).abs() < 0.01) {
                 kind += 1;
                 in_kind.clear();
-                let from = if mono_start > kind_start {
+                let from = if mono_start > kind_start && turns0 <= 2 {
                     mono_start
                 } else {
                     i
@@ -1937,9 +2010,10 @@ fn kinds_from(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Vec<Option<(u
         last = Some(v);
         out.push(Some((kind, run)));
     }
-    // kind after kind (runs of one image)
+    // kind after kind (runs of one image): by the instance numbers where they fit, else by the positions
     if mode(runs.iter().map(|r| r.1 as i64)).unwrap_or(1) <= 1 {
-        return out.into_iter().map(|k| k.map(|(k, _)| (k, 0))).collect();
+        let by_pos = out.into_iter().map(|k| k.map(|(k, _)| (k, 0))).collect();
+        return kinds_by_number(zs, inst, kinds as usize, per.len()).unwrap_or(by_pos);
     }
     // interleaved: the place in the run, from the slots where they can be had
     let Some(slot) = slots(zs, inst) else {
@@ -1954,6 +2028,64 @@ fn kinds_from(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Vec<Option<(u
     (0..zs.len())
         .map(|i| out[i].map(|_| (0, (slot[i] - o).rem_euclid(kinds) as usize)))
         .collect()
+}
+
+// Kind after kind, numbered from 1 (or 0): the kind is (number - first) / positions. A lost file leaves the others'
+// numbers where they were, so this holds where the positions alone cannot tell (the first file of a kind lost). Only
+// when the numbers rise in file order, span the series with few holes, and give no kind two images at one position.
+fn kinds_by_number(
+    zs: &[Option<f64>],
+    inst: Option<&[Option<f64>]>,
+    kinds: usize,
+    p: usize,
+) -> Option<Vec<Option<(usize, usize)>>> {
+    let inst = inst?;
+    let num: Vec<Option<i64>> = (0..zs.len())
+        .map(|i| {
+            zs[i]?;
+            inst.get(i)
+                .copied()
+                .flatten()
+                .filter(|x| x.is_finite() && x.fract() == 0.0 && x.abs() < 1e9)
+                .map(|x| x as i64)
+        })
+        .collect();
+    let have: Vec<i64> = num.iter().flatten().copied().collect();
+    let n = have.len() as i64;
+    if p == 0
+        || kinds < 2
+        || n != zs.iter().flatten().count() as i64
+        || have.windows(2).any(|w| w[1] <= w[0])
+    {
+        return None;
+    }
+    let (lo, hi) = (*have.first()?, *have.last()?);
+    let base = if lo <= 0 {
+        lo
+    } else if lo <= p as i64 {
+        1
+    } else {
+        lo
+    };
+    let total = (kinds * p) as i64;
+    if hi - base + 1 > total || total - n > (n / 10).max(1) {
+        return None;
+    }
+    let mut seen = vec![Vec::<f64>::new(); kinds];
+    let mut out = Vec::with_capacity(zs.len());
+    for i in 0..zs.len() {
+        let (Some(z), Some(x)) = (zs[i], num[i]) else {
+            out.push(None);
+            continue;
+        };
+        let k = ((x - base) / p as i64) as usize;
+        if k >= kinds || seen[k].iter().any(|q| (q - z).abs() < 0.01) {
+            return None;
+        }
+        seen[k].push(z);
+        out.push(Some((k, 0)));
+    }
+    Some(out)
 }
 
 // the most common value (a tie: the larger, so one lost file does not pick the shorter count)

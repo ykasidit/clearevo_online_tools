@@ -169,6 +169,16 @@ const ended = await until(`!${H}.v3.fly`, 20000);
 check('the next tap goes on from there (not from the top) and the flight ends below the scan', ended && (await evalJs(`${H}.v3.cam.pos[2]`)) < zLo && (await evalJs(`document.getElementById('vFly').getAttribute('aria-pressed')`)) === 'false', String(await evalJs(`${H}.v3.cam.pos[2]`)));
 await evalJs(`(() => { ${H}.v3.flyTest = 0; document.getElementById('vReset').click(); return 1; })()`);
 await sleep(200);
+check('Reset ends a paused flight: the slice and the cut are back (no longer set aside or said so)', await evalJs(`!document.getElementById('vCut').classList.contains('aside') && !(document.getElementById('vNotes')?.textContent || '').includes('Flying')`));
+// Detail here: the volume again, finer, in a box around what the centre of the picture shows; again: the whole
+const whole = await evalJs(`({ vox: Math.max(...${H}.v3.grid.vox), dims: ${H}.v3.grid.dims, key: ${H}.v3.key })`);
+await evalJs(`document.getElementById('vDetail').click()`);
+const builtD = await until(`${H}.v3.detail && ${H}.v3.grid && ${H}.v3.key !== '${whole.key}' && ${H}.v3.plan.length > 0 && ${H}.v3.done === ${H}.v3.plan.length && !${H}.v3.job`, 60000);
+const det = await evalJs(`({ vox: Math.max(...${H}.v3.grid.vox), pressed: document.getElementById('vDetail').getAttribute('aria-pressed'), note: document.getElementById('vNotes')?.textContent || '', plan: ${H}.v3.plan.length })`);
+check('Detail here builds a volume in a box around the centre of the picture (no coarser: this phantom is at its own 2 mm), and says so', builtD && det.vox <= whole.vox + 1e-9 && det.plan < 40 && det.pressed === 'true' && /detail: a \d+ mm box/.test(det.note), JSON.stringify({ whole, det }));
+await evalJs(`document.getElementById('vDetail').click()`);
+const backW = await until(`!${H}.v3.detail && ${H}.v3.key === '${whole.key}' && ${H}.v3.done === ${H}.v3.plan.length && !${H}.v3.job`, 60000);
+check('...and tapped again, the whole scan as before', backW && Math.abs((await evalJs(`Math.max(...${H}.v3.grid.vox)`)) - whole.vox) < 1e-9 && (await evalJs(`document.getElementById('vDetail').getAttribute('aria-pressed')`)) === 'false');
 const cv0 = cvR;
 // a tap while swimming still goes to the slice under the finger
 const idxBefore = await evalJs(`${H}.idx`);

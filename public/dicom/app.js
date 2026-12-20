@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
+import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree, volSlice } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -716,7 +716,7 @@ const v3 = {
   // slice's own image inside it, each with its opacity (a tick = 0 % or back to where it was)
   cam: null, glass: null, op3: 1, opS: 1, op3Last: 1, opSLast: 1, sliceKey: null,
   done: 0, skipped: 0, missing: 0, ref: null, otsuT: 64, agreed: new Set(), planBytes: 0, testDelay: 0, range: null, rangeKey: null,
-  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false,
+  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false, detail: null, detailN: 0,
 };
 function v3Panel() { return $('vol3d'); }
 // the panel's progress and message boxes hold a spec ({ t: string key, a: its arguments, go: the button's key }),
@@ -815,7 +815,7 @@ function v3Free() {
   v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = ''; $('vInfo').classList.remove('hasnote'); $('vAxes').replaceChildren();
 }
 // a new open: everything about the old scan goes
-function v3Reset() { v3Free(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
+function v3Reset() { v3Free(); v3.detail = null; v3DetailButton(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
 // why the 3D view cannot be had at all here (no WebGL 2, or a CD without a single stack), else null
 function v3Unavailable() { return v3.noGl ? 'v3NoWebgl' : v3.noStacks ? 'v3NoStackAny' : null; }
 function v3Show() {
@@ -831,6 +831,8 @@ function v3Show() {
   if (!vis) $('vAxes').replaceChildren();
   return vis;
 }
+// a volume's key without its detail box
+function v3Base(key) { return key ? key.split('|')[0] : key; }
 // what the panel should hold now; start a build when that changed
 function v3Sync() {
   if (v3.on && !v3.vs && !v3.glTried) {
@@ -843,7 +845,10 @@ function v3Sync() {
   // "All series" keeps its volume while the current series is in it (or is no stack, a topogram, beside a built
   // volume); a stack outside it, of this scan or another, builds anew with it as the reference
   const keepAll = v3.src === 'all' && v3.key && v3.key.startsWith('all:') && v3.set.length > 0 && (v3.set.includes(k) || (v3.stacks.has(k) && !v3.stacks.get(k)));
-  const key = keepAll ? v3.key : `${v3.src}:${k}`;
+  const base = keepAll ? v3Base(v3.key) : `${v3.src}:${k}`;
+  // a detail box belongs to the volume it was chosen in: another series or source builds the whole again
+  if (v3.detail && v3.detail.base !== base) { v3.detail = null; v3DetailButton(); }
+  const key = v3.detail ? `${base}|d${v3.detail.n}` : base;
   if (key === v3.key) { v3Draw(); return; }
   v3Free();
   v3.key = key;
@@ -882,7 +887,10 @@ async function v3Run(k, all, ac) {
     const stacks = series.map((_, j) => { const x = v3.stacks.get(j); return x && !x.needsPositions ? x : null; });
     v3.set = all ? mergeSet(stacks, k, v3.isCT) : [k];
     v3.ref = k;
-    v3.grid = planGrid(v3.set.map((j) => stacks[j]), volumeBudget(navigator.deviceMemory));
+    const budget = volumeBudget(navigator.deviceMemory), set = v3.set.map((j) => stacks[j]);
+    v3.grid = v3.detail ? planGridIn(set, budget, v3.detail) : null;
+    if (v3.detail && !v3.grid) { v3.detail = null; v3.key = v3Base(v3.key); v3DetailButton(); toast(T.v3DetailMiss); }
+    if (!v3.grid) v3.grid = planGrid(set, budget);
     v3.cam = camDefault(v3.grid, DEFAULT_VIEW);   // a new volume: the eye starts outside with all of it in sight
     v3.chosen = v3.set.map((j) => chooseSlices(v3.grid, stacks[j]));
     v3.plan = buildPlan(v3.chosen.map((c) => c.list));
@@ -988,15 +996,19 @@ function v3Finish() {
   v3Draw();
 }
 function v3SetInfo() {
-  if (!v3.grid) { $('vInfo').textContent = ''; $('vInfo').classList.remove('hasnote'); return; }
+  // (also while a new open has emptied the series list and the old volume is not freed yet)
+  if (!v3.grid || !series[v3.ref]) { $('vInfo').textContent = ''; $('vInfo').classList.remove('hasnote'); return; }
   const d = v3.grid.dims, s = series[v3.ref];
   const head = v3.set.length > 1 ? T.v3Joined(v3.set.length) : `S${s.num ?? '?'} ${s.modality} ${(s.desc || '').slice(0, 28)}`;
   const ref = v3.stacks.get(v3.ref);
-  const notes = [v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : '', v3.key && v3.key.startsWith('all:') && v3.set.length === 1 ? T.v3OnlyOne : ''].filter(Boolean);
+  const notes = [v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : '', v3.key && v3.key.startsWith('all:') && v3.set.length === 1 ? T.v3OnlyOne : '',
+    v3.detail ? T.v3DetailOn(Math.round(2 * v3.detail.half)) : '', v3Aside() ? T.v3FlyAsideNote : ''].filter(Boolean);
+  // the voxel's coarse side too: across a slice (in-plane) and between slices - the finest alone flatters the volume
+  const [vx, vy, vz] = v3.grid.vox;
   // the series lines step aside in a panel too short for them and the move pad; the notes (what the picture lacks) stay
   const ih = document.createElement('span'); ih.className = 'ih';
-  ih.textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${v3.grid.voxel.toFixed(2)} mm${notes.length ? '\n' : ''}`;
-  const nt = document.createElement('span'); nt.textContent = notes.join('\n');
+  ih.textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${T.v3Voxel(Math.max(vx, vy).toFixed(2), vz.toFixed(2))}${notes.length ? '\n' : ''}`;
+  const nt = document.createElement('span'); nt.id = 'vNotes'; nt.textContent = notes.join('\n');
   $('vInfo').replaceChildren(ih, nt);
   $('vInfo').classList.toggle('hasnote', notes.length > 0);
   v3HintPlace();
@@ -1061,8 +1073,9 @@ function frameId(fr) { if (!frameIds.has(fr)) frameIds.set(fr, frameIdNext++); r
 // until the frame of the current slice is decoded (never the one before at the new place)
 // during a flight the slice layer and the cut step aside: the eye flies beside or through the current slice (an upright
 // slice is a wall along the way, the cut takes away the eye's own side); both come back when it ends
-function v3SliceA() { return v3.fly ? 0 : v3.opS; }
-function v3CutOn(l, pl) { return v3.cut && !v3.fly && !!pl && l.kind === 'surface'; }
+function v3Aside() { return !!v3.fly || v3.flyPaused; }   // flying, or paused on the way: until Reset view
+function v3SliceA() { return v3Aside() ? 0 : v3.opS; }
+function v3CutOn(l, pl) { return v3.cut && !v3Aside() && !!pl && l.kind === 'surface'; }
 function v3SliceLayer(pl) {
   const st = cur && v3.stacks.get(seriesIndex(cur));
   if (!pl || !frameIsCurrent() || !st || !(v3SliceA() > 0)) return null;
@@ -1225,14 +1238,17 @@ function v3FlyStop() {
   v3FlyButton();
 }
 function v3FlyButton() {
-  const on = !!v3.fly;
+  const on = !!v3.fly, aside = v3Aside();
   $('vFly').classList.toggle('on', on); $('vFly').setAttribute('aria-pressed', String(on));
   $('vFly').textContent = T.v3Fly; $('vFly').title = T.v3FlyTitle;   // one name; pressed while it flies
+  // set aside: dimmed and said on the screen (the notes, which the controls' aria-describedby names) - a phone has no
+  // hover for a title; the controls stay live (what they are set to applies once the flight is over)
   for (const el of [$('vSlOn').closest('.vop'), $('vCut')]) {
-    el.classList.toggle('aside', on);
-    if (on) el.title = T.v3FlyAside; else el.removeAttribute('title');
+    el.classList.toggle('aside', aside);
+    if (aside) el.title = T.v3FlyAside; else el.removeAttribute('title');
   }
-  if (!on) $('vCut').title = T.v3CutTitle;
+  if (!aside) $('vCut').title = T.v3CutTitle;
+  v3SetInfo();
   v3Draw();
 }
 async function v3FlyRun(signal, resume) {
@@ -1257,12 +1273,30 @@ async function v3FlyRun(signal, resume) {
 $('vFly').onclick = () => {
   // a second tap pauses where it is, the next goes on from there (Reset starts again from the top)
   if (v3.fly) { v3.fly.abort(); v3.fly = null; v3.flyPaused = true; v3FlyButton(); return; }
-  if (!v3.grid || !v3.cam || !v3.done) { toast(T.v3NothingYet); return; }
+  // the slice steps aside in a flight: with the 3D layer off there would be nothing to see
+  if (!v3.grid || !v3.cam || !v3.done || !(v3.op3 > 0)) { toast(T.v3NothingYet); return; }
   $('vHint').hidden = true;
   const resume = v3.flyPaused && !camBelow(v3.grid, v3.cam);
   v3.flyPaused = false;
   const ac = new AbortController(); v3.fly = ac; v3FlyButton();
   void v3FlyRun(ac.signal, resume);
+};
+// Detail here: the volume again at the scan's own sharpness, in a box around what the picture shows at its centre
+function v3DetailButton() {
+  $('vDetail').classList.toggle('on', !!v3.detail); $('vDetail').setAttribute('aria-pressed', String(!!v3.detail));
+  $('vDetail').textContent = T.v3Detail; $('vDetail').title = T.v3DetailTitle;
+}
+$('vDetail').onclick = () => {
+  if (v3.detail) { v3.detail = null; v3DetailButton(); v3Sync(); return; }
+  if (!v3.grid || !v3.buf || !v3.done || !v3.cam) { toast(T.v3NothingYet); return; }
+  const c = $('vcv'), ray = v3Ray(c.clientWidth, c.clientHeight);
+  const p = v3.op3 > 0 ? v3PickAt(ray, 0, 0) : null;
+  if (!p) { toast(T.v3DetailMiss); return; }
+  const stacks = v3.set.map((j) => v3.stacks.get(j)).filter(Boolean);
+  const rg = detailRegion(stacks, volumeBudget(navigator.deviceMemory), texToPatient(v3.grid, p));
+  v3.detail = { ...rg, n: ++v3.detailN, base: v3Base(v3.key) };
+  v3DetailButton();
+  v3Sync();
 };
 $('vPad').addEventListener('pointerdown', (e) => {
   const b = /** @type {HTMLElement} */ (e.target).closest('button[data-move]');
@@ -1280,13 +1314,10 @@ $('vPad').addEventListener('click', (e) => {
   v3Swim(m[0] * V3_MOVE, m[1] * V3_MOVE, m[2] * V3_MOVE);
 });
 // the tap: the same march as the shader, on the CPU copy; then the slice (and the series, in "All series") there
-async function v3Tap(cx, cy) {
-  if (!v3.grid || !v3.buf || !ready || !(v3.op3 > 0)) return;   // with the 3D layer off there is nothing to tap on
-  const c = $('vcv'), r = c.getBoundingClientRect(), w = c.clientWidth, h = c.clientHeight;
-  const ray = v3Ray(w, h), half = ray.half;
-  const sx = (((cx - r.left) / r.width) * 2 - 1) * half[0], sy = (1 - ((cy - r.top) / r.height) * 2) * half[1];
+// what the picture shows at a view point (sx, sy: the ray's own units), as the shader draws it: a texture point or null
+function v3PickAt(ray, sx, sy) {
   const l = v3.looks[v3.look], pl = v3Plane(), lv = v3Levels(l), sm = v3SliceLayer(pl);
-  const p = pickPoint(v3.buf.vol, v3.grid.dims, ray.A, sx, sy, {
+  return pickPoint(v3.buf.vol, v3.grid.dims, ray.A, sx, sy, {
     kind: l.kind, level: lv.level, level2: lv.level2, persp: ray.persp, step: (v3.grid.voxel / v3.grid.radius) * 0.7,
     cut: v3CutOn(l, pl), slice: sm && pl ? { plane: pl, map: sm, alpha: v3SliceA() } : null, a3: v3.op3,
     // what the picture draws, so the tap goes to the layer that shows most there
@@ -1295,6 +1326,13 @@ async function v3Tap(cx, cy) {
     huSpan: (v3.range || storeRange(true)).hi - (v3.range || storeRange(true)).lo,
     plane: pl, faceLevel: v3.isCT ? toNorm(-500, v3.range) : Math.max(8, v3.otsuT * 0.6) / 255,
   });
+}
+async function v3Tap(cx, cy) {
+  if (!v3.grid || !v3.buf || !ready || !(v3.op3 > 0)) return;   // with the 3D layer off there is nothing to tap on
+  const c = $('vcv'), r = c.getBoundingClientRect(), w = c.clientWidth, h = c.clientHeight;
+  const ray = v3Ray(w, h), half = ray.half;
+  const sx = (((cx - r.left) / r.width) * 2 - 1) * half[0], sy = (1 - ((cy - r.top) / r.height) * 2) * half[1];
+  const p = v3PickAt(ray, sx, sy);
   if (!p) return;
   // only the series in this volume: a tap must never jump into another scan that happens to share coordinates
   const k = seriesIndex(cur);
@@ -1408,7 +1446,7 @@ async function v3Resume(ac) {
 function v3Lang() {
   $('b3d').querySelector('.lbl').textContent = T.v3; $('b3d').title = T.v3Title;
   $('vSrc').replaceChildren(new Option(T.v3This, 'this'), new Option(T.v3All, 'all')); $('vSrc').value = v3.src;
-  $('vCut').textContent = T.v3Cut; $('vCut').title = T.v3CutTitle; $('vReset').textContent = T.v3Reset; v3FlyButton(); $('vSave').textContent = T.v3Save;
+  $('vCut').textContent = T.v3Cut; $('vCut').title = T.v3CutTitle; $('vReset').textContent = T.v3Reset; v3FlyButton(); v3DetailButton(); $('vSave').textContent = T.v3Save;
   $('vCancel').textContent = T.v3Cancel; $('vHint').textContent = T.v3Hint;
   $('v3OnTxt').textContent = T.v3Show3d; $('vSlOnTxt').textContent = T.v3ShowSlice;
   $('vOp3').setAttribute('aria-label', T.v3Op3Label); $('vOpS').setAttribute('aria-label', T.v3OpSLabel);

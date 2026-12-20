@@ -206,6 +206,21 @@ fn dispatch(s: &mut State, f: &str, a: &[Value]) -> R {
             }
             to_json(&d::plan_grid(&st, arg(a, 1)?))
         }
+        "planGridIn" => {
+            let st: Vec<d::Stack> = arg(a, 0)?;
+            if st.is_empty() {
+                return Err(type_err("no stack"));
+            }
+            for x in &st {
+                stack_ok(x)?;
+            }
+            let rg: Option<d::Region> = arg(a, 2)?;
+            to_json(&d::plan_grid_in(&st, arg(a, 1)?, rg.as_ref()))
+        }
+        "detailRegion" => {
+            let st: Vec<d::Stack> = arg(a, 0)?;
+            to_json(&d::detail_region(&st, arg(a, 1)?, v3(a, 2)?))
+        }
         "chooseSlices" => to_json(&d::choose_slices(&grid(a, 0)?, &stack(a, 1)?)),
         "buildPlan" => {
             let lists: Vec<Vec<usize>> = arg(a, 0)?;

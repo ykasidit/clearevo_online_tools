@@ -81,6 +81,13 @@ export function planGrid(stacks, budget) {
   const g = call('planGrid', stacks, budget);
   return { ...g, m: f64(g.m) };
 }
+// the detail volume: a box around a point at the stacks' own sharpness ({center, half} mm), and the grid over the part
+// of the stacks inside it (null when it misses them)
+export function detailRegion(stacks, budget, center) { return call('detailRegion', stacks, budget, center); }
+export function planGridIn(stacks, budget, region) {
+  const g = call('planGridIn', stacks, budget, region);
+  return g && { ...g, m: f64(g.m) };
+}
 export function chooseSlices(grid, st) { return call('chooseSlices', grid, st); }
 export function buildPlan(lists) { return call('buildPlan', lists); }
 
