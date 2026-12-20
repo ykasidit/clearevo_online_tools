@@ -829,3 +829,53 @@ fn a_plane_beyond_the_box_cuts_nothing() {
         c: 0.0
     }));
 }
+
+#[test]
+fn a_long_press_on_the_slice_turns_the_eye_to_face_it_at_that_point() {
+    let (_, g, _) = ball();
+    // the pixel's centre: col 0.5, row 0.5 is ipp itself
+    let p = slice_point(
+        [1.0, 2.0, 3.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        0.5,
+        0.25,
+        10.5,
+        4.5,
+    );
+    assert_eq!(p, [6.0, 3.0, 3.0]);
+    let c0 = cam_default(&g, DEFAULT_VIEW);
+    let at = [5.0, -3.0, 2.0];
+    // a coronal slice (normal along y): seen from the front, where the eye is now, centred on the point
+    let c = cam_face(&g, &c0, at, [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]).unwrap();
+    assert!((c.pitch).abs() < 1e-9 && c.target == at, "{c:?}");
+    let to = sub(c.pos, at);
+    assert!(
+        to[1] < 0.0 && to[0].abs() < 1e-9 && to[2].abs() < 1e-9,
+        "{c:?}"
+    );
+    assert!(len(to) <= len(sub(c0.pos, at)) + 1e-9);
+    // an axial slice from above: straight down, the picture's up the image's up (anterior, -y)
+    let mut above = c0;
+    above.pos = [0.0, 0.0, 500.0];
+    let c = cam_face(&g, &above, at, [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]).unwrap();
+    assert_eq!(c.pitch, CAM_PITCH_MAX);
+    let r = view_rotation(c.yaw, c.pitch);
+    assert!(r[1][1] < -0.99, "up {:?}", r[1]);
+    assert!(c.pos[2] > at[2]);
+    // from below the same slice: looks up, still the image's up on top
+    above.pos = [0.0, 0.0, -500.0];
+    let c = cam_face(&g, &above, at, [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]).unwrap();
+    assert_eq!(c.pitch, -CAM_PITCH_MAX);
+    assert!(view_rotation(c.yaw, c.pitch)[1][1] < -0.99 && c.pos[2] < at[2]);
+    // nothing to face
+    assert!(cam_face(&g, &c0, at, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]).is_none());
+    assert!(cam_face(
+        &g,
+        &c0,
+        [f64::NAN, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0]
+    )
+    .is_none());
+}

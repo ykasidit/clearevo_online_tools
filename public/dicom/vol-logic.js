@@ -182,6 +182,9 @@ export function camBelow(grid, cam) { return call('camBelow', grid, cam); }
 export function planeMeetsBox(pl) { return call('planeMeetsBox', pl); }
 // a new volume seen from the eye's last direction, around the point it was aimed at (else its centre)
 export function camAim(grid, yaw, pitch, target = null, eye = null) { return call('camAim', grid, yaw, pitch, target, eye); }
+// a long press on the slice view: where the pressed pixel lies, and the eye facing that slice there (null: nothing to face)
+export function slicePoint(ipp, X, Y, dc, dr, col, row) { return call('slicePoint', ipp, X, Y, dc, dr, col, row); }
+export function camFace(grid, cam, p, nrm, up) { return call('camFace', grid, cam, p, nrm, up); }
 // the see-through look: { look, levels (0..1), alphas }, and a layer's opacity for the slider
 export function seeThrough(isCT, otsuT) { return call('seeThrough', !!isCT, otsuT); }
 export function glassAlpha(alpha, level) { return call('glassAlpha', alpha, level); }

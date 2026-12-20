@@ -360,6 +360,22 @@ fn dispatch(s: &mut State, f: &str, a: &[Value]) -> R {
         "camTurn" => to_json(&d::cam_turn(arg(a, 0)?, arg(a, 1)?, arg(a, 2)?)),
         "camInside" => to_json(&d::cam_inside(&grid(a, 0)?, arg(a, 1)?)),
         "camTop" => to_json(&d::cam_top(&grid(a, 0)?, arg(a, 1)?)),
+        "camFace" => to_json(&d::cam_face(
+            &grid(a, 0)?,
+            &arg::<d::Cam>(a, 1)?,
+            arg(a, 2)?,
+            arg(a, 3)?,
+            arg(a, 4)?,
+        )),
+        "slicePoint" => to_json(&d::slice_point(
+            arg(a, 0)?,
+            arg(a, 1)?,
+            arg(a, 2)?,
+            arg(a, 3)?,
+            arg(a, 4)?,
+            arg(a, 5)?,
+            arg(a, 6)?,
+        )),
         "camAim" => {
             let t: Option<Vec<Option<f64>>> = arg(a, 3)?;
             let e: Option<Vec<Option<f64>>> = arg(a, 4)?;

@@ -182,6 +182,22 @@ check('Detail here builds a volume in a box around the centre of the picture (no
 await evalJs(`document.getElementById('vDetail').click()`);
 const backW = await until(`!${H}.v3.detail && ${H}.v3.key === '${whole.key}' && ${H}.v3.done === ${H}.v3.plan.length && !${H}.v3.job`, 60000);
 check('...and tapped again, the whole scan as before', backW && Math.abs((await evalJs(`Math.max(...${H}.v3.grid.vox)`)) - whole.vox) < 1e-9 && (await evalJs(`document.getElementById('vDetail').getAttribute('aria-pressed')`)) === 'false');
+// a long press on the slice view aims the 3D there: it faces this slice, centred on the pressed point; Detail here goes there
+const vpR = await evalJs(`(() => { const r = document.getElementById('viewport').getBoundingClientRect(); return [r.left + r.width * 0.62, r.top + r.height * 0.4]; })()`);
+await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: vpR[0], y: vpR[1], button: 'left', clickCount: 1, pointerType: 'mouse' });
+await sleep(800);
+await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: vpR[0], y: vpR[1], button: 'left', clickCount: 1, pointerType: 'mouse' });
+const pressAim = await evalJs(`(() => { const v = ${H}.v3, st = v.stacks.get(v.ref), c = v.cam, ipp = ${H}.frame.ipp, N = st.N;
+  const d = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const e = sub(c.pos, c.target), l = Math.hypot(...e);
+  return { set: !!v.aimP && v.aimP.cam === c, onSlice: Math.abs(d(sub(c.target, ipp), N)), along: Math.abs(d(e, N)) / l, off: Math.hypot(...sub(c.target, v.grid.center)) }; })()`);
+check('a long press on the slice view turns the 3D to face that slice, centred on the pressed point', pressAim.set && pressAim.onSlice < 0.01 && pressAim.along > 0.999 && pressAim.off > 2, JSON.stringify(pressAim));
+await evalJs(`document.getElementById('vDetail').click()`);
+const builtA = await until(`${H}.v3.detail && ${H}.v3.done === ${H}.v3.plan.length && ${H}.v3.plan.length > 0 && !${H}.v3.job`, 60000);
+const atA = await evalJs(`(() => { const a = ${H}.v3.detail.center, t = ${H}.v3.aimP.p; return Math.hypot(a[0] - t[0], a[1] - t[1], a[2] - t[2]); })()`);
+check('...and Detail here builds its box around that point', builtA && atA < 1e-6, `${atA} mm off`);
+await evalJs(`document.getElementById('vDetail').click()`);
+await until(`!${H}.v3.detail && ${H}.v3.done === ${H}.v3.plan.length && !${H}.v3.job`, 60000);
 const cv0 = cvR;
 // a tap while swimming still goes to the slice under the finger
 const idxBefore = await evalJs(`${H}.idx`);

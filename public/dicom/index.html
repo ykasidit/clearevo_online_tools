@@ -85,7 +85,8 @@ body.simple .adv{display:none!important}
 .title-bar .fontbtn{width:24px;height:18px;font:bold 10px Tahoma,sans-serif;color:#cdd9e5;background:#183350;border:1px solid #2aa9e0;border-radius:4px;cursor:pointer;padding:0;margin-left:3px}
 #vol3d{flex:1 1 0;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column;background:#070f18;border-right:1px solid #1c3550;overflow:hidden}
 #vol3d.tight #vCtl{flex-wrap:nowrap;overflow-x:auto;position:absolute;left:0;right:0;top:0;bottom:auto;background:rgba(13,31,51,.86);border-top:none;border-bottom:1px solid #1c3550;z-index:3}
-#vol3d.tight #vInfo{top:calc(var(--ctlh,0px) + 6px)}
+#vol3d.tight #vInfo{top:calc(var(--ctlh,0px) + 6px);max-height:max(0px,calc(var(--aimtop,100%) - var(--ctlh,0px) - 12px))}
+#vol3d.tight #vInfo.hasnote .ih{display:none}
 #vol3d.tight #vProg,#vol3d.tight #vMsg{top:calc(var(--ctlh,0px) + (100% - var(--ctlh,0px)) / 2);max-height:calc(100% - var(--ctlh,0px) - 8px);width:min(320px,94%);padding:7px 9px;gap:6px;font-size:12px}
 #vol3d.tight #vProgTxt,#vol3d.tight #vMsgTxt{flex:0 1 auto;min-height:0;overflow-y:auto}
 #vol3d.tight #vCancel,#vol3d.tight #vGo{flex:0 0 auto}
@@ -108,7 +109,7 @@ body.simple .adv{display:none!important}
 #vAxes{position:absolute;inset:0 0 auto 0;height:0;pointer-events:none}
 #vAxes span{position:absolute;font:bold 13px 'DejaVu Sans Mono',monospace;color:#ffd24a;text-shadow:0 1px 3px #000;transform:translate(-50%,-50%)}
 #vAxes span.back{opacity:.45}
-#vInfo{top:6px;left:9px;max-width:calc(100% - 18px);white-space:pre-wrap;overflow-wrap:anywhere}
+#vInfo{top:6px;left:9px;max-width:calc(100% - 18px);white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden;max-height:max(0px,calc(var(--aimtop,100%) - 12px))}
 #vHint{position:absolute;left:50%;transform:translateX(-50%);top:40px;font:11px Tahoma,sans-serif;color:#7fb0d8;background:rgba(7,15,24,.7);padding:2px 8px;border-radius:8px;pointer-events:none;white-space:normal;text-align:center;width:max-content;max-width:94%;box-sizing:border-box}
 #vProg,#vMsg{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);background:rgba(9,22,36,.94);border:1px solid #2f6a8f;border-radius:10px;padding:12px 16px;color:#cfe8fb;font:13px Tahoma,sans-serif;text-align:center;width:min(320px,86%);box-sizing:border-box;display:flex;flex-direction:column;gap:9px;align-items:center}
 #vProg[hidden],#vMsg[hidden],#vGo[hidden]{display:none!important}

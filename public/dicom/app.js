@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camAim, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
+import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camAim, camFace, slicePoint, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree, volSlice } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -716,7 +716,7 @@ const v3 = {
   // slice's own image inside it, each with its opacity (a tick = 0 % or back to where it was)
   cam: null, glass: null, op3: 1, opS: 1, op3Last: 1, opSLast: 1, sliceKey: null,
   done: 0, skipped: 0, missing: 0, ref: null, otsuT: 64, agreed: new Set(), planBytes: 0, testDelay: 0, range: null, rangeKey: null,
-  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false, detail: null, detailN: 0, camNext: null, detailAsk: null,
+  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false, detail: null, detailN: 0, camNext: null, detailAsk: null, aimP: null,
 };
 function v3Panel() { return $('vol3d'); }
 // the panel's progress and message boxes hold a spec ({ t: string key, a: its arguments, go: the button's key }),
@@ -995,7 +995,8 @@ async function v3Decode(e) {
   catch (err) { if (isAbort(err)) throw err; return null; }
 }
 function v3Finish() {
-  v3SetProg(null); v3SetMsg(null);
+  // a Detail question asked while the whole scan built stays to be answered
+  v3SetProg(null); if (!(v3.msg && v3.msg.detail)) v3SetMsg(null);
   v3SetInfo();
   v3Draw();
 }
@@ -1102,6 +1103,8 @@ function v3Paint() {
   // the aim: the centre of the picture, what Detail here and Fly down go for (with something drawn to aim at)
   $('vAim').hidden = !(v3.done > 0 && v3.op3 > 0);
   $('vAim').style.top = `${c.offsetTop + h / 2}px`;
+  // the info lines stop above the mark (a phone's short panel: they would lie over what the mark is on)
+  $('vol3d').style.setProperty('--aimtop', `${c.offsetTop + h / 2 - 9}px`);
   const l = v3.looks[v3.look], g = v3.grid, r = v3.range || storeRange(true);
   const pl = v3Plane(), ray = v3Ray(w, h), lv = v3Levels(l), sm = v3SliceLayer(pl);
   const [lo, hi] = v3Win(r);
@@ -1258,8 +1261,8 @@ function v3FlyButton() {
   v3SetInfo();
   v3Draw();
 }
-async function v3FlyRun(signal, resume) {
-  if (!resume) v3.cam = camTop(v3.grid, v3.cam);
+async function v3FlyRun(signal, resume, aim) {
+  if (!resume) v3.cam = camTop(v3.grid, aim || v3.cam);
   v3Draw();
   let last = performance.now(), still = 0;
   for (;;) {
@@ -1285,8 +1288,14 @@ $('vFly').onclick = () => {
   $('vHint').hidden = true;
   const resume = v3.flyPaused && !camBelow(v3.grid, v3.cam);
   v3.flyPaused = false;
+  // a new flight comes down over what the centre mark is on (else over the view's centre)
+  let aim = v3.cam;
+  if (!resume) {
+    const c = $('vcv'), p = v3AimPoint(v3Ray(c.clientWidth, c.clientHeight));
+    if (p) aim = { ...v3.cam, target: p };
+  }
   const ac = new AbortController(); v3.fly = ac; v3FlyButton();
-  void v3FlyRun(ac.signal, resume);
+  void v3FlyRun(ac.signal, resume, aim);
 };
 // Detail here: the volume again at the scan's own sharpness, in a box around what the picture shows at its centre
 function v3DetailButton() {
@@ -1295,15 +1304,16 @@ function v3DetailButton() {
 }
 $('vDetail').onclick = () => {
   // tapped again while it asks (over HTTP): no - the whole scan stays as it is, nothing read
-  if (v3.detailAsk) { v3.detailAsk = null; v3SetMsg(null); return; }
+  if (v3.detailAsk && v3.msg && v3.msg.detail) { v3.detailAsk = null; v3SetMsg(null); return; }
+  v3.detailAsk = null;   // a question no longer on screen is no question
   if (v3.detail) { v3.camNext = v3.cam && { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: null, eye: null }; v3.detail = null; v3DetailButton(); v3Sync(); return; }
   if (!v3.grid || !v3.buf || !v3.done || !v3.cam) { toast(T.v3NothingYet); return; }
   const c = $('vcv'), ray = v3Ray(c.clientWidth, c.clientHeight);
   if (!(v3.op3 > 0)) { toast(T.v3DetailNeeds3d); return; }
-  const p = v3PickAt(ray, 0, 0);
-  if (!p) { toast(T.v3DetailMiss); return; }
+  const aim = v3AimPoint(ray);
+  if (!aim) { toast(T.v3DetailMiss); return; }
   const stacks = v3.set.map((j) => v3.stacks.get(j)).filter(Boolean);
-  const aim = texToPatient(v3.grid, p), budget = volumeBudget(navigator.deviceMemory);
+  const budget = volumeBudget(navigator.deviceMemory);
   const rg = detailRegion(stacks, budget, aim);
   const next = { ...rg, n: ++v3.detailN, base: v3Base(v3.key) }, cam = { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: aim, eye: v3.cam.pos };
   const key = `${next.base}|d${next.n}`;
@@ -1702,6 +1712,39 @@ window.addEventListener('resize', render);
 // pointer: mouse drag + touch (1-finger tool, 2-finger pinch zoom / pan)
 const pts = new Map();
 let pinchD = 0, browseAcc = 0;
+// a long press on the slice view: the 3D turns to face this slice, centred on the pressed point (Detail here and
+// Fly down then go there)
+const PRESS_MS = 550, PRESS_SLOP = 8;
+let press = null;
+function pressStop() { if (press) { press.abort(); press = null; } }
+async function pressRun(signal, x, y) {
+  try { await sleep(PRESS_MS, signal); } catch { return; }
+  if (signal.aborted || press === null || press.signal !== signal) return;
+  press = null;
+  v3AimAt(x, y);
+}
+function v3AimAt(x, y) {
+  if (v3Panel().hidden || !v3.grid || !v3.done || !frame || !lastTf || !cur) return;
+  const k = seriesIndex(cur), st = v3.stacks.get(k);
+  if (!st || !v3.set.includes(k) || !st.oriented) { toast(T.v3AimOther); return; }
+  const r = vp.getBoundingClientRect(), lp = clickToLocal(x, y, r, vp.clientWidth, vp.clientHeight), q = scr2img(lp.x, lp.y);
+  const cols = frame.cols || st.cols, rows = frame.rows || st.rows;
+  if (!(q.x >= 0 && q.y >= 0 && q.x <= cols && q.y <= rows)) return;
+  const P = slicePoint((frameIsCurrent() && frame.ipp) || slicePos(st, idx), st.X, st.Y, st.dc, st.dr, q.x, q.y);
+  const cam = camFace(v3.grid, v3.cam || camDefault(v3.grid, DEFAULT_VIEW), P, st.N, st.Y.map((v) => -v));
+  if (!cam) return;
+  v3FlyStop();
+  v3.cam = cam; v3.aimP = { p: P, cam };
+  $('vHint').hidden = true;
+  toast(T.v3Aimed);
+  v3SetInfo(); v3Draw();
+}
+// what Detail here and Fly down aim at: the pressed point while the eye has not moved since, else the picture's centre
+function v3AimPoint(ray) {
+  if (v3.aimP && v3.aimP.cam === v3.cam) return v3.aimP.p;
+  const p = v3PickAt(ray, 0, 0);
+  return p ? texToPatient(v3.grid, p) : null;
+}
 vp.addEventListener('pointerdown', (e) => {
   // don't capture the pointer for overlay controls (demo buttons etc.) - capture
   // steals the pointerup and the button never gets its click.
@@ -1720,18 +1763,22 @@ vp.addEventListener('pointerdown', (e) => {
     const lp = clickToLocal(e.clientX, e.clientY, r, vp.clientWidth, vp.clientHeight);
     measure.push(scr2img(lp.x, lp.y)); render();
   }
+  pressStop();
+  if (pts.size === 1 && tool !== 'measure' && tool !== 'angle') { const ac = new AbortController(); press = ac; void pressRun(ac.signal, e.clientX, e.clientY); }
   // double-tap: photo-app zoom toggle
   const now = performance.now();
   if (pts.size === 1 && dblTapZooms(tool, now - lastTap)) { zoom = dblTapZoomToggle(zoom); if (zoom === 1) { panX = panY = 0; } render(); }
   lastTap = now;
 });
-vp.addEventListener('pointerup', (e) => { pts.delete(e.pointerId); browseAcc = 0; });
-vp.addEventListener('pointercancel', (e) => { pts.delete(e.pointerId); browseAcc = 0; });
+vp.addEventListener('pointerup', (e) => { pts.delete(e.pointerId); browseAcc = 0; pressStop(); });
+vp.addEventListener('pointercancel', (e) => { pts.delete(e.pointerId); browseAcc = 0; pressStop(); });
 vp.addEventListener('pointermove', (e) => {
   const p = pts.get(e.pointerId);
   if (!p) return;
   const k = localScale(vp.getBoundingClientRect(), vp.clientWidth);
   const dx = (e.clientX - p.x) * k, dy = (e.clientY - p.y) * k;
+  p.moved += Math.hypot(e.clientX - p.x, e.clientY - p.y);
+  if (p.moved > PRESS_SLOP) pressStop();
   if (pts.size === 2) {
     p.x = e.clientX; p.y = e.clientY;
     const [a2, b2] = [...pts.values()];

@@ -2494,6 +2494,53 @@ pub fn cam_top(grid: &Grid, aim: Option<Cam>) -> Cam {
         CAM_PITCH_MAX,
     )
 }
+/// Where a point of a slice's image lies in the patient: (col, row) in pixels from the image's top left corner (pixel
+/// centres at .5), on the slice whose first pixel's centre is at ipp.
+pub fn slice_point(ipp: V3, x: V3, y: V3, dc: f64, dr: f64, col: f64, row: f64) -> V3 {
+    add(
+        ipp,
+        add(scale(x, (col - 0.5) * dc), scale(y, (row - 0.5) * dr)),
+    )
+}
+/// The eye turned to face a slice (normal `nrm`), looking at `p` on it from the side it is on now and no further back
+/// than it is; the picture's up is the slice image's up (`up`, the direction of a row upward) when the eye looks
+/// along the head's axis, else the head's top.
+pub fn cam_face(grid: &Grid, cam: &Cam, p: V3, nrm: V3, up: V3) -> Option<Cam> {
+    let l = len(nrm);
+    if !(l > 1e-9) || !p.iter().chain(nrm.iter()).all(|v| v.is_finite()) {
+        return None;
+    }
+    let mut w = scale(nrm, 1.0 / l);
+    if dot(w, sub(cam.pos, p)) < 0.0 {
+        w = scale(w, -1.0);
+    }
+    let pitch = w[2]
+        .clamp(-1.0, 1.0)
+        .asin()
+        .clamp(-CAM_PITCH_MAX, CAM_PITCH_MAX);
+    let yaw = if w[2].abs() > 0.99 {
+        // r[1] (the picture's up) is sin(pitch) (sin yaw, cos yaw, 0) there
+        let k = if pitch >= 0.0 { 1.0 } else { -1.0 };
+        let (ux, uy) = (up[0] * k, up[1] * k);
+        if ux.abs() + uy.abs() > 1e-9 {
+            ux.atan2(uy)
+        } else {
+            std::f64::consts::PI
+        }
+    } else {
+        (-w[0]).atan2(-w[1])
+    };
+    let d = cam_default(
+        grid,
+        View {
+            yaw,
+            pitch: 0.0,
+            zoom: 1.0,
+        },
+    );
+    let dist = d.dist.min(len(sub(cam.pos, p))).max(CAM_NEAR * grid.radius);
+    Some(cam_at(p, dist, yaw, pitch))
+}
 /// The whole of a new volume in sight from the direction the eye looked before, turning around `target` (the point a
 /// Detail here was aimed at) when it is a finite point, else around the volume's centre.
 pub fn cam_aim(grid: &Grid, yaw: f64, pitch: f64, target: Option<V3>, eye: Option<V3>) -> Cam {
