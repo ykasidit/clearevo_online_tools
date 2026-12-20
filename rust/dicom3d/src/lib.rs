@@ -1300,6 +1300,29 @@ pub fn slice_plane(grid: &Grid, pos: V3, dir: V3, view: View) -> Plane {
     }
 }
 
+/// The slice plane as slice_plane gives it, turned toward an eye at `eye` (patient mm): with the cut on, the side
+/// the eye is on goes, wherever the eye is (in front of the slice, behind it, inside the scan).
+pub fn slice_plane_eye(grid: &Grid, pos: V3, dir: V3, eye: V3) -> Plane {
+    let toward = if dot(sub(eye, pos), dir) >= 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    let m = &grid.m;
+    let d = scale(dir, toward);
+    let n = [
+        m[0] * d[0] + m[1] * d[1] + m[2] * d[2],
+        m[4] * d[0] + m[5] * d[1] + m[6] * d[2],
+        m[8] * d[0] + m[9] * d[1] + m[10] * d[2],
+    ];
+    let c = dot(sub(pos, [m[12], m[13], m[14]]), d);
+    let l = len(n);
+    Plane {
+        n: scale(n, 1.0 / l),
+        c: c / l,
+    }
+}
+
 /// ray / unit box in texture space: [t_near, t_far]
 pub fn box_hit(o: V3, d: V3) -> Option<[f64; 2]> {
     let (mut t0, mut t1) = (f64::NEG_INFINITY, f64::INFINITY);
@@ -1334,10 +1357,30 @@ pub struct Clip {
     #[cfg_attr(feature = "serde", serde(rename = "viaFace"))]
     pub via_face: bool,
 }
-/// the ray through view point (sx, sy) clipped to the box and the cut
-pub fn clip_ray(a: &M4, sx: f64, sy: f64, cut: bool, plane: Option<Plane>) -> Option<Clip> {
-    let o = apply4(a, [sx, sy, 2.0], 1.0);
-    let d = apply4(a, [0.0, 0.0, -1.0], 0.0);
+/// The ray through view point (sx, sy) clipped to the box and the cut. persp = 0: the orthographic view (the ray
+/// leaves (sx, sy, 2) along -z); persp > 0: the swimming camera (from the eye at the view's origin through
+/// (sx * persp, sy * persp, -1), unit length in view units), whose ray starts where the eye is when it is inside.
+pub fn clip_ray(
+    a: &M4,
+    sx: f64,
+    sy: f64,
+    persp: f64,
+    cut: bool,
+    plane: Option<Plane>,
+) -> Option<Clip> {
+    let (o, d) = if persp > 0.0 {
+        let v = [sx * persp, sy * persp, -1.0];
+        let l = len(v);
+        (
+            apply4(a, [0.0, 0.0, 0.0], 1.0),
+            apply4(a, scale(v, 1.0 / l), 0.0),
+        )
+    } else {
+        (
+            apply4(a, [sx, sy, 2.0], 1.0),
+            apply4(a, [0.0, 0.0, -1.0], 0.0),
+        )
+    };
     let [mut t0, mut t1] = box_hit(o, d)?;
     let mut via_face = false;
     if cut {
@@ -1385,12 +1428,18 @@ pub struct PickOpt {
     pub plane: Option<Plane>,
     #[cfg_attr(feature = "serde", serde(default, rename = "faceLevel"))]
     pub face_level: Option<f64>,
+    /// the swimming camera's tan(half the field of view); 0 = the orthographic view
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub persp: f64,
+    /// "glass": a second boundary level (bone on a CT)
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub level2: Option<f64>,
 }
 /// The screen point -> the texture point it shows, by the same march as the shader (nearest voxel): the
 /// first voxel at or over the surface level, or the brightest one for a projection; a ray entering through
 /// the cut face stops on the slice itself when tissue is there.
 pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOpt) -> Option<V3> {
-    let r = clip_ray(a, sx, sy, opt.cut, opt.plane)?;
+    let r = clip_ray(a, sx, sy, opt.persp, opt.cut, opt.plane)?;
     let (o, d) = (r.o, r.d);
     let p = |t: f64| [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
     let at = |q: V3| {
@@ -1406,24 +1455,57 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
     if opt.step.is_nan() || opt.step <= 0.0 {
         return None;
     }
-    let (mut best, mut best_t) = (-1.0, -1.0);
-    let mut t = r.t0;
-    while t <= r.t1 {
-        let v = at(p(t));
-        if opt.kind == "surface" {
-            if v >= opt.level * 255.0 {
-                return Some(p(t));
+    // the swimming eye inside the scan passes through the tissue it is in: a surface counts once the ray has left it
+    let eye_in = opt.persp > 0.0 && r.t0 == 0.0;
+    match opt.kind.as_str() {
+        "surface" => {
+            let lv = opt.level * 255.0;
+            let mut outside = !eye_in || at(p(r.t0)) < lv;
+            let mut t = r.t0;
+            while t <= r.t1 {
+                if at(p(t)) >= lv {
+                    if outside {
+                        return Some(p(t));
+                    }
+                } else {
+                    outside = true;
+                }
+                t += opt.step;
             }
-        } else if v > best {
-            best = v;
-            best_t = t;
+            None
         }
-        t += opt.step;
-    }
-    if opt.kind != "surface" && best > 0.0 {
-        Some(p(best_t))
-    } else {
-        None
+        "glass" => {
+            // the first boundary the ray crosses, either way: the nearest layer drawn
+            let lvs = [Some(opt.level * 255.0), opt.level2.map(|l| l * 255.0)];
+            let mut prev = at(p(r.t0));
+            let mut t = r.t0 + opt.step;
+            while t <= r.t1 {
+                let v = at(p(t));
+                if lvs.iter().flatten().any(|&lv| (prev < lv) != (v < lv)) {
+                    return Some(p(t));
+                }
+                prev = v;
+                t += opt.step;
+            }
+            None
+        }
+        _ => {
+            let (mut best, mut best_t) = (-1.0, -1.0);
+            let mut t = r.t0;
+            while t <= r.t1 {
+                let v = at(p(t));
+                if v > best {
+                    best = v;
+                    best_t = t;
+                }
+                t += opt.step;
+            }
+            if best > 0.0 {
+                Some(p(best_t))
+            } else {
+                None
+            }
+        }
     }
 }
 
@@ -1543,6 +1625,168 @@ pub fn axis_labels(view: View) -> Vec<AxisLabel> {
             }
         })
         .collect()
+}
+
+// ---- the camera: it turns around a point ahead of it (the whole scan, at first) and swims in, through anything; a
+// turn is the orbit of view_rotation (the scene follows the finger), the eye looks along -R[2] ----
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Cam {
+    /// the point it turns around, patient mm
+    pub target: V3,
+    /// the eye's distance from it, mm
+    pub dist: f64,
+    pub yaw: f64,
+    pub pitch: f64,
+    /// the eye, patient mm (worked out from the four above; never read back)
+    pub pos: V3,
+}
+/// tan(half the field of view) (about 55 degrees across)
+pub const SWIM_PERSP: f64 = 0.52;
+/// the nearest the eye comes to the point it turns around, in the scan's radius: swimming on moves that point ahead
+pub const CAM_NEAR: f64 = 0.3;
+/// the farthest the eye goes from that point, and that point from the scan's centre, in the scan's radius
+pub const CAM_FAR: f64 = 3.0;
+pub const CAM_TARGET_REACH: f64 = 1.5;
+
+fn cam_at(target: V3, dist: f64, yaw: f64, pitch: f64) -> Cam {
+    let r = view_rotation(yaw, pitch);
+    Cam {
+        target,
+        dist,
+        yaw,
+        pitch,
+        pos: add(target, scale(r[2], dist)),
+    }
+}
+/// The first view: the whole scan in sight, from the given direction.
+pub fn cam_default(grid: &Grid, view: View) -> Cam {
+    let dist = grid.radius * 1.02 * (1.0 + SWIM_PERSP * SWIM_PERSP).sqrt() / SWIM_PERSP;
+    cam_at(grid.center, dist, view.yaw, clamp_pitch(view.pitch))
+}
+/// view -> texture: the eye at the view's origin, one view unit = the scan's radius
+pub fn cam_matrix(grid: &Grid, cam: Cam) -> Result<M4, Singular> {
+    let c = cam_at(cam.target, cam.dist, cam.yaw, cam.pitch);
+    let r = view_rotation(c.yaw, c.pitch);
+    let k = grid.radius;
+    Ok(mul4(
+        &inv_affine(&grid.m)?,
+        &affine(scale(r[0], k), scale(r[1], k), scale(r[2], k), c.pos),
+    ))
+}
+/// Move along the eye's own axes, in the scan's radius: right / up move the eye and the point it turns around
+/// together; forward swims the eye in (past that point when it is near: the point moves ahead with it).
+pub fn cam_move(grid: &Grid, cam: Cam, right: f64, up: f64, fwd: f64) -> Cam {
+    let r = view_rotation(cam.yaw, cam.pitch);
+    let k = grid.radius;
+    let mut t = add(add(cam.target, scale(r[0], right * k)), scale(r[1], up * k));
+    let mut d = cam.dist - fwd * k;
+    if d < CAM_NEAR * k {
+        t = add(t, scale(r[2], d - CAM_NEAR * k)); // -R[2] is forward
+        d = CAM_NEAR * k;
+    }
+    d = d.min(CAM_FAR * k);
+    let off = sub(t, grid.center);
+    let l = len(off);
+    if l > CAM_TARGET_REACH * k {
+        t = add(grid.center, scale(off, CAM_TARGET_REACH * k / l));
+    }
+    if !t.iter().all(|v| v.is_finite()) || !d.is_finite() {
+        return cam_at(cam.target, cam.dist, cam.yaw, cam.pitch);
+    }
+    cam_at(t, d, cam.yaw, cam.pitch)
+}
+/// Turn the view around the point ahead (a drag: the scene follows the finger).
+pub fn cam_turn(cam: Cam, dyaw: f64, dpitch: f64) -> Cam {
+    cam_at(
+        cam.target,
+        cam.dist,
+        cam.yaw + dyaw,
+        clamp_pitch(cam.pitch + dpitch),
+    )
+}
+/// Is the eye inside the scan's box?
+pub fn cam_inside(grid: &Grid, cam: Cam) -> bool {
+    let e = cam_at(cam.target, cam.dist, cam.yaw, cam.pitch).pos;
+    match inv_affine(&grid.m) {
+        Ok(mi) => apply4(&mi, e, 1.0).iter().all(|v| (0.0..=1.0).contains(v)),
+        Err(_) => false,
+    }
+}
+
+/// Where a texture point lies on a slice's image, for the shader: u = su . (p, 1), v = sv . (p, 1), [0, 1] across the
+/// image's pixels (their outer edges). The slice: its position (the first pixel's centre), row and column
+/// directions, pixel spacing (column, row) and size.
+#[allow(clippy::too_many_arguments)]
+pub fn slice_map(
+    grid: &Grid,
+    ipp: V3,
+    x: V3,
+    y: V3,
+    dc: f64,
+    dr: f64,
+    cols: f64,
+    rows: f64,
+) -> [f64; 8] {
+    let m = &grid.m;
+    let (ex, ey, ez, t) = (
+        [m[0], m[1], m[2]],
+        [m[4], m[5], m[6]],
+        [m[8], m[9], m[10]],
+        [m[12], m[13], m[14]],
+    );
+    let (ku, kv) = (1.0 / (dc * cols), 1.0 / (dr * rows));
+    let o = sub(t, ipp);
+    [
+        dot(ex, x) * ku,
+        dot(ey, x) * ku,
+        dot(ez, x) * ku,
+        dot(o, x) * ku + 0.5 / cols,
+        dot(ex, y) * kv,
+        dot(ey, y) * kv,
+        dot(ez, y) * kv,
+        dot(o, y) * kv + 0.5 / rows,
+    ]
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Glass {
+    pub look: Look,
+    /// the boundary levels (0..1) drawn as see-through layers: skin, then bone on a CT
+    pub levels: Vec<f64>,
+    /// each layer's opacity at the middle of the slider
+    pub alphas: Vec<f64>,
+}
+/// The see-through look: every boundary of the body drawn as a thin, half-clear layer, so the inside shows through
+/// the outside and the eye can swim through all of it. level = the layers' opacity (the slider).
+pub fn see_through(is_ct: bool, otsu_t: f64) -> Glass {
+    let look = Look {
+        key: "glass".into(),
+        kind: "glass".into(),
+        level: 0.5,
+    };
+    if is_ct {
+        let r = Range {
+            lo: CT_LO,
+            hi: CT_HI,
+        };
+        return Glass {
+            look,
+            levels: vec![to_norm(-300.0, r), to_norm(300.0, r)],
+            alphas: vec![0.16, 0.5],
+        };
+    }
+    Glass {
+        look,
+        levels: vec![otsu_t.max(8.0) / 255.0],
+        alphas: vec![0.32],
+    }
+}
+/// a layer's opacity for the slider's value (0..1; 0.5 = as see_through gives it)
+pub fn glass_alpha(alpha: f64, level: f64) -> f64 {
+    (alpha * (2f64).powf((level - 0.5) * 5.0)).clamp(0.0, 0.95)
 }
 
 /// a tap, not a drag: short and still

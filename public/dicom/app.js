@@ -16,8 +16,8 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, clampPitch, clampZoom3d, rayMatrix, viewHalf, slicePlane, pickPoint, slicePick, axisLabels, isTap, texToPatient } from './vol-logic.js';
-import { volCreate, volAlloc, volSync, volFit, volDraw, volFree } from './vol.js';
+import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
+import { volCreate, volAlloc, volSync, volFit, volDraw, volFree, volSlice } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
 // App identity - the <title> is version-free (stable SERP snippet); bump APP_VERSION alone.
@@ -709,7 +709,10 @@ async function decodePreviews(signal) {
 const v3 = {
   on: localStorage.getItem('ce_3d') !== '0', src: localStorage.getItem('ce_3d_src') === 'all' ? 'all' : 'this',
   vs: null, glTried: false, job: null, key: null, grid: null, buf: null, stacks: new Map(), set: [], chosen: [], plan: [], placed: null,
-  isCT: false, looks: [], look: 0, level: 0, cut: true, view: { ...DEFAULT_VIEW }, raf: 0, dragging: false,
+  isCT: false, looks: [], look: 0, level: 0, cut: true, raf: 0, dragging: false,
+  // one view: the camera turns around a point ahead and swims in, through anything; two layers, the 3D and the current
+  // slice's own image inside it, each with its opacity (a tick = 0 % or back to where it was)
+  cam: null, glass: null, op3: 1, opS: 1, op3Last: 1, opSLast: 1, sliceKey: null,
   done: 0, skipped: 0, missing: 0, ref: null, otsuT: 64, agreed: new Set(), planBytes: 0, testDelay: 0, range: null, rangeKey: null,
   noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null,
 };
@@ -788,11 +791,12 @@ function v3Free() {
   if (v3.job) { v3.job.abort(); v3.job = null; }
   if (v3.vs) volFree(v3.vs);
   volumeFree(v3.buf);
+  v3.sliceKey = null;
   v3.key = null; v3.grid = null; v3.buf = null; v3.plan = []; v3.placed = null; v3.set = []; v3.done = 0; v3.skipped = 0; v3.range = null; v3.rangeKey = null;
   v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = ''; $('vAxes').replaceChildren();
 }
 // a new open: everything about the old scan goes
-function v3Reset() { v3Free(); v3.stacks = new Map(); v3.view = { ...DEFAULT_VIEW }; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
+function v3Reset() { v3Free(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
 // why the 3D view cannot be had at all here (no WebGL 2, or a CD without a single stack), else null
 function v3Unavailable() { return v3.noGl ? 'v3NoWebgl' : v3.noStacks ? 'v3NoStackAny' : null; }
 function v3Show() {
@@ -859,6 +863,7 @@ async function v3Run(k, all, ac) {
     v3.set = all ? mergeSet(stacks, k, v3.isCT) : [k];
     v3.ref = k;
     v3.grid = planGrid(v3.set.map((j) => stacks[j]), volumeBudget(navigator.deviceMemory));
+    v3.cam = camDefault(v3.grid, DEFAULT_VIEW);   // a new volume: the eye starts outside with all of it in sight
     v3.chosen = v3.set.map((j) => chooseSlices(v3.grid, stacks[j]));
     v3.plan = buildPlan(v3.chosen.map((c) => c.list));
     v3.placed = new Uint8Array(v3.plan.length);
@@ -972,7 +977,8 @@ function v3SetInfo() {
 }
 function v3SetLooks() {
   const prev = v3.looks[v3.look] && v3.looks[v3.look].key;
-  v3.looks = looks(v3.isCT, v3.otsuT);
+  v3.glass = seeThrough(v3.isCT, v3.otsuT);
+  v3.looks = [v3.glass.look, ...looks(v3.isCT, v3.otsuT)];
   const keep = v3.looks.findIndex((l) => l.key === prev);
   const sel = $('vLook');
   sel.replaceChildren(...v3.looks.map((l, j) => new Option(T.v3Look[l.key], String(j))));
@@ -984,8 +990,9 @@ function v3SetLooks() {
 function v3SetLevelUi() {
   const l = v3.looks[v3.look]; if (!l) return;
   const r = levelRange(l.kind, v3.isCT);
-  $('vLevelName').textContent = l.kind === 'surface' ? T.v3LevelSurface : T.v3LevelBright;
-  $('vLevel').setAttribute('aria-label', l.kind === 'surface' ? T.v3LevelSurface : T.v3LevelBright);
+  const name = l.kind === 'surface' ? T.v3LevelSurface : l.kind === 'glass' ? T.v3LevelLayers : T.v3LevelBright;
+  $('vLevelName').textContent = name;
+  $('vLevel').setAttribute('aria-label', name);
   $('vLevel').setAttribute('aria-valuetext', levelText(l.kind, v3.isCT, v3.level));
   $('vLevel').value = String(Math.round(((v3.level - r.min) / (r.max - r.min)) * 1000));
   $('vLevelTxt').textContent = levelText(l.kind, v3.isCT, v3.level);
@@ -1000,14 +1007,33 @@ function v3GlLost(lost) {
 function v3Plane() {
   const k = seriesIndex(cur), st = v3.stacks.get(k);
   if (!st || !v3.grid || !v3.set.includes(k)) return null;
-  return slicePlane(v3.grid, (frame && frame.ipp) || slicePos(st, idx), st.N, v3.view);
+  return slicePlaneEye(v3.grid, (frame && frame.ipp) || slicePos(st, idx), st.N, v3.cam ? v3.cam.pos : v3.grid.center);
 }
 function v3Draw() {
   if (v3.raf) return;
   v3.raf = requestAnimationFrame(() => { v3.raf = 0; v3Paint(); });
 }
 const V3_COLOR = { skin: [0.93, 0.78, 0.68], bone: [0.96, 0.94, 0.86], surface: [0.86, 0.83, 0.80] };
-const KIND = { surface: 0, mip: 1, xray: 2 };
+const KIND = { surface: 0, mip: 1, xray: 2, glass: 3 };
+// the view the picture and the tap share
+function v3Ray(w, h) {
+  if (!v3.cam) v3.cam = camDefault(v3.grid, DEFAULT_VIEW);
+  return { A: camMatrix(v3.grid, v3.cam), half: viewHalf(w / h, 1), persp: SWIM_PERSP };
+}
+// the slice layer: the current slice's image as the slice view draws it (window, invert), placed where it lies
+function v3SliceLayer(pl) {
+  const st = cur && v3.stacks.get(seriesIndex(cur));
+  if (!pl || !frame || !st || !(v3.opS > 0)) return null;
+  const key = `${seriesIndex(cur)}:${idx}:${wc}:${ww}:${invert}:${frame.cols}x${frame.rows}`;
+  if (key !== v3.sliceKey) { v3.sliceKey = key; volSlice(v3.vs, frame.bitmap ?? paint(frame, wc, ww, invert)); }
+  return sliceMap(v3.grid, frame.ipp || slicePos(st, idx), st.X, st.Y, st.dc, st.dr, frame.cols || st.cols, frame.rows || st.rows);
+}
+// the levels a look marches to: a surface's own, or the see-through layers (skin, then bone on a CT)
+function v3Levels(l) {
+  if (l.kind !== 'glass') return { level: v3.level, level2: null };
+  const lv = v3.glass.levels;
+  return { level: lv[0], level2: lv.length > 1 ? lv[1] : null };
+}
 function v3Paint() {
   if (!v3.vs || !v3.grid || v3Panel().hidden || !v3.looks.length) return;
   const c = $('vcv'), w = c.clientWidth, h = c.clientHeight;
@@ -1015,19 +1041,24 @@ function v3Paint() {
   const dpr = (window.devicePixelRatio || 1) * ((document.body.style.zoom && parseFloat(document.body.style.zoom) / 100) || 1);
   volFit(v3.vs, w, h, dpr, (navigator.deviceMemory || 4) <= 4 ? 420000 : 900000);
   const l = v3.looks[v3.look], g = v3.grid, r = v3.range || storeRange(true);
-  const pl = v3Plane();
+  const pl = v3Plane(), ray = v3Ray(w, h), lv = v3Levels(l), sm = v3SliceLayer(pl);
   const lo = frame && !frame.bitmap ? toNorm(wc - ww / 2, r) : 0, hi = frame && !frame.bitmap ? toNorm(wc + ww / 2, r) : 1;
+  const ga = l.kind === 'glass' ? v3.glass.alphas.map((a) => glassAlpha(a, v3.level)) : [0, 0];
   volDraw(v3.vs, {
-    A: rayMatrix(g, v3.view), half: viewHalf(w / h, v3.view.zoom), kind: KIND[l.kind], level: v3.level,
+    A: ray.A, half: ray.half, persp: ray.persp, kind: KIND[l.kind], level: lv.level,
+    level2: lv.level2 ?? -1, alpha: [ga[0], ga[1] || 0], color2: V3_COLOR.bone, a3: v3.op3, sliceMap: sm, sliceA: v3.opS,
     plane: pl || { n: [0, 0, 1], c: -10 }, cut: v3.cut && !!pl && l.kind === 'surface',
     face: v3.isCT ? toNorm(-500, r) : Math.max(8, v3.otsuT * 0.6) / 255,
-    step: (g.voxel / g.radius) * (v3.dragging ? 1.6 : 0.7), color: V3_COLOR[l.key] || V3_COLOR.surface,
+    step: (g.voxel / g.radius) * (v3.dragging || v3.job ? 1.6 : 0.7),   // coarser while it moves or builds (a phone's GPU)
+    color: l.kind === 'glass' ? (v3.isCT ? V3_COLOR.skin : V3_COLOR.surface) : V3_COLOR[l.key] || V3_COLOR.surface,
     win: [lo, Math.max(hi, lo + 1e-3)], air: toNorm(-1000, r), mmPerUnit: g.radius, huSpan: r.hi - r.lo,
   });
   // orientation letters on a ring inside the panel
   const R = Math.min(w, h) / 2 - 16;
   const ref = v3.stacks.get(v3.ref);
-  $('vAxes').replaceChildren(...(ref && ref.oriented ? axisLabels(v3.view) : []).filter((a) => a.show).map((a) => {
+  const inside = camInside(g, v3.cam);
+  $('vWhere').textContent = inside ? T.v3InsideNow : '';
+  $('vAxes').replaceChildren(...(ref && ref.oriented ? axisLabels({ yaw: v3.cam.yaw, pitch: v3.cam.pitch, zoom: 1 }) : []).filter((a) => a.show).map((a) => {
     const sp = document.createElement('span'); sp.textContent = a.t; sp.className = a.front ? '' : 'back';
     sp.style.left = `${w / 2 + a.x * R}px`; sp.style.top = `${h / 2 - a.y * R}px`;
     return sp;
@@ -1035,12 +1066,23 @@ function v3Paint() {
 }
 // input: drag turns, two fingers / wheel zoom, a tap goes to the slice under the finger, a double tap resets
 const v3pts = new Map();
-let v3pinch = 0, v3down = null, v3lastTap = 0;
+let v3pinch = 0, v3down = null, v3lastTap = 0, v3mid = null;
+// the swimming eye moves along its own axes, in the scan's radius
+function v3Swim(right, up, fwd) {
+  if (!v3.grid || !v3.cam) return;
+  v3.cam = camMove(v3.grid, v3.cam, right, up, fwd);
+  v3Draw();
+}
+function v3Home() {
+  if (!v3.grid) return;
+  v3.cam = camDefault(v3.grid, DEFAULT_VIEW);
+  v3Draw();
+}
 $('vcv').addEventListener('pointerdown', (e) => {
   $('vcv').setPointerCapture(e.pointerId);
   v3pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (v3pts.size === 1) v3down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 };
-  if (v3pts.size === 2) { const [a, b] = [...v3pts.values()]; v3pinch = Math.hypot(a.x - b.x, a.y - b.y); if (v3down) v3down.moved = 99; }
+  if (v3pts.size === 2) { const [a, b] = [...v3pts.values()]; v3pinch = Math.hypot(a.x - b.x, a.y - b.y); v3mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; if (v3down) v3down.moved = 99; }
   $('vHint').hidden = true;
 });
 $('vcv').addEventListener('pointermove', (e) => {
@@ -1049,23 +1091,29 @@ $('vcv').addEventListener('pointermove', (e) => {
   p.x = e.clientX; p.y = e.clientY;
   if (v3pts.size === 2) {
     const [a, b] = [...v3pts.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y);
-    if (v3pinch) v3.view.zoom = clampZoom3d(v3.view.zoom * (d / v3pinch));
-    v3pinch = d; v3Draw(); return;
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, hgt = $('vcv').clientHeight || 1;
+    if (v3.cam) {
+      // two fingers: spread to swim in, pinch to swim back, move them together to move it up / down / sideways
+      const fwd = v3pinch ? Math.log(d / v3pinch) * 0.9 : 0;
+      const m = v3mid || mid;
+      v3.cam = camMove(v3.grid, v3.cam, -((mid.x - m.x) / hgt) * 1.6, ((mid.y - m.y) / hgt) * 1.6, fwd);
+    }
+    v3pinch = d; v3mid = mid; v3Draw(); return;
   }
   if (v3down) v3down.moved += Math.abs(dx) + Math.abs(dy);
   v3.dragging = true;
-  v3.view.yaw += dx * 0.008; v3.view.pitch = clampPitch(v3.view.pitch + dy * 0.008);
+  if (v3.cam) v3.cam = camTurn(v3.cam, dx * 0.008, dy * 0.008);   // the scan turns with the finger
   v3Draw();
 });
 function v3Up(e) {
   v3pts.delete(e.pointerId);
   if (v3pts.size) return;
-  v3.dragging = false; v3pinch = 0; v3Draw();
+  v3.dragging = false; v3pinch = 0; v3mid = null; v3Draw();
   const d = v3down; v3down = null;
   if (!d || !isTap(performance.now() - d.t, d.moved)) return;
   const now = performance.now();
   if (v3tapWait) { v3tapWait.abort(); v3tapWait = null; }
-  if (now - v3lastTap < 350) { v3.view = { ...DEFAULT_VIEW }; v3lastTap = 0; v3Draw(); return; }
+  if (now - v3lastTap < 350) { v3lastTap = 0; v3Home(); return; }
   v3lastTap = now;
   // a tap goes to its slice only once no second tap followed (a double tap only resets the view)
   const ac = new AbortController(); v3tapWait = ac;
@@ -1080,29 +1128,65 @@ async function v3TapLater(x, y, signal) {
 }
 $('vcv').addEventListener('pointerup', v3Up);
 $('vcv').addEventListener('pointercancel', (e) => { v3pts.delete(e.pointerId); v3down = null; v3.dragging = false; v3Draw(); });
-// keys on the focused 3D view: arrows turn, + / - zoom, 0 resets (the slice keys stay with the slice view)
+// keys on the focused 3D view (the slice keys stay with the slice view): arrows turn, + / - swim in and out, Shift +
+// arrows move, 0 starts again
+const V3_MOVE = 0.06;
 $('vcv').addEventListener('keydown', (e) => {
   const k = e.key, step = 0.12;
-  if (k === 'ArrowLeft') v3.view.yaw -= step;
-  else if (k === 'ArrowRight') v3.view.yaw += step;
-  else if (k === 'ArrowUp') v3.view.pitch = clampPitch(v3.view.pitch - step);
-  else if (k === 'ArrowDown') v3.view.pitch = clampPitch(v3.view.pitch + step);
-  else if (k === '+' || k === '=') v3.view.zoom = clampZoom3d(v3.view.zoom * 1.2);
-  else if (k === '-' || k === '_') v3.view.zoom = clampZoom3d(v3.view.zoom / 1.2);
-  else if (k === '0' || k === 'Home') v3.view = { ...DEFAULT_VIEW };
+  if (!v3.cam) return;
+  const mv = { '+': [0, 0, 1], '=': [0, 0, 1], PageUp: [0, 0, 1], '-': [0, 0, -1], _: [0, 0, -1], PageDown: [0, 0, -1],
+    ...(e.shiftKey ? { ArrowLeft: [-1, 0, 0], ArrowRight: [1, 0, 0], ArrowUp: [0, 1, 0], ArrowDown: [0, -1, 0] } : {}) }[k];
+  const turn = e.shiftKey ? null : { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[k];
+  if (mv) v3Swim(mv[0] * V3_MOVE, mv[1] * V3_MOVE, mv[2] * V3_MOVE);
+  else if (turn) { v3.cam = camTurn(v3.cam, turn[0], turn[1]); v3Draw(); }
+  else if (k === '0' || k === 'Home') v3Home();
   else return;
-  e.preventDefault(); e.stopPropagation(); v3Draw();
+  e.preventDefault(); e.stopPropagation();
 });
-$('vcv').addEventListener('wheel', (e) => { e.preventDefault(); v3.view.zoom = clampZoom3d(v3.view.zoom * Math.exp(-e.deltaY * 0.0015)); v3Draw(); }, { passive: false });
+$('vcv').addEventListener('wheel', (e) => { e.preventDefault(); v3Swim(0, 0, -e.deltaY * 0.0012); }, { passive: false });
+// the pad: hold a button to keep moving (one loop per hold, stopped when the finger lifts); Enter / Space move one step
+const V3_PAD = { in: [0, 0, 1], out: [0, 0, -1], up: [0, 1, 0], down: [0, -1, 0], left: [-1, 0, 0], right: [1, 0, 0] };
+let v3hold = null;
+// by the time that passed, not by the ticks: a slow GPU moves as far, in fewer steps
+const V3_SPEED = 0.6;   // the scan's radius per second
+async function v3HoldRun(dir, signal) {
+  const m = V3_PAD[dir];
+  v3Swim(m[0] * 0.03, m[1] * 0.03, m[2] * 0.03);
+  let last = performance.now() + 270;   // a short wait first: a quick press is one step
+  for (;;) {
+    try { await sleep(50, signal); } catch { return; }
+    if (signal.aborted) return;
+    const now = performance.now(), dt = Math.min(0.25, Math.max(0, now - last) / 1000);
+    last = Math.max(last, now);
+    if (dt > 0) v3Swim(m[0] * V3_SPEED * dt, m[1] * V3_SPEED * dt, m[2] * V3_SPEED * dt);
+  }
+}
+function v3HoldStop() { if (v3hold) { v3hold.abort(); v3hold = null; } }
+$('vPad').addEventListener('pointerdown', (e) => {
+  const b = /** @type {HTMLElement} */ (e.target).closest('button[data-move]');
+  if (!b) return;
+  e.preventDefault(); b.setPointerCapture(e.pointerId);
+  v3HoldStop();
+  const ac = new AbortController(); v3hold = ac;
+  void v3HoldRun(/** @type {HTMLElement} */ (b).dataset.move, ac.signal);
+});
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) $('vPad').addEventListener(ev, v3HoldStop);
+$('vPad').addEventListener('click', (e) => {
+  const b = /** @type {HTMLElement} */ (e.target).closest('button[data-move]');
+  if (!b || e.detail !== 0) return;   // a pointer press moved already; this is Enter / Space
+  const m = V3_PAD[/** @type {HTMLElement} */ (b).dataset.move];
+  v3Swim(m[0] * V3_MOVE, m[1] * V3_MOVE, m[2] * V3_MOVE);
+});
 // the tap: the same march as the shader, on the CPU copy; then the slice (and the series, in "All series") there
 async function v3Tap(cx, cy) {
-  if (!v3.grid || !v3.buf || !ready) return;
+  if (!v3.grid || !v3.buf || !ready || !(v3.op3 > 0)) return;   // with the 3D layer off there is nothing to tap on
   const c = $('vcv'), r = c.getBoundingClientRect(), w = c.clientWidth, h = c.clientHeight;
-  const half = viewHalf(w / h, v3.view.zoom);
+  const ray = v3Ray(w, h), half = ray.half;
   const sx = (((cx - r.left) / r.width) * 2 - 1) * half[0], sy = (1 - ((cy - r.top) / r.height) * 2) * half[1];
-  const l = v3.looks[v3.look], pl = v3Plane();
-  const p = pickPoint(v3.buf.vol, v3.grid.dims, rayMatrix(v3.grid, v3.view), sx, sy, {
-    kind: l.kind, level: v3.level, step: (v3.grid.voxel / v3.grid.radius) * 0.7, cut: v3.cut && !!pl && l.kind === 'surface',
+  const l = v3.looks[v3.look], pl = v3Plane(), lv = v3Levels(l);
+  const p = pickPoint(v3.buf.vol, v3.grid.dims, ray.A, sx, sy, {
+    kind: l.kind, level: lv.level, level2: lv.level2, persp: ray.persp, step: (v3.grid.voxel / v3.grid.radius) * 0.7,
+    cut: v3.cut && !!pl && l.kind === 'surface',
     plane: pl, faceLevel: v3.isCT ? toNorm(-500, v3.range) : Math.max(8, v3.otsuT * 0.6) / 255,
   });
   if (!p) return;
@@ -1137,7 +1221,24 @@ $('vLevel').oninput = () => {
   $('vLevel').setAttribute('aria-valuetext', $('vLevelTxt').textContent); v3Draw();
 };
 $('vCut').onclick = () => { v3.cut = !v3.cut; $('vCut').classList.toggle('on', v3.cut); $('vCut').setAttribute('aria-pressed', String(v3.cut)); v3Draw(); };
-$('vReset').onclick = () => { v3.view = { ...DEFAULT_VIEW }; v3Draw(); };
+$('vReset').onclick = () => v3Home();
+// the two layers: a tick puts its opacity to 0 % or back where it was; the slider ticks the box as it leaves 0
+function v3OpUi() {
+  for (const { box, rng, txt, v } of [{ box: 'v3On', rng: 'vOp3', txt: 'vOp3Txt', v: v3.op3 }, { box: 'vSlOn', rng: 'vOpS', txt: 'vOpSTxt', v: v3.opS }]) {
+    /** @type {HTMLInputElement} */ ($(box)).checked = v > 0;
+    $(rng).value = String(Math.round(v * 100)); $(txt).textContent = `${Math.round(v * 100)} %`;
+    $(rng).setAttribute('aria-valuetext', `${Math.round(v * 100)} %`);
+  }
+}
+function v3OpSet(which, v) {
+  const x = Math.max(0, Math.min(1, v));
+  if (which === '3d') { v3.op3 = x; if (x > 0) v3.op3Last = x; } else { v3.opS = x; if (x > 0) v3.opSLast = x; }
+  v3OpUi(); v3Draw();
+}
+$('v3On').onchange = () => v3OpSet('3d', /** @type {HTMLInputElement} */ ($('v3On')).checked ? v3.op3Last || 1 : 0);
+$('vSlOn').onchange = () => v3OpSet('slice', /** @type {HTMLInputElement} */ ($('vSlOn')).checked ? v3.opSLast || 1 : 0);
+$('vOp3').oninput = () => v3OpSet('3d', +$('vOp3').value / 100);
+$('vOpS').oninput = () => v3OpSet('slice', +$('vOpS').value / 100);
 $('vSave').onclick = () => {
   if (!v3.grid || !v3.done || v3Panel().hidden) { toast(T.v3NothingYet); return; }   // never an empty picture
   v3Paint();
@@ -1172,6 +1273,13 @@ function v3Lang() {
   $('vSrc').replaceChildren(new Option(T.v3This, 'this'), new Option(T.v3All, 'all')); $('vSrc').value = v3.src;
   $('vCut').textContent = T.v3Cut; $('vCut').title = T.v3CutTitle; $('vReset').textContent = T.v3Reset; $('vSave').textContent = T.v3Save;
   $('vCancel').textContent = T.v3Cancel; $('vHint').textContent = T.v3Hint;
+  $('v3OnTxt').textContent = T.v3Show3d; $('vSlOnTxt').textContent = T.v3ShowSlice;
+  $('vOp3').setAttribute('aria-label', T.v3Op3Label); $('vOpS').setAttribute('aria-label', T.v3OpSLabel);
+  $('vPad').setAttribute('aria-label', T.v3PadLabel);
+  for (const b of $('vPad').querySelectorAll('button[data-move]')) {
+    const t = T.v3Pad[/** @type {HTMLElement} */ (b).dataset.move]; b.setAttribute('aria-label', t); /** @type {HTMLElement} */ (b).title = t;
+  }
+  v3OpUi();
   $('vSrc').setAttribute('aria-label', T.v3SrcLabel); $('vLook').setAttribute('aria-label', T.v3LookLabel);
   $('vcv').setAttribute('aria-label', T.v3CanvasLabel);
   if (v3.looks.length) v3SetLooks();
@@ -1179,13 +1287,16 @@ function v3Lang() {
   if (v3.grid) v3SetInfo();
   v3Show();
 }
-new ResizeObserver(() => {
+const v3Fit = new ResizeObserver(() => {
   // a short panel (phone sideways, A+ zoom) keeps its picture: the controls go to one scrolling row, the hint goes
   v3Panel().classList.toggle('tight', v3Panel().clientHeight < 330);
+  $('vPad').style.bottom = `${$('vCtl').offsetHeight + 8}px`;   // the pad sits just above the controls
   v3Draw();
-}).observe(v3Panel());
+});
+v3Fit.observe(v3Panel()); v3Fit.observe($('vCtl'));
 // test hook (?test): the 3D state for the browser tests
-if (/[?&]test\b/.test(location.search)) /** @type {any} */ (window).__dicom3d = { v3, get cur() { return cur; }, get idx() { return idx; }, get frame() { return frame; }, series: () => series, plane: () => v3Plane() };
+if (/[?&]test\b/.test(location.search)) /** @type {any} */ (window).__dicom3d = { v3, get cur() { return cur; }, get idx() { return idx; }, get frame() { return frame; }, series: () => series, plane: () => v3Plane(),
+  face(yaw, pitch) { v3.cam = camDefault(v3.grid, { yaw, pitch, zoom: 1 }); v3Draw(); } };
 new ResizeObserver(() => { if (frame && cur) render(); }).observe(vp);
 
 // ---- input wiring ----

@@ -134,6 +134,7 @@ fn dispatch(s: &mut State, f: &str, a: &[Value]) -> R {
     match f {
         "consts" => Ok(json!({
             "CT_LO": d::CT_LO, "CT_HI": d::CT_HI, "CT_PAD": d::CT_PAD, "DEFAULT_VIEW": d::DEFAULT_VIEW,
+            "SWIM_PERSP": d::SWIM_PERSP,
         })),
         "mul4" => to_json(&d::mul4(&arg(a, 0)?, &arg(a, 1)?)),
         "invAffine" => match d::inv_affine(&arg(a, 0)?) {
@@ -306,17 +307,58 @@ fn dispatch(s: &mut State, f: &str, a: &[Value]) -> R {
             v3(a, 2)?,
             arg(a, 3)?,
         )),
+        "slicePlaneEye" => to_json(&d::slice_plane_eye(
+            &grid(a, 0)?,
+            v3(a, 1)?,
+            v3(a, 2)?,
+            v3(a, 3)?,
+        )),
         "boxHit" => to_json(&d::box_hit(v3(a, 0)?, v3(a, 1)?)),
         "clipRay" => {
             let cut: Option<bool> = arg(a, 3)?;
+            let persp: Option<f64> = arg(a, 5)?;
             to_json(&d::clip_ray(
                 &arg(a, 0)?,
                 arg(a, 1)?,
                 arg(a, 2)?,
+                persp.unwrap_or(0.0),
                 cut.unwrap_or(false),
                 arg(a, 4)?,
             ))
         }
+        "camDefault" => to_json(&d::cam_default(&grid(a, 0)?, arg(a, 1)?)),
+        "camMatrix" => match d::cam_matrix(&grid(a, 0)?, arg(a, 1)?) {
+            Ok(m) => to_json(&m),
+            Err(_) => Err(range_err("singular volume matrix")),
+        },
+        "camMove" => to_json(&d::cam_move(
+            &grid(a, 0)?,
+            arg(a, 1)?,
+            arg(a, 2)?,
+            arg(a, 3)?,
+            arg(a, 4)?,
+        )),
+        "camTurn" => to_json(&d::cam_turn(arg(a, 0)?, arg(a, 1)?, arg(a, 2)?)),
+        "camInside" => to_json(&d::cam_inside(&grid(a, 0)?, arg(a, 1)?)),
+        "seeThrough" => to_json(&d::see_through(
+            arg::<Option<bool>>(a, 0)?.unwrap_or(false),
+            arg::<Option<f64>>(a, 1)?.unwrap_or(f64::NAN),
+        )),
+        "sliceMap" => {
+            let (dc, dr, c, r): (f64, f64, f64, f64) =
+                (arg(a, 4)?, arg(a, 5)?, arg(a, 6)?, arg(a, 7)?);
+            to_json(&d::slice_map(
+                &grid(a, 0)?,
+                v3(a, 1)?,
+                v3(a, 2)?,
+                v3(a, 3)?,
+                dc,
+                dr,
+                c,
+                r,
+            ))
+        }
+        "glassAlpha" => to_json(&d::glass_alpha(arg(a, 0)?, arg(a, 1)?)),
         "pickPoint" => {
             // the volume: a handle, or `n` bytes the page put in the pixel buffer
             let src: Value = arg(a, 0)?;

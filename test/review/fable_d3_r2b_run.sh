@@ -30,7 +30,7 @@ PROFILE=$(mktemp -d)
 CHROME_PID=$!
 $PY fable_d3_r2b_serve.py 8480 ../../public ../browser/data >/dev/null 2>&1 &
 SRV_PID=$!
-cleanup() { kill $CHROME_PID $SRV_PID 2>/dev/null; wait $CHROME_PID 2>/dev/null; [ -n "$PROFILE" ] && rm -rf "$PROFILE"; }
+cleanup() { kill $CHROME_PID $SRV_PID 2>/dev/null; wait $CHROME_PID 2>/dev/null; [ -n "$PROFILE" ] && { rm -rf "$PROFILE" 2>/dev/null || { sleep 1; rm -rf "$PROFILE" 2>/dev/null; } || true; }; }
 trap cleanup EXIT
 sleep 4
 export BASE=http://127.0.0.1:8480 CDP=9480

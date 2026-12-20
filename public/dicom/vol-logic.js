@@ -156,8 +156,21 @@ export function clampZoom3d(z) { return call('clampZoom3d', z); }
 export function rayMatrix(grid, view) { return f64(call('rayMatrix', grid, view)); }
 export function viewHalf(aspect, zoom) { return call('viewHalf', aspect, zoom); }
 export function slicePlane(grid, pos, dir, view) { return call('slicePlane', grid, pos, dir, view); }
+export function slicePlaneEye(grid, pos, dir, eye) { return call('slicePlaneEye', grid, pos, dir, eye); }
 export function boxHit(o, d) { return call('boxHit', o, d); }
-export function clipRay(A, sx, sy, cut, plane) { return call('clipRay', A, sx, sy, !!cut, plane || null); }
+export function clipRay(A, sx, sy, cut, plane, persp = 0) { return call('clipRay', A, sx, sy, !!cut, plane || null, persp); }
+// the camera ({ target, dist, yaw, pitch, pos }): it turns around a point ahead and swims in, through anything
+export const SWIM_PERSP = consts.SWIM_PERSP;
+export function camDefault(grid, view) { return call('camDefault', grid, view); }
+export function camMatrix(grid, cam) { return f64(call('camMatrix', grid, cam)); }
+export function camMove(grid, cam, right, up, fwd) { return call('camMove', grid, cam, right, up, fwd); }
+export function camTurn(cam, dyaw, dpitch) { return call('camTurn', cam, dyaw, dpitch); }
+export function camInside(grid, cam) { return call('camInside', grid, cam); }
+// the see-through look: { look, levels (0..1), alphas }, and a layer's opacity for the slider
+export function seeThrough(isCT, otsuT) { return call('seeThrough', !!isCT, otsuT); }
+export function glassAlpha(alpha, level) { return call('glassAlpha', alpha, level); }
+// a texture point -> where it lies on a slice's image: [su (4), sv (4)] for the shader
+export function sliceMap(grid, ipp, X, Y, dc, dr, cols, rows) { return call('sliceMap', grid, ipp, X, Y, dc, dr, cols, rows); }
 export function pickPoint(vol, dims, A, sx, sy, opt) {
   let src;
   const h = handleOf.get(vol);
@@ -167,7 +180,7 @@ export function pickPoint(vol, dims, A, sx, sy, opt) {
     const [, n] = putPixels(vol instanceof Uint8Array ? vol : Uint8Array.from(vol));
     src = { n };
   }
-  return call('pickPoint', src, dims, A, sx, sy, { ...opt, cut: !!opt.cut, plane: opt.plane || null });
+  return call('pickPoint', src, dims, A, sx, sy, { ...opt, cut: !!opt.cut, plane: opt.plane || null, persp: opt.persp || 0, level2: opt.level2 ?? null });
 }
 export function slicePick(stacks, current, P) { return call('slicePick', stacks, current, P); }
 export function axisLabels(view) { return call('axisLabels', view); }

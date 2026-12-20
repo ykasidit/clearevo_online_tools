@@ -100,6 +100,19 @@ body.simple .adv{display:none!important}
 #vProg[hidden],#vMsg[hidden],#vGo[hidden]{display:none!important}
 .vbar{width:100%;height:8px;background:#12283f;border:1px solid #26476a;border-radius:4px;overflow:hidden}
 #vProgBar{height:100%;width:0;background:#2aa9e0}
+#vCtl .vop{display:inline-flex;flex-direction:column;gap:1px;flex:0 0 auto;font-size:11px;color:#cdd9e5}
+#vCtl .vop label{display:flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap}
+#vCtl .vop input[type=checkbox]{margin:0;width:15px;height:15px;accent-color:#2aa9e0}
+#vCtl .vopr{display:flex;align-items:center;gap:4px;white-space:nowrap}
+#vCtl .vopr input{width:84px}
+#vCtl .vopr span{min-width:34px;text-align:right;color:#8fb3d1}
+#vWhere{position:absolute;right:8px;top:8px;font:11px Tahoma,sans-serif;color:#8fd8ff;background:rgba(7,15,24,.7);padding:2px 8px;border-radius:8px;pointer-events:none}
+#vWhere:empty{display:none}
+#vPad{position:absolute;right:8px;bottom:52px;display:grid;grid-template-columns:repeat(3,40px);gap:4px;z-index:2}
+#vPad[hidden]{display:none}
+#vPad button{width:40px;height:40px;border-radius:8px;border:1px solid #26476a;background:rgba(18,40,63,.78);color:#cdd9e5;font:16px Tahoma,sans-serif;cursor:pointer;touch-action:none;padding:0;user-select:none;-webkit-user-select:none}
+#vPad button:active{background:#0d3a5c;border-color:#2aa9e0;color:#8fd8ff}
+@media (pointer:coarse){#vPad{grid-template-columns:repeat(3,44px)}#vPad button{width:44px;height:44px}}
 #vCtl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;background:#0d1f33;border-top:1px solid #1c3550}
 #vCtl select{flex:0 0 auto;background:#12283f;color:#cdd9e5;border:1px solid #26476a;border-radius:5px;padding:4px 6px;font-size:11px;max-width:150px}
 #vLevelLbl{display:flex;align-items:center;gap:5px;color:#a7bccf;font-size:11px;flex:1 1 auto;white-space:nowrap}
@@ -152,12 +165,16 @@ body.simple .adv{display:none!important}
       <div id="vAxes"></div>
       <div class="ov" id="vInfo"></div>
       <div id="vHint"></div>
+      <div id="vWhere"></div>
+      <div id="vPad" role="group"><button type="button" data-move="in">+</button><button type="button" data-move="up">&#9650;</button><button type="button" data-move="out">&minus;</button><button type="button" data-move="left">&#9664;</button><button type="button" data-move="down">&#9660;</button><button type="button" data-move="right">&#9654;</button></div>
       <div id="vProg" role="status" aria-live="polite" hidden><div id="vProgTxt"></div><div class="vbar"><div id="vProgBar"></div></div><button id="vCancel" class="linkbtn" type="button"></button></div>
       <div id="vMsg" role="status" aria-live="polite" hidden><div id="vMsgTxt"></div><button id="vGo" class="demobtn" type="button" hidden></button></div>
       <div id="vCtl">
         <select id="vSrc"></select>
         <select id="vLook"></select>
         <label id="vLevelLbl"><span id="vLevelName"></span> <input type="range" id="vLevel" min="0" max="1000" value="500"> <span id="vLevelTxt"></span></label>
+        <div class="vop"><label><input type="checkbox" id="v3On" checked> <span id="v3OnTxt"></span></label><span class="vopr"><input type="range" id="vOp3" min="0" max="100" value="100"> <span id="vOp3Txt"></span></span></div>
+        <div class="vop"><label><input type="checkbox" id="vSlOn" checked> <span id="vSlOnTxt"></span></label><span class="vopr"><input type="range" id="vOpS" min="0" max="100" value="100"> <span id="vOpSTxt"></span></span></div>
         <button id="vCut" class="vbtn on" type="button" aria-pressed="true"></button>
         <button id="vReset" class="vbtn" type="button"></button>
         <button id="vSave" class="vbtn" type="button"></button>

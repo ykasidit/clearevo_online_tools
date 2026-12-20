@@ -88,9 +88,76 @@ await redraw();
 const fill = await painted();
 check('the phantom is drawn (a good part of the canvas is not background)', fill > 0.02 && fill < 0.9, `${(fill * 100).toFixed(1)} %`);
 
+// ---- one view: the 3D and the current slice's image inside it, each with its opacity; the eye turns and swims in ----
+const ui = await evalJs(`(() => ({ look: ${H}.v3.looks[${H}.v3.look].key, on3: document.getElementById('v3On').checked, onS: document.getElementById('vSlOn').checked,
+  op3: document.getElementById('vOp3').value, opS: document.getElementById('vOpS').value, pad: !document.getElementById('vPad').hidden }))()`);
+check('one view by default: see-through 3D and the slice both ticked at 100 %, the move pad shown', ui.look === 'glass' && ui.on3 && ui.onS && ui.op3 === '100' && ui.opS === '100' && ui.pad, JSON.stringify(ui));
+// the layers: unticking moves the slider to 0, ticking brings it back; the slider ticks the box
+const layers = async (on3, onS) => {
+  for (const [id, want] of [['v3On', on3], ['vSlOn', onS]]) await evalJs(`(() => { const b = document.getElementById('${id}'); if (b.checked !== ${want}) b.click(); return 1; })()`);
+  await redraw(); return painted();
+};
+const both = await layers(true, true), sliceOnly = await layers(false, true), none = await layers(false, false);
+const off = await evalJs(`[document.getElementById('vOp3').value, document.getElementById('vOpS').value]`);
+const only3 = await layers(true, false);
+const back = await evalJs(`[document.getElementById('vOp3').value, document.getElementById('vOpS').value]`);
+check('unticking a layer puts its slider to 0, ticking it brings it back', off[0] === '0' && off[1] === '0' && back[0] === '100' && back[1] === '0', JSON.stringify({ off, back }));
+check('the slice is drawn inside the 3D as its own layer: slice alone paints, nothing ticked paints nothing', sliceOnly > 0.005 && none < 0.002 && only3 > 0.02 && both > 0.02, JSON.stringify({ both, sliceOnly, none, only3 }));
+await evalJs(`(() => { const r = document.getElementById('vOpS'); r.value = '40'; r.dispatchEvent(new Event('input')); return 1; })()`);
+check('moving a slider off 0 ticks its box', await evalJs(`document.getElementById('vSlOn').checked && ${H}.v3.opS === 0.4`));
+await layers(true, true);
+const camDist = () => evalJs(`(() => { const c = ${H}.v3.cam.pos, g = ${H}.v3.grid.center; return Math.hypot(c[0] - g[0], c[1] - g[1], c[2] - g[2]) / ${H}.v3.grid.radius; })()`);
+const d0 = await camDist();
+check('the eye starts outside with the whole scan in sight', d0 > 1.5 && d0 < 2.5 && (await evalJs(`document.getElementById('vWhere').textContent`)) === '', d0.toFixed(2));
+// a drag turns the scan around the point ahead (the eye keeps its distance to it)
+const cvR = await evalJs(`(() => { const r = document.getElementById('vcv').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+const yaw0 = await evalJs(`${H}.v3.cam.yaw`);
+await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cvR[0], y: cvR[1], button: 'left', clickCount: 1, pointerType: 'mouse' });
+for (let k = 1; k <= 6; k++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cvR[0] + 15 * k, y: cvR[1], button: 'left', buttons: 1, pointerType: 'mouse' });
+await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cvR[0] + 90, y: cvR[1], button: 'left', clickCount: 1, pointerType: 'mouse' });
+await sleep(300);
+check('a drag turns the scan (the eye goes round, as far from it)', (await evalJs(`${H}.v3.cam.yaw`)) > yaw0 + 0.3 && Math.abs((await camDist()) - d0) < 1e-6, `${yaw0} -> ${await evalJs(`${H}.v3.cam.yaw`)}`);
+await evalJs(`document.getElementById('vcv').focus()`);
+for (let i = 0; i < 60 && !(await evalJs(`document.getElementById('vWhere').textContent`)); i++) {
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: '+', text: '+' });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: '+' });
+  await redraw();
+}
+check('+ swims in until the eye is inside the scan, and the panel says so', /inside/.test(await evalJs(`document.getElementById('vWhere').textContent`)), (await camDist()).toFixed(2));
+await redraw();
+const inFill = await painted();
+check('inside, the see-through layers still show (the eye passes through, it is not walled in)', inFill > 0.02 && inFill < 0.995, `${(inFill * 100).toFixed(1)} %`);
+// hold the pad's "swim back" button: the eye keeps moving while held, stops when released
+const padBtn = await evalJs(`(() => { const r = document.querySelector('#vPad [data-move="out"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.width]; })()`);
+const dA = await camDist();
+await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: padBtn[0], y: padBtn[1], button: 'left', clickCount: 1, pointerType: 'mouse' });
+await sleep(1500);
+const dB = await camDist();
+await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: padBtn[0], y: padBtn[1], button: 'left', clickCount: 1, pointerType: 'mouse' });
+await sleep(300);
+const dC = await camDist();
+await sleep(500);
+check('holding a pad button keeps moving (by the time held), letting go stops', dB > dA + 0.3 && Math.abs((await camDist()) - dC) < 1e-9, `${dA.toFixed(2)} -> ${dB.toFixed(2)} -> ${dC.toFixed(2)}`);
+check('the pad buttons are at least 40 px', padBtn[2] >= 40, String(padBtn[2]));
+// Reset (and the 0 key) bring the eye back to the start
+await evalJs(`document.getElementById('vReset').click()`);
+await sleep(200);
+const dR = await camDist();
+await send('Input.dispatchKeyEvent', { type: 'keyDown', key: '+', text: '+' });
+await send('Input.dispatchKeyEvent', { type: 'keyDown', key: '0', text: '0' });
+await sleep(200);
+check('Reset and the 0 key bring the eye back to the start', Math.abs(dR - d0) < 1e-6 && Math.abs((await camDist()) - d0) < 1e-6, `${dR.toFixed(3)} / ${(await camDist()).toFixed(3)}`);
+const cv0 = cvR;
+// a tap while swimming still goes to the slice under the finger
+const idxBefore = await evalJs(`${H}.idx`);
+await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cv0[0], y: cv0[1] - 30, button: 'left', clickCount: 1, pointerType: 'mouse' });
+await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cv0[0], y: cv0[1] - 30, button: 'left', clickCount: 1, pointerType: 'mouse' });
+await sleep(900);
+check('a tap while swimming goes to the slice there', (await evalJs(`${H}.idx`)) !== idxBefore, `${idxBefore} -> ${await evalJs(`${H}.idx`)}`);
 // orientation: face the patient; the left marker must be drawn on the screen's right half (radiological convention)
-await evalJs(`(() => { ${H}.v3.view = { yaw: 0, pitch: 0, zoom: 1 }; ${H}.v3.cut = false; return 1; })()`);
-await evalJs(`(() => { const s = document.getElementById('vLook'); s.value = '1'; s.dispatchEvent(new Event('change')); return 1; })()`);   // bone
+await layers(true, false);   // the 3D alone: the slice's image would add bright pixels of its own
+await evalJs(`(() => { ${H}.face(0, 0); ${H}.v3.cut = false; return 1; })()`);
+await evalJs(`(() => { const s = document.getElementById('vLook'); s.value = String(${H}.v3.looks.findIndex((l) => l.key === 'bone')); s.dispatchEvent(new Event('change')); return 1; })()`);   // bone
 await redraw();
 const lr = await evalJs(`(() => { const gl = ${H}.v3.vs.gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
@@ -171,6 +238,8 @@ const pl = await evalJs(`(() => { const a = document.getElementById('vol3d').get
 check('phone: 3D below the slice view, full width, both at least 180 px tall, no sideways scroll', pl.a[0] >= pl.b[0] - 1 && pl.a[2] >= 490 && pl.a[1] >= 180 && pl.b[1] >= 180 && pl.doc <= 500, JSON.stringify(pl));
 const ctl = await evalJs(`(() => { const c = document.getElementById('vCtl'), r = c.getBoundingClientRect(); const fits = [...c.querySelectorAll(':scope > *')].every((e) => { const b = e.getBoundingClientRect(); return b.right <= r.right + 1 && b.left >= r.left - 1; }); return { fits, scrolls: getComputedStyle(c).overflowX === 'auto' && c.scrollWidth > c.clientWidth, page: document.documentElement.scrollWidth }; })()`);
 check('phone: the 3D controls fit the width, or (a short panel) scroll in their own row - never the page', (ctl.fits || ctl.scrolls) && ctl.page <= 500, JSON.stringify(ctl));
+const pad = await evalJs(`(() => { const p = document.getElementById('vPad').getBoundingClientRect(), v = document.getElementById('vol3d').getBoundingClientRect(), c = document.getElementById('vCtl').getBoundingClientRect(); return { inPanel: p.left >= v.left && p.right <= v.right && p.top >= v.top, aboveCtl: p.bottom <= c.top + 1, shown: p.width > 0 }; })()`);
+check('phone: the move pad sits inside the 3D panel, above its controls', pad.shown && pad.inPanel && pad.aboveCtl, JSON.stringify(pad));
 
 check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 console.log(`${results.filter((r) => r.ok).length}/${results.length} passed`);

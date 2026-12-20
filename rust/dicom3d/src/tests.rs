@@ -239,6 +239,8 @@ fn pick_and_view() {
     )
     .unwrap(); // from below: the feet side
     let opt = PickOpt {
+        persp: 0.0,
+        level2: None,
         kind: "surface".into(),
         level: 0.5,
         step: 0.002,
@@ -273,4 +275,171 @@ fn pick_and_view() {
             .t,
         "H"
     );
+}
+
+fn ball() -> (Stack, Grid, Vec<u8>) {
+    // a 32^3 scan with a hollow ball: tissue (200) between radius 6 and 12 voxels around the centre
+    let st = stack_info(
+        Some(&Header {
+            cols: Some(32.0),
+            rows: Some(32.0),
+            ..hdr([0.0; 3])
+        }),
+        Some(&Header {
+            cols: Some(32.0),
+            rows: Some(32.0),
+            ..hdr([0.0, 0.0, 31.0])
+        }),
+        32,
+        None,
+        None,
+    )
+    .unwrap();
+    let g = plan_grid(
+        std::slice::from_ref(&st),
+        Budget {
+            max_xy: 4096,
+            max_z: 4096,
+        },
+    );
+    let mut vol = vec![1u8; 32 * 32 * 32];
+    for z in 0..32 {
+        for y in 0..32 {
+            for x in 0..32 {
+                let r = js_hypot(&[x as f64 - 15.5, y as f64 - 15.5, z as f64 - 15.5]);
+                if (6.0..12.0).contains(&r) {
+                    vol[(z * 32 + y) * 32 + x] = 200;
+                }
+            }
+        }
+    }
+    (st, g, vol)
+}
+
+#[test]
+fn the_swimming_eye_sees_all_from_outside_and_passes_through_what_it_is_in() {
+    let (_, g, vol) = ball();
+    let cam = cam_default(&g, DEFAULT_VIEW);
+    assert!(!cam_inside(&g, cam));
+    let opt = |kind: &str| PickOpt {
+        kind: kind.into(),
+        level: 0.5,
+        step: 0.002,
+        cut: false,
+        plane: None,
+        face_level: None,
+        persp: SWIM_PERSP,
+        level2: None,
+    };
+    let at = |p: V3| js_hypot(&[p[0] * 32.0 - 16.0, p[1] * 32.0 - 16.0, p[2] * 32.0 - 16.0]);
+    let a = cam_matrix(&g, cam).unwrap();
+    let hit = pick_point(&vol, g.dims, &a, 0.0, 0.0, &opt("surface")).unwrap();
+    assert!(
+        (at(hit) - 12.0).abs() < 1.0,
+        "the outer shell first: {}",
+        at(hit)
+    );
+    // the whole scan is in sight: the box corners are inside the view
+    for c in [
+        [0.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0],
+        [1.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0],
+    ] {
+        let p = sub(tex_to_patient(&g, c), cam.pos);
+        let r = view_rotation(cam.yaw, cam.pitch);
+        let (x, y, z) = (dot(p, r[0]), dot(p, r[1]), -dot(p, r[2]));
+        assert!(
+            z > 0.0 && x.abs() / z < SWIM_PERSP && y.abs() / z < SWIM_PERSP,
+            "{c:?}"
+        );
+    }
+    // swim forward into the shell's wall: the eye is in tissue and sees the inner wall on the far side
+    let mut c2 = cam;
+    let d0 = len(sub(cam.pos, g.center)) / g.radius;
+    c2 = cam_move(&g, c2, 0.0, 0.0, d0 - 9.0 / (g.radius / 1.0));
+    assert!(cam_inside(&g, c2));
+    let a2 = cam_matrix(&g, c2).unwrap();
+    let e = apply4(&inv_affine(&g.m).unwrap(), c2.pos, 1.0);
+    assert!((at(e) - 9.0).abs() < 1.0, "eye in the wall: {}", at(e));
+    let hit2 = pick_point(&vol, g.dims, &a2, 0.0, 0.0, &opt("surface")).unwrap();
+    assert!(
+        at(hit2) < 7.0 && len(sub(hit2, e)) * 32.0 > 10.0,
+        "the far inner wall, not the wall it is in"
+    );
+    // see-through: the first boundary along the ray, here leaving the wall the eye is in
+    let hit3 = pick_point(&vol, g.dims, &a2, 0.0, 0.0, &opt("glass")).unwrap();
+    assert!((at(hit3) - 6.0).abs() < 1.0, "{}", at(hit3));
+    // never lost: the eye stays within CAM_FAR of a point that stays near the scan
+    let far = cam_move(&g, cam, 0.0, 0.0, -100.0);
+    assert!((far.dist - CAM_FAR * g.radius).abs() < 1e-9);
+    let side = cam_move(&g, cam, 100.0, 0.0, 0.0);
+    assert!((len(sub(side.target, g.center)) - CAM_TARGET_REACH * g.radius).abs() < 1e-9);
+    // a turn goes around the point ahead: same distance to it, the pitch clamped
+    let t = cam_turn(c2, 0.3, 9.0);
+    assert_eq!(t.target, c2.target);
+    assert!((len(sub(t.pos, t.target)) - c2.dist).abs() < 1e-9);
+    assert_eq!(t.pitch, 1.5);
+    // swimming on past the point ahead moves it along: the eye goes straight on, as far as asked
+    let s1 = cam_move(&g, c2, 0.0, 0.0, 0.5);
+    let r = view_rotation(c2.yaw, c2.pitch);
+    assert!((dot(sub(c2.pos, s1.pos), r[2]) - 0.5 * g.radius).abs() < 1e-9);
+    assert!((s1.dist - CAM_NEAR * g.radius).abs() < 1e-9);
+}
+
+#[test]
+fn slice_map_finds_the_pixel_under_a_texture_point() {
+    let (st, g, _) = ball();
+    // slice 10: pixel (c, r) at ipp + c X + r Y; its centre must map to ((c + 0.5) / cols, (r + 0.5) / rows)
+    let ipp = slice_pos(&st, 10);
+    let m = slice_map(
+        &g,
+        ipp,
+        st.x,
+        st.y,
+        st.dc,
+        st.dr,
+        st.cols as f64,
+        st.rows as f64,
+    );
+    let mi = inv_affine(&g.m).unwrap();
+    for (c, r) in [(0.0, 0.0), (5.0, 17.0), (31.0, 31.0)] {
+        let p = apply4(
+            &mi,
+            add(add(ipp, scale(st.x, c * st.dc)), scale(st.y, r * st.dr)),
+            1.0,
+        );
+        let u = m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3];
+        let v = m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7];
+        assert!(
+            (u - (c + 0.5) / 32.0).abs() < 1e-9 && (v - (r + 0.5) / 32.0).abs() < 1e-9,
+            "{c} {r}: {u} {v}"
+        );
+    }
+}
+
+#[test]
+fn see_through_layers() {
+    let ct = see_through(true, 0.0);
+    assert_eq!(ct.look.kind, "glass");
+    assert_eq!(ct.levels.len(), 2);
+    assert!(ct.levels[0] < ct.levels[1]);
+    assert_eq!(see_through(false, 90.0).levels, vec![90.0 / 255.0]);
+    assert_eq!(glass_alpha(0.16, 0.5), 0.16);
+    assert!(glass_alpha(0.5, 1.0) <= 0.95 && glass_alpha(0.5, 0.0) < 0.1);
+}
+
+#[test]
+fn the_cut_takes_the_eyes_side() {
+    let (st, g, _) = ball();
+    let pos = slice_pos(&st, 16);
+    let mi = inv_affine(&g.m).unwrap();
+    for z in [5.0, 28.0] {
+        let eye = [10.0, 10.0, z];
+        let pl = slice_plane_eye(&g, pos, st.nrm, eye);
+        let e = apply4(&mi, eye, 1.0);
+        assert!(dot(pl.n, e) > pl.c, "the eye's side is the side that goes");
+        let on = apply4(&mi, pos, 1.0);
+        assert!((dot(pl.n, on) - pl.c).abs() < 1e-9);
+    }
 }
