@@ -2012,8 +2012,8 @@ fn kinds_from(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Vec<Option<(u
     }
     // kind after kind (runs of one image): by the instance numbers where they fit, else by the positions
     if mode(runs.iter().map(|r| r.1 as i64)).unwrap_or(1) <= 1 {
-        let by_pos = out.into_iter().map(|k| k.map(|(k, _)| (k, 0))).collect();
-        return kinds_by_number(zs, inst, kinds as usize, per.len()).unwrap_or(by_pos);
+        let by_pos: Vec<_> = out.into_iter().map(|k| k.map(|(k, _)| (k, 0))).collect();
+        return kinds_by_number(zs, inst, kinds as usize, per.len(), &by_pos).unwrap_or(by_pos);
     }
     // interleaved: the place in the run, from the slots where they can be had
     let Some(slot) = slots(zs, inst) else {
@@ -2030,14 +2030,22 @@ fn kinds_from(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Vec<Option<(u
         .collect()
 }
 
-// Kind after kind, numbered from 1 (or 0): the kind is (number - first) / positions. A lost file leaves the others'
-// numbers where they were, so this holds where the positions alone cannot tell (the first file of a kind lost). Only
-// when the numbers rise in file order, span the series with few holes, and give no kind two images at one position.
+// (kind, place at its position) per image in file order; None for an image without a position
+type Kinds = Vec<Option<(usize, usize)>>;
+
+// Kind after kind, from the instance numbers: kind = (number - first) / positions, slot = the rest. A lost file
+// leaves the others' numbers where they were, so this holds where the positions alone cannot tell (the first file of a
+// kind lost) - but which number was the first is itself unknown when the first file is the lost one. So every first
+// number the lost files allow is tried, and the one kept is where the kinds agree slot by slot on the position (each
+// kind is stored in the same order), then whose kinds turn least (positions moving one way), then that agrees most
+// with the positions' own reading. Only when the numbers rise in file order, span the series with few holes, and give
+// no kind two images at one position.
 fn kinds_by_number(
     zs: &[Option<f64>],
     inst: Option<&[Option<f64>]>,
     kinds: usize,
     p: usize,
+    by_pos: &[Option<(usize, usize)>],
 ) -> Option<Vec<Option<(usize, usize)>>> {
     let inst = inst?;
     let num: Vec<Option<i64>> = (0..zs.len())
@@ -2060,32 +2068,63 @@ fn kinds_by_number(
         return None;
     }
     let (lo, hi) = (*have.first()?, *have.last()?);
-    let base = if lo <= 0 {
-        lo
-    } else if lo <= p as i64 {
-        1
-    } else {
-        lo
-    };
     let total = (kinds * p) as i64;
-    if hi - base + 1 > total || total - n > (n / 10).max(1) {
+    let missing = total - n;
+    if missing < 0 || missing > (n / 10).max(1) {
         return None;
     }
-    let mut seen = vec![Vec::<f64>::new(); kinds];
-    let mut out = Vec::with_capacity(zs.len());
-    for i in 0..zs.len() {
-        let (Some(z), Some(x)) = (zs[i], num[i]) else {
-            out.push(None);
+    let mut best: Option<((usize, i64, usize), Kinds)> = None;
+    for base in (lo - missing)..=lo {
+        if hi - base + 1 > total {
             continue;
-        };
-        let k = ((x - base) / p as i64) as usize;
-        if k >= kinds || seen[k].iter().any(|q| (q - z).abs() < 0.01) {
-            return None;
         }
-        seen[k].push(z);
-        out.push(Some((k, 0)));
+        // kind and slot of each image; None when a kind would hold two images at one position
+        let mut at: Vec<Vec<(i64, f64)>> = vec![Vec::new(); kinds];
+        let mut out = Vec::with_capacity(zs.len());
+        let mut ok = true;
+        for i in 0..zs.len() {
+            let (Some(z), Some(x)) = (zs[i], num[i]) else {
+                out.push(None);
+                continue;
+            };
+            let (k, slot) = (((x - base) / p as i64) as usize, (x - base) % p as i64);
+            if k >= kinds || at[k].iter().any(|q| (q.1 - z).abs() < 0.01) {
+                ok = false;
+                break;
+            }
+            at[k].push((slot, z));
+            out.push(Some((k, 0)));
+        }
+        if !ok {
+            continue;
+        }
+        let agree = (0..kinds)
+            .flat_map(|a| ((a + 1)..kinds).map(move |b| (a, b)))
+            .map(|(a, b)| {
+                at[a]
+                    .iter()
+                    .filter(|x| at[b].iter().any(|y| y.0 == x.0 && (y.1 - x.1).abs() < 0.01))
+                    .count()
+            })
+            .sum::<usize>();
+        let turns: i64 = at
+            .iter()
+            .map(|k| {
+                let d: Vec<f64> = k.windows(2).map(|w| (w[1].1 - w[0].1).signum()).collect();
+                d.windows(2).filter(|w| w[0] != w[1]).count() as i64
+            })
+            .sum();
+        let same = out
+            .iter()
+            .zip(by_pos)
+            .filter(|(a, b)| a.is_some() && a == b)
+            .count();
+        let score = (agree, -turns, same);
+        if best.as_ref().is_none_or(|b| score > b.0) {
+            best = Some((score, out));
+        }
     }
-    Some(out)
+    best.map(|b| b.1)
 }
 
 // the most common value (a tie: the larger, so one lost file does not pick the shorter count)
@@ -2414,6 +2453,26 @@ pub fn cam_top(grid: &Grid, aim: Option<Cam>) -> Cam {
         std::f64::consts::PI,
         CAM_PITCH_MAX,
     )
+}
+/// The whole of a new volume in sight from the direction the eye looked before, turning around `target` (the point a
+/// Detail here was aimed at) when it is a finite point, else around the volume's centre.
+pub fn cam_aim(grid: &Grid, yaw: f64, pitch: f64, target: Option<V3>) -> Cam {
+    let d = cam_default(
+        grid,
+        View {
+            yaw: if yaw.is_finite() {
+                yaw
+            } else {
+                DEFAULT_VIEW.yaw
+            },
+            pitch,
+            zoom: 1.0,
+        },
+    );
+    let t = target
+        .filter(|t| t.iter().all(|v| v.is_finite()))
+        .unwrap_or(grid.center);
+    cam_at(t, d.dist, d.yaw, d.pitch)
 }
 /// Has the eye passed below the bottom of the scan (the fly-through is over)?
 pub fn cam_below(grid: &Grid, cam: Cam) -> bool {

@@ -787,5 +787,18 @@ fn instance_numbers_place_a_kind_whose_first_file_is_lost() {
     // numbers that do not fit (two of one kind at one position): the positions decide
     let mut bad = inst.clone();
     bad[4] = Some(4.5);
-    assert!(kinds_by_number(&zs, Some(&bad), 2, 5).is_none());
+    assert!(kinds_by_number(&zs, Some(&bad), 2, 5, &[]).is_none());
+}
+
+#[test]
+fn a_new_volume_can_keep_the_eyes_direction_and_aim() {
+    let (_, g, _) = ball();
+    let c = cam_aim(&g, 1.2, 0.4, Some([3.0, 4.0, 5.0]));
+    assert_eq!((c.yaw, c.pitch), (1.2, 0.4));
+    assert_eq!(c.target, [3.0, 4.0, 5.0]);
+    assert!((c.dist - cam_default(&g, DEFAULT_VIEW).dist).abs() < 1e-9);
+    assert_eq!(
+        cam_aim(&g, f64::NAN, f64::NAN, Some([f64::NAN, 0.0, 0.0])).target,
+        g.center
+    );
 }

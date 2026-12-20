@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
+import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camAim, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree, volSlice } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -716,7 +716,7 @@ const v3 = {
   // slice's own image inside it, each with its opacity (a tick = 0 % or back to where it was)
   cam: null, glass: null, op3: 1, opS: 1, op3Last: 1, opSLast: 1, sliceKey: null,
   done: 0, skipped: 0, missing: 0, ref: null, otsuT: 64, agreed: new Set(), planBytes: 0, testDelay: 0, range: null, rangeKey: null,
-  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false, detail: null, detailN: 0,
+  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false, detail: null, detailN: 0, camNext: null,
 };
 function v3Panel() { return $('vol3d'); }
 // the panel's progress and message boxes hold a spec ({ t: string key, a: its arguments, go: the button's key }),
@@ -815,7 +815,7 @@ function v3Free() {
   v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = ''; $('vInfo').classList.remove('hasnote'); $('vAxes').replaceChildren();
 }
 // a new open: everything about the old scan goes
-function v3Reset() { v3Free(); v3.detail = null; v3DetailButton(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
+function v3Reset() { v3Free(); v3.detail = null; v3.camNext = null; v3DetailButton(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
 // why the 3D view cannot be had at all here (no WebGL 2, or a CD without a single stack), else null
 function v3Unavailable() { return v3.noGl ? 'v3NoWebgl' : v3.noStacks ? 'v3NoStackAny' : null; }
 function v3Show() {
@@ -852,7 +852,8 @@ function v3Sync() {
   if (key === v3.key) { v3Draw(); return; }
   v3Free();
   v3.key = key;
-  v3Start(k, v3.src === 'all');
+  // a kept "All series" volume (a clip or topogram on view) builds again around its own reference series
+  v3Start(keepAll ? v3.ref : k, v3.src === 'all');
 }
 function v3Start(k, all) {
   const ac = new AbortController(); v3.job = ac;
@@ -891,7 +892,9 @@ async function v3Run(k, all, ac) {
     v3.grid = v3.detail ? planGridIn(set, budget, v3.detail) : null;
     if (v3.detail && !v3.grid) { v3.detail = null; v3.key = v3Base(v3.key); v3DetailButton(); toast(T.v3DetailMiss); }
     if (!v3.grid) v3.grid = planGrid(set, budget);
-    v3.cam = camDefault(v3.grid, DEFAULT_VIEW);   // a new volume: the eye starts outside with all of it in sight
+    // a new volume: the eye starts outside with all of it in sight (Detail here on / off: from where it looked)
+    v3.cam = v3.camNext ? camAim(v3.grid, v3.camNext.yaw, v3.camNext.pitch, v3.camNext.target) : camDefault(v3.grid, DEFAULT_VIEW);
+    v3.camNext = null;
     v3.chosen = v3.set.map((j) => chooseSlices(v3.grid, stacks[j]));
     v3.plan = buildPlan(v3.chosen.map((c) => c.list));
     v3.placed = new Uint8Array(v3.plan.length);
@@ -1287,13 +1290,15 @@ function v3DetailButton() {
   $('vDetail').textContent = T.v3Detail; $('vDetail').title = T.v3DetailTitle;
 }
 $('vDetail').onclick = () => {
-  if (v3.detail) { v3.detail = null; v3DetailButton(); v3Sync(); return; }
+  if (v3.detail) { v3.camNext = v3.cam && { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: null }; v3.detail = null; v3DetailButton(); v3Sync(); return; }
   if (!v3.grid || !v3.buf || !v3.done || !v3.cam) { toast(T.v3NothingYet); return; }
   const c = $('vcv'), ray = v3Ray(c.clientWidth, c.clientHeight);
   const p = v3.op3 > 0 ? v3PickAt(ray, 0, 0) : null;
   if (!p) { toast(T.v3DetailMiss); return; }
   const stacks = v3.set.map((j) => v3.stacks.get(j)).filter(Boolean);
-  const rg = detailRegion(stacks, volumeBudget(navigator.deviceMemory), texToPatient(v3.grid, p));
+  const aim = texToPatient(v3.grid, p);
+  const rg = detailRegion(stacks, volumeBudget(navigator.deviceMemory), aim);
+  v3.camNext = { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: aim };
   v3.detail = { ...rg, n: ++v3.detailN, base: v3Base(v3.key) };
   v3DetailButton();
   v3Sync();
