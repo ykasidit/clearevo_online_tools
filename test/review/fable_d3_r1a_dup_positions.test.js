@@ -39,7 +39,9 @@ const RANGE = { lo: 0, hi: 600 };
 const byteOf = (v) => Math.round((v - RANGE.lo) * (255 / (RANGE.hi - RANGE.lo)));
 
 test('20 positions x 2 images: no layer of the finished volume is empty or holds a slice more than one spacing away', () => {
-  const st = stackInfo(head({ modality: 'MR', thickness: 5, ipp: [0, 0, zOf(0)] }), head({ modality: 'MR', thickness: 5, ipp: [0, 0, zOf(39)] }), 40);
+  const h = (i) => head({ modality: 'MR', thickness: 5, ipp: [0, 0, zOf(i)] });
+  // the page reads the ends and their neighbours (round-1 fix: stackInfo takes the second and second-to-last header)
+  const st = stackInfo(h(0), h(39), 40, h(1), h(38));
   if (st === null)
     return;   // refusing the series as a stack is a correct answer too
   const v = buildVolume([st], { isCT: false, range: RANGE, slope: 1, icept: 0, pos: (s, i) => [0, 0, zOf(i)], px: (s, i) => slice(i) });

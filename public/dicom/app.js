@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { dsNums, volumeBudget, stackInfo, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange, toNorm, placeSlice, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, clampPitch, clampZoom3d, rayMatrix, viewHalf, slicePlane, pickPoint, slicePick, axisLabels, isTap, texToPatient } from './vol-logic.js';
+import { dsNums, volumeBudget, stackInfo, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange, toNorm, placeSlice, slabFor, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, clampPitch, clampZoom3d, rayMatrix, viewHalf, slicePlane, pickPoint, slicePick, axisLabels, isTap, texToPatient } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -740,7 +740,9 @@ async function stackOf(k, signal) {
   const s = series[k];
   let st = null;
   if (s.instances.length >= 2 && !s.expanded) {
-    try { st = stackInfo(await headOf(s.instances[0]), await headOf(s.instances[s.instances.length - 1]), s.instances.length); }
+    const n = s.instances.length, at = (i) => headOf(s.instances[i]);
+    // the ends, and their neighbours: a series whose slices do not advance evenly is no stack (vol-logic stackInfo)
+    try { st = stackInfo(await at(0), await at(n - 1), n, n >= 4 ? await at(1) : null, n >= 4 ? await at(n - 2) : null); }
     catch (e) { if (isAbort(e)) throw e; st = null; }
   }
   signal.throwIfAborted();
@@ -771,7 +773,10 @@ function v3Sync() {
   }
   if (!v3.vs) { v3SetMsg(T.v3NoWebgl); return; }
   const k = seriesIndex(cur);
-  const key = v3.src === 'all' && v3.key && v3.key.startsWith('all:') ? v3.key : `${v3.src}:${k}`;
+  // "All series" keeps its volume while the current series is in it (or is no stack, a topogram); a series of
+  // another scan builds that scan's volume
+  const keepAll = v3.src === 'all' && v3.key && v3.key.startsWith('all:') && (v3.set.includes(k) || (v3.stacks.has(k) && !v3.stacks.get(k)) || !v3.set.length);
+  const key = keepAll ? v3.key : `${v3.src}:${k}`;
   if (key === v3.key) { v3Draw(); return; }
   v3Free();
   v3.key = key;
@@ -853,8 +858,8 @@ async function v3Fill(ac) {
       if (fr && fr.px && fr.samples === 1 && fr.cols === st.cols && fr.rows === st.rows) {
         const own = fr.ds && dsNums(fr.ds.string('x00200032'), 3);
         const pos = own || slicePos(st, e.i);
-        const half = (v3.chosen[e.s].spacing * e.reach) / 2 + v3.grid.voxel * 0.01;
-        const z = placeSlice(v3.grid, v3.buf, st, pos, fr.px, fr.slope, fr.icept, v3.range, half, v3.isCT ? CT_PAD : -Infinity);
+        const slab = slabFor(v3.chosen[e.s].spacing, e.reach, v3.grid.voxel);
+        const z = placeSlice(v3.grid, v3.buf, st, pos, fr.px, fr.slope, fr.icept, v3.range, slab.half, v3.isCT ? CT_PAD : -Infinity, slab.final);
         if (z) { dz0 = Math.min(dz0, z[0]); dz1 = Math.max(dz1, z[1]); }
       } else {
         v3.skipped++;
@@ -871,6 +876,8 @@ async function v3Fill(ac) {
     throw e;
   }
   signal.throwIfAborted();
+  // every slice is in: what only a coarse stand-in reached goes back to "no data"
+  if (finishVolume(v3.buf)) { dz0 = 0; dz1 = v3.grid.dims.nz; }
   flush();
   v3Finish();
 }
@@ -890,7 +897,9 @@ function v3SetInfo() {
   if (!v3.grid) { $('vInfo').textContent = ''; return; }
   const d = v3.grid.dims, s = series[v3.ref];
   const head = v3.set.length > 1 ? T.v3Joined(v3.set.length) : `S${s.num ?? '?'} ${s.modality} ${(s.desc || '').slice(0, 28)}`;
-  $('vInfo').textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${v3.grid.voxel.toFixed(2)} mm${v3.skipped ? `\n${T.v3Skipped(v3.skipped)}` : ''}`;
+  const ref = v3.stacks.get(v3.ref);
+  const notes = [v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : ''].filter(Boolean);
+  $('vInfo').textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${v3.grid.voxel.toFixed(2)} mm${notes.map((x) => `\n${x}`).join('')}`;
 }
 function v3SetLooks() {
   const prev = v3.looks[v3.look] && v3.looks[v3.look].key;
@@ -917,8 +926,8 @@ function v3GlLost(lost) {
 }
 // the current 2D slice as a plane in the volume (null when the current series is not a stack)
 function v3Plane() {
-  const st = v3.stacks.get(seriesIndex(cur));
-  if (!st || !v3.grid) return null;
+  const k = seriesIndex(cur), st = v3.stacks.get(k);
+  if (!st || !v3.grid || !v3.set.includes(k)) return null;
   const own = frame && frame.ds && dsNums(frame.ds.string('x00200032'), 3);
   return slicePlane(v3.grid, own || slicePos(st, idx), st.N, v3.view);
 }
@@ -946,7 +955,8 @@ function v3Paint() {
   });
   // orientation letters on a ring inside the panel
   const R = Math.min(w, h) / 2 - 16;
-  $('vAxes').replaceChildren(...axisLabels(v3.view).filter((a) => a.show).map((a) => {
+  const ref = v3.stacks.get(v3.ref);
+  $('vAxes').replaceChildren(...(ref && ref.oriented ? axisLabels(v3.view) : []).filter((a) => a.show).map((a) => {
     const sp = document.createElement('span'); sp.textContent = a.t; sp.className = a.front ? '' : 'back';
     sp.style.left = `${w / 2 + a.x * R}px`; sp.style.top = `${h / 2 - a.y * R}px`;
     return sp;
@@ -1002,8 +1012,10 @@ async function v3Tap(cx, cy) {
     plane: pl, faceLevel: v3.isCT ? toNorm(-500, v3.range) : Math.max(8, v3.otsuT * 0.6) / 255,
   });
   if (!p) return;
-  const stacks = series.map((_, j) => v3.stacks.get(j) || null);
-  const pick = slicePick(stacks, seriesIndex(cur), texToPatient(v3.grid, p));
+  // only the series in this volume: a tap must never jump into another scan that happens to share coordinates
+  const k = seriesIndex(cur);
+  const stacks = series.map((_, j) => (v3.set.includes(j) ? v3.stacks.get(j) || null : null));
+  const pick = slicePick(stacks, v3.set.includes(k) ? k : v3.ref, texToPatient(v3.grid, p));
   if (!pick) return;
   if (series[pick.s] !== cur) {
     await selectSeries(series[pick.s]);

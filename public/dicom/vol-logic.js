@@ -87,9 +87,11 @@ export function volumeBudget(deviceMemory) {
 }
 
 // one series as a stack, from its first and last slice's header fields (h: { iop, ipp, spacing, thickness, cols,
-// rows, frameUID, modality, samples, frames }). null when it cannot be a 3D stack: one image, a colour or
-// multi-frame clip, no size, or orientation / position tags that disagree between its ends.
-export function stackInfo(hFirst, hLast, n) {
+// rows, frameUID, modality, samples, frames }), and when there are four or more slices the second and the
+// second-to-last too. null when it cannot be a 3D stack: one image, a colour or multi-frame clip, no size,
+// orientation that turns, every image at one position (a time series), or slices that do not advance evenly (two
+// images per position - DWI b0 / b1000, dual echo - or a gap): its slices could not be placed from the ends alone.
+export function stackInfo(hFirst, hLast, n, hSecond = null, hPenult = null) {
   if (!hFirst || !hLast || !(n >= 2))
     return null;
   if ((hFirst.samples || 1) !== 1 || (hFirst.frames || 1) > 1)
@@ -114,7 +116,14 @@ export function stackInfo(hFirst, hLast, n) {
   const dc = hFirst.spacing && hFirst.spacing.c > 0 ? hFirst.spacing.c : 1, dr = hFirst.spacing && hFirst.spacing.r > 0 ? hFirst.spacing.r : 1;
   let step = null, first = finite3(hFirst.ipp) ? hFirst.ipp.slice(0, 3) : null;
   if (first && finite3(hLast.ipp)) {
+    if (len(sub(hLast.ipp, first)) < 0.01)
+      return null;   // every image at one position: a time series, not a stack
     step = scale(sub(hLast.ipp, first), 1 / (n - 1));
+    const along = dot(step, N);
+    for (const [a, b] of [[first, hSecond && hSecond.ipp], [hPenult && hPenult.ipp, hLast.ipp]]) {
+      if (n >= 4 && finite3(a) && finite3(b) && Math.abs(dot(sub(b, a), N) - along) > 0.25 * Math.abs(along) + 0.01)
+        return null;   // a neighbour step that is not the average step: not one even stack
+    }
     const l = len(step);
     // a stack moves along its normal; one that slides sideways or not at all is a scout set or a time series
     if (!(l > 0.01 && l < 50) || Math.abs(dot(step, N)) / l < 0.5)
@@ -249,7 +258,8 @@ export function buildPlan(lists) {
   return passes.flat();
 }
 
-// the volume being built: values (1..255; 0 = no slice reached this voxel) and, per voxel, how far (in 1/16 voxel) the slice that wrote it lies (255 = none)
+// the volume being built: values (1..255; 0 = no slice reached this voxel) and, per voxel, the quality byte of
+// placeSlice (distance to the slice that wrote it, and whether it lies within that slice's own slab; 255 = none)
 export function volumeBuffers(dims) {
   const n = dims.nx * dims.ny * dims.nz;
   return { vol: new Uint8Array(n), qual: new Uint8Array(n).fill(255) };
@@ -274,7 +284,7 @@ export function toNorm(value, range) { return Math.max(0, Math.min(1, (value - r
 // Pixels at or below padAt (rescaled) are padding, not air: a CT reformat fills the ground outside the scanned
 // range with exactly -1024 HU, and a voxel of only padding stays "no data" (0) so the shader caps the scan's edge.
 // Returns the [z0, z1) layers it touched, or null.
-export function placeSlice(grid, buf, st, pos, px, slope, icept, range, halfSlab, padAt = -Infinity) {
+export function placeSlice(grid, buf, st, pos, px, slope, icept, range, halfSlab, padAt = -Infinity, finalHalf = halfSlab) {
   const { nx, ny, nz } = grid.dims, [vx, vy, vz] = grid.vox;
   const n = st.N;
   const a = [vx * dot(n, grid.X), vy * dot(n, grid.Y), vz * dot(n, grid.N)];   // mm per voxel step, along the normal
@@ -302,7 +312,10 @@ export function placeSlice(grid, buf, st, pos, px, slope, icept, range, halfSlab
   const ad = a[dAx], slabVox = Math.max(0.5, halfSlab / Math.abs(ad));
   const inPlane = Math.max(grid.vox[uAx], grid.vox[vAx]);   // a voxel's width across the slice
   const kc = Math.max(1, Math.min(4, Math.round(inPlane / st.dc))), kr = Math.max(1, Math.min(4, Math.round(inPlane / st.dr)));
-  const scaleQ = 255 / (range.hi - range.lo), qUnit = grid.voxel / 16;
+  const scaleQ = 255 / (range.hi - range.lo), qUnit = grid.voxel / 8;
+  // never past the stack's own ends: a stand-in slab must not paint ground no slice of this series covers
+  const n0 = dot(st.first, n), n1 = dot(slicePos(st, st.n - 1), n), g2 = st.gap / 2;
+  const nLo = Math.min(n0, n1) - g2, nHi = Math.max(n0, n1) + g2, posN = dot(pos, n);
   const vox = [grid.vox[0], grid.vox[1], grid.vox[2]], axes = [grid.X, grid.Y, grid.N];
   const { vol, qual } = buf, cols = st.cols, rows = st.rows;
   let z0 = Infinity, z1 = -Infinity;
@@ -330,10 +343,9 @@ export function placeSlice(grid, buf, st, pos, px, slope, icept, range, halfSlab
           }
         }
       }
-      if (!cnt)
-        continue;
-      const val = Math.round(((sum / cnt) * slope + icept - range.lo) * scaleQ);
-      const byte = val < 1 ? 1 : val > 255 ? 255 : val;   // 0 is kept for "no slice here" (the shader caps the edge of the data)
+      // only padding under this voxel: the slice measured nothing here - written as "no data" (0), by position
+      const val = cnt ? Math.round(((sum / cnt) * slope + icept - range.lo) * scaleQ) : 0;
+      const byte = !cnt ? 0 : val < 1 ? 1 : val > 255 ? 255 : val;   // 0 is kept for "no slice here" (the shader caps the edge of the data)
       if (gd < -slabVox || gd > size[dAx] + slabVox)
         continue;   // the plane passes this column outside the grid
       const lo = Math.max(0, Math.ceil(gd - slabVox - 0.5)), hi = Math.min(size[dAx] - 1, Math.floor(gd + slabVox - 0.5));
@@ -341,10 +353,13 @@ export function placeSlice(grid, buf, st, pos, px, slope, icept, range, halfSlab
       const from = Math.min(lo, near), to = Math.max(hi, near);
       const baseIdx = u * strides[uAx] + v * strides[vAx];
       for (let d = from; d <= to; d++) {
-        const dist = Math.abs(ad * (d + 0.5 - gd));
-        const qv = Math.min(254, Math.round(dist / qUnit));
+        const signed = ad * (d + 0.5 - gd), dist = Math.abs(signed);
+        if (posN + signed < nLo || posN + signed > nHi)
+          continue;
+        // quality: distance in 1/8 voxel (low 7 bits, nearer wins), and bit 7 = within this slice's own final slab
+        const qv = Math.min(126, Math.round(dist / qUnit)) | (dist <= finalHalf ? 128 : 0);
         const idx = baseIdx + d * strides[dAx];
-        if (qv <= qual[idx]) {
+        if ((qv & 127) <= (qual[idx] & 127)) {
           qual[idx] = qv;
           vol[idx] = byte;
           const z = dAx === 2 ? d : v;   // the grid's third axis is either the depth or v (u is never axis 2)
@@ -541,8 +556,10 @@ export function pickPoint(vol, dims, A, sx, sy, opt) {
 // a patient point -> the slice to show: the current stack's nearest slice when the point lies within it, else the
 // first other stack that holds it, else the current stack clamped. stacks[k] may be null (not a stack).
 export function slicePick(stacks, current, P) {
+  // along the slice normal, not the step: a gantry-tilted stack steps sideways too
+  const kOf = (st) => dot(sub(P, st.first), st.N) / dot(st.step, st.N);
   const inside = (st) => {
-    const k = dot(sub(P, st.first), st.dir) / st.gap;
+    const k = kOf(st);
     if (k < -0.5 || k > st.n - 0.5)
       return -1;
     const q = sub(P, slicePos(st, Math.round(k)));
@@ -555,16 +572,17 @@ export function slicePick(stacks, current, P) {
     if (i >= 0)
       return { s: current, i };
   }
+  const sameScan = (st) => !cur || (st.modality === cur.modality && (!cur.frameUID || !st.frameUID || st.frameUID === cur.frameUID));
   for (let s = 0; s < stacks.length; s++) {
-    if (s === current || !stacks[s])
-      continue;
+    if (s === current || !stacks[s] || !sameScan(stacks[s]))
+      continue;   // another scan (frame of reference) or modality never takes a tap, whatever its coordinates
     const i = inside(stacks[s]);
     if (i >= 0)
       return { s, i };
   }
   if (!cur)
     return null;
-  const k = dot(sub(P, cur.first), cur.dir) / cur.gap;
+  const k = kOf(cur);
   return { s: current, i: Math.max(0, Math.min(cur.n - 1, Math.round(k))) };
 }
 
@@ -594,4 +612,27 @@ export function frameHistogram(px, slope, icept, range, step = 7) {
     h[q < 0 ? 0 : q > 255 ? 255 : q]++;
   }
   return h;
+}
+
+// the slab of one planned slice: its own (final) half-thickness, and the wider one while it stands in for neighbours
+// not read yet (reach)
+export function slabFor(spacing, reach, voxel) {
+  const final = spacing / 2 + voxel * 0.01;
+  return { final, half: (spacing * reach) / 2 + voxel * 0.01 };
+}
+
+// the build has placed every planned slice: a voxel only a stand-in reached (no slice of its own lies within its
+// slab) becomes "no data", so the finished volume is the same whatever order the slices arrived in. Returns how
+// many voxels it cleared.
+export function finishVolume(buf) {
+  const { vol, qual } = buf;
+  let n = 0;
+  for (let i = 0; i < vol.length; i++) {
+    if (!(qual[i] & 128) && vol[i]) {
+      vol[i] = 0;
+      qual[i] = 255;
+      n++;
+    }
+  }
+  return n;
 }

@@ -13,8 +13,9 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 
 // The same steps as app.js v3Run / v3Fill (grid, chosen slices, coarse-to-fine plan, each slice placed at its OWN
-// position with half = spacing * reach / 2 + 1 % of a voxel), without the browser. px(s, i) gives slice i of stack s.
-import { planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange, placeSlice, CT_PAD } from '../../public/dicom/vol-logic.js';
+// position with slabFor(spacing, reach), finishVolume at the end), without the browser. px(s, i) gives slice i of stack s.
+// (Round-1 fix: the lib follows the page's build loop as it is now.)
+import { planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange, placeSlice, slabFor, finishVolume, CT_PAD } from '../../public/dicom/vol-logic.js';
 
 export const BIG = { maxXY: 4096, maxZ: 4096 };
 
@@ -30,9 +31,11 @@ export function buildVolume(stacks, opt) {
   const range = opt.range || storeRange(isCT, 128, 256);
   for (const e of plan) {
     const st = stacks[e.s];
-    const half = (chosen[e.s].spacing * e.reach) / 2 + grid.voxel * 0.01;
-    placeSlice(grid, buf, st, opt.pos(e.s, e.i), opt.px(e.s, e.i), opt.slope ?? 1, opt.icept ?? -1024, range, half, isCT ? CT_PAD : -Infinity);
+    const slab = slabFor(chosen[e.s].spacing, e.reach, grid.voxel);
+    placeSlice(grid, buf, st, opt.pos(e.s, e.i), opt.px(e.s, e.i), opt.slope ?? 1, opt.icept ?? -1024, range, slab.half, isCT ? CT_PAD : -Infinity, slab.final);
   }
+  if (!opt.unfinished)
+    finishVolume(buf);
   return { grid, chosen, plan, buf, range };
 }
 
