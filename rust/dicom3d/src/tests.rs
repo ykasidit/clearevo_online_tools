@@ -653,3 +653,17 @@ fn instance_numbers_tell_which_file_is_missing() {
         Some(Pick { s: 0, i: 5 })
     );
 }
+
+#[test]
+fn the_volume_is_one_kind_and_a_lost_file_stays_a_gap() {
+    // b0 at 0, 2, 6, 8 mm (the 4 mm one lost), then b1000 at 0..8: the build uses b0 only
+    let zs = [0.0, 2.0, 6.0, 8.0, 0.0, 2.0, 4.0, 6.0, 8.0];
+    let ipps: Vec<Option<V3>> = zs.iter().map(|&z| Some([0.0, 0.0, z])).collect();
+    let st = with_positions(&even(zs.len()), &ipps).unwrap();
+    assert_eq!(st.used.as_ref().unwrap(), &vec![1, 1, 1, 1, 0, 0, 0, 0, 0]);
+    // one image per position, stored odd then even (acquisition order): one kind, every image used
+    let zs = [0.0, 4.0, 8.0, 2.0, 6.0];
+    let ipps: Vec<Option<V3>> = zs.iter().map(|&z| Some([0.0, 0.0, z])).collect();
+    let st = with_positions(&even(zs.len()), &ipps).unwrap();
+    assert_eq!(st.used.as_ref().unwrap(), &vec![1, 1, 1, 1, 1]);
+}

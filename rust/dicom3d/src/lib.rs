@@ -482,23 +482,32 @@ fn ends_of(st: &Stack) -> [usize; 2] {
     st.ends
 }
 
-/// An uneven stack with every slice's ImagePositionPatient (None where unreadable): the first image at each
-/// position is used (two images per position would mix two contrasts), the ends are the lowest and highest
+/// An uneven stack with every slice's ImagePositionPatient (None where unreadable): one kind of image is used (the
+/// first image at each position of the first kind: two images per position would mix two contrasts, and where a
+/// file of that kind is lost the position stays a gap, never the other kind), the ends are the lowest and highest
 /// along the normal, `gap` the finest distance between used positions and `max_gap` the widest. None when
 /// fewer than two positions are known - except a stack with no position tags at all, which stays as it was.
 pub fn with_positions(st: &Stack, ipps: &[Option<V3>]) -> Option<Stack> {
     let nrm = st.nrm;
     let mut seen: Vec<f64> = Vec::new();
     let mut used = vec![0u8; st.n];
-    let mut pos: Vec<Option<V3>> = vec![None; st.n];
+    let pos: Vec<Option<V3>> = (0..st.n)
+        .map(|i| {
+            ipps.get(i)
+                .copied()
+                .flatten()
+                .filter(|p| p.iter().all(|x| x.is_finite()))
+        })
+        .collect();
+    let zs: Vec<Option<f64>> = pos.iter().map(|p| p.map(|p| dot(p, nrm))).collect();
+    let kinds = kinds_from(&zs, st.inst.as_deref());
+    let kind0 = kinds.iter().flatten().min().copied();
     for i in 0..st.n {
-        let p = match ipps.get(i).copied().flatten() {
-            Some(p) if p.iter().all(|x| x.is_finite()) => p,
-            _ => continue,
+        let Some(p) = pos[i] else {
+            continue;
         };
-        pos[i] = Some(p);
         let z = dot(p, nrm);
-        if seen.iter().any(|q| (q - z).abs() < 0.01) {
+        if kinds[i] != kind0 || seen.iter().any(|q| (q - z).abs() < 0.01) {
             continue;
         }
         seen.push(z);
@@ -1785,12 +1794,26 @@ pub fn slice_pick(
     } else {
         image_kinds(ts)
     };
+    let of_kind = |j: usize| tk.get(j).copied().flatten() == Some(kc);
+    // one kind (most series): the pick stands (it follows the build's own ground)
+    if (0..ts.n).all(|j| tk.get(j).copied().flatten().is_none_or(|k| k == kc)) {
+        return Some(pick);
+    }
+    // the image of that kind nearest the point under the finger (the picked position's on a tie); where that kind lacks
+    // the position (a lost file; the build left it a gap) the next one, not one more than a slice and a half beyond it
+    let zq = dot(p, ts.nrm);
     let near = (0..ts.n)
-        .filter(|&j| tk.get(j).copied().flatten() == Some(kc))
-        .filter_map(|j| zt(j).map(|v| (j, (v - zp).abs())))
-        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        .filter(|&j| of_kind(j))
+        .filter_map(|j| zt(j).map(|v| (j, (v - zq).abs(), (v - zp).abs())))
+        .min_by(|a, b| {
+            let key = |e: &(usize, f64, f64)| ((e.1 * 1e3).round(), e.2);
+            key(a)
+                .partial_cmp(&key(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|(j, d, _)| (j, d));
     if let Some((j, d)) = near {
-        if d <= ts.gap.max(0.01) * 1.5 + 0.01 {
+        if d <= (zp - zq).abs() + ts.gap.max(0.01) * 1.5 + 0.01 {
             return Some(Pick { s: pick.s, i: j });
         }
     }
@@ -1821,14 +1844,14 @@ pub fn slice_pick(
     })
 }
 
-// The kind of each image of a stack read slice by slice: (pass, place at its position). From the file order, a pass
-// ends where the positions jump back against the series' own direction (stored kind after kind) and the place counts
-// the images in a run of one position (stored interleaved). A missing file shifts that count, so where the instance
-// numbers run on with few holes they give each image its slot, and the kind follows from the slot and the series'
-// layout. None for an image without a position.
+// The kind of each image of a stack read slice by slice (diffusion b0 / b1000, echoes): (pass, place at its
+// position). A series has as many kinds as most of its positions have images; with one, every image is one kind.
+// Stored kind after kind, the kind is the pass: a pass ends where the positions jump back against the series' own
+// direction (a lost file does not move that). Stored interleaved, it is the place in a run of one position - which a
+// lost file shifts, so where the instance numbers run on with few holes each image's slot gives the place. None for
+// an image without a position.
 fn image_kinds(st: &Stack) -> Vec<Option<(usize, usize)>> {
-    let n = st.n;
-    let zs: Vec<Option<f64>> = (0..n)
+    let zs: Vec<Option<f64>> = (0..st.n)
         .map(|i| {
             st.pos
                 .as_ref()
@@ -1836,6 +1859,23 @@ fn image_kinds(st: &Stack) -> Vec<Option<(usize, usize)>> {
                 .map(|q| dot(q, st.nrm))
         })
         .collect();
+    kinds_from(&zs, st.inst.as_deref())
+}
+
+fn kinds_from(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Vec<Option<(usize, usize)>> {
+    let one = || zs.iter().map(|z| z.map(|_| (0, 0))).collect();
+    // images per position: the most common count is the number of kinds
+    let mut per: Vec<(f64, i64)> = Vec::new();
+    for z in zs.iter().flatten() {
+        match per.iter_mut().find(|e| (e.0 - z).abs() < 0.01) {
+            Some(e) => e.1 += 1,
+            None => per.push((*z, 1)),
+        }
+    }
+    let kinds = mode(per.iter().map(|e| e.1)).unwrap_or(1);
+    if kinds <= 1 {
+        return one();
+    }
     let mut dir = 0.0;
     let mut last = None;
     for v in zs.iter().flatten() {
@@ -1847,9 +1887,8 @@ fn image_kinds(st: &Stack) -> Vec<Option<(usize, usize)>> {
         }
         last = Some(*v);
     }
-    let mut out = Vec::with_capacity(n);
-    // runs of one position and passes, as (first image, length), for the slot rule below
-    let (mut runs, mut passes) = (Vec::<(usize, usize)>::new(), Vec::<(usize, usize)>::new());
+    let mut out = Vec::with_capacity(zs.len());
+    let mut runs = Vec::<(usize, usize)>::new(); // (first image, length) of each run of one position
     let (mut pass, mut run, mut last) = (0usize, 0usize, None::<f64>);
     for (i, v) in zs.iter().enumerate() {
         let Some(v) = *v else {
@@ -1861,83 +1900,58 @@ fn image_kinds(st: &Stack) -> Vec<Option<(usize, usize)>> {
             Some(l) => {
                 if (v - l) * dir < 0.0 {
                     pass += 1;
-                    passes.push((i, 0));
                 }
                 run = 0;
                 runs.push((i, 0));
             }
-            None => {
-                passes.push((i, 0));
-                runs.push((i, 0));
-            }
+            None => runs.push((i, 0)),
         }
         if let Some(r) = runs.last_mut() {
             r.1 += 1;
         }
-        if let Some(p) = passes.last_mut() {
-            p.1 += 1;
-        }
         last = Some(v);
         out.push(Some((pass, run)));
     }
-    let Some(slot) = slots(st, &zs) else {
-        return out;
-    };
-    let mode = |xs: &mut dyn Iterator<Item = i64>| -> Option<i64> {
-        let mut c: Vec<(i64, usize)> = Vec::new();
-        for x in xs {
-            match c.iter_mut().find(|e| e.0 == x) {
-                Some(e) => e.1 += 1,
-                None => c.push((x, 1)),
-            }
-        }
-        c.into_iter()
-            .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
-            .map(|e| e.0)
-    };
-    let m = mode(&mut runs.iter().map(|r| r.1 as i64)).unwrap_or(1);
-    if m > 1 {
-        // interleaved: m kinds at each position, one after the other
-        let Some(o) = mode(
-            &mut runs
-                .iter()
-                .filter(|r| r.1 as i64 == m)
-                .map(|r| slot[r.0].rem_euclid(m)),
-        ) else {
-            return out;
-        };
-        return (0..n)
-            .map(|i| out[i].map(|_| (0, (slot[i] - o).rem_euclid(m) as usize)))
-            .collect();
+    // kind after kind (runs of one image): the pass
+    if mode(runs.iter().map(|r| r.1 as i64)).unwrap_or(1) <= 1 {
+        return out.into_iter().map(|k| k.map(|(p, _)| (p, 0))).collect();
     }
-    // kind after kind: one pass of P positions per kind
-    let Some(pl) = mode(&mut passes.iter().map(|p| p.1 as i64)) else {
-        return out;
+    // interleaved: the place in the run, from the slots where they can be had
+    let Some(slot) = slots(zs, inst) else {
+        return out.into_iter().map(|k| k.map(|(_, r)| (0, r))).collect();
     };
-    let Some(o) = mode(
-        &mut passes
-            .iter()
-            .filter(|p| p.1 as i64 == pl)
-            .map(|p| slot[p.0].rem_euclid(pl)),
-    ) else {
-        return out;
-    };
-    let k: Vec<Option<i64>> = (0..n)
-        .map(|i| out[i].map(|_| (slot[i] - o).div_euclid(pl)))
-        .collect();
-    let k0 = k.iter().flatten().min().copied().unwrap_or(0);
-    k.into_iter()
-        .map(|x| x.map(|x| ((x - k0) as usize, 0)))
+    let o = mode(
+        runs.iter()
+            .filter(|r| r.1 as i64 == kinds)
+            .map(|r| slot[r.0].rem_euclid(kinds)),
+    )
+    .unwrap_or_else(|| runs.first().map_or(0, |r| slot[r.0].rem_euclid(kinds)));
+    (0..zs.len())
+        .map(|i| out[i].map(|_| (0, (slot[i] - o).rem_euclid(kinds) as usize)))
         .collect()
+}
+
+// the most common value (a tie: the larger, so one lost file does not pick the shorter count)
+fn mode(xs: impl Iterator<Item = i64>) -> Option<i64> {
+    let mut c: Vec<(i64, usize)> = Vec::new();
+    for x in xs {
+        match c.iter_mut().find(|e| e.0 == x) {
+            Some(e) => e.1 += 1,
+            None => c.push((x, 1)),
+        }
+    }
+    c.into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)))
+        .map(|e| e.0)
 }
 
 // each positioned image's slot in the series, from its instance number: only when they rise in file order with at most
 // a few holes (a lost file or two), else None (numbering by twos, restarts: the file order is the better guess)
-fn slots(st: &Stack, zs: &[Option<f64>]) -> Option<Vec<i64>> {
-    let inst = st.inst.as_ref()?;
-    let mut v = vec![0i64; st.n];
+fn slots(zs: &[Option<f64>], inst: Option<&[Option<f64>]>) -> Option<Vec<i64>> {
+    let inst = inst?;
+    let mut v = vec![0i64; zs.len()];
     let (mut prev, mut first, mut count) = (None::<i64>, None::<i64>, 0i64);
-    for i in 0..st.n {
+    for i in 0..zs.len() {
         if zs[i].is_none() {
             continue;
         }
