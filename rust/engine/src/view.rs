@@ -673,6 +673,15 @@ fn sample_add(r: &mut Samples, lat: f64, lon: f64, alt: f64, fix: i64, ms: i64) 
 	true
 }
 
+/// Sample `i` (0 = oldest) as (lat, lon, alt, fix, ms); None past the end (view_rows).
+pub fn samples_get(r: &Samples, i: usize) -> Option<(f64, f64, f64, i8, f64)> {
+	if i >= r.len {
+		return None;
+	}
+	let j = s_at(r, i);
+	Some((r.lat[j], r.lon[j], r.alt[j], r.fix[j], r.ms[j]))
+}
+
 /// The newest sample: lat, lon, alt (NaN = none), fix (-1 = unknown), ms.
 pub fn samples_last(r: &Samples) -> Option<(f64, f64, f64, i8, f64)> {
 	if r.len == 0 {
@@ -984,6 +993,9 @@ pub struct View {
 	pub track: Track,
 	pub trip: Trip,
 	pub samples: Samples,
+	/// bumped at every clear / reset of the track or the samples: a reader's cursor is void then (view_rows)
+	pub track_gen: u64,
+	pub samples_gen: u64,
 	last_mock_ev: Map<String, Value>,
 	sent_at: i64,
 	sent_gap: i64,
@@ -1041,6 +1053,8 @@ pub fn view_new() -> View {
 		fix_run_n: 0,
 		gsv_seen: false,
 		fix_clock: FixClock::default(),
+		track_gen: 0,
+		samples_gen: 0,
 	}
 }
 
@@ -1105,7 +1119,10 @@ fn plot_feed(v: &mut View, ev: &Map<String, Value>, now: i64) {
 	let Some(raw) = is_int(ev.get("ANY_rmc_ts")) else { return };
 	let (Some(lat), Some(lon)) = (num_d(ev.get("lat")), num_d(ev.get("lon"))) else { return };
 	let ts = fix_clock_step(&mut v.fix_clock, raw, now);
-	track_add(&mut v.track, lat, lon, ts);
+	let t_last = v.track.pts.back().map(|p| p.ms);
+	if track_add(&mut v.track, lat, lon, ts) && t_last.is_some_and(|m| ts < m) {
+		v.track_gen = v.track_gen.wrapping_add(1); // time went back: a reader's cursor would skip the new points
+	}
 	let b_lat = num_d(ev.get("mock_location_base_lat")).unwrap_or(lat);
 	let b_lon = num_d(ev.get("mock_location_base_lon")).unwrap_or(lon);
 	let alt = num_d(ev.get("mock_location_base_alt")).or_else(|| num_d(ev.get("alt"))).unwrap_or(f64::NAN);
@@ -1119,7 +1136,10 @@ fn plot_feed(v: &mut View, ev: &Map<String, Value>, now: i64) {
 		num_d(ev.get("accuracy_h_m")).or_else(|| num_d(ev.get("mock_location_set_accuracy"))),
 		num_d(ev.get("accuracy_v_m")),
 	);
-	sample_add(&mut v.samples, b_lat, b_lon, alt, fix_index(fix_quality_of(ev)), ts);
+	let s_last = samples_last(&v.samples).map(|x| x.4);
+	if sample_add(&mut v.samples, b_lat, b_lon, alt, fix_index(fix_quality_of(ev)), ts) && s_last.is_some_and(|m| (ts as f64) < m) {
+		v.samples_gen = v.samples_gen.wrapping_add(1); // sample_add started again
+	}
 }
 
 /// One engine event (channels.dart handleEngineEvent, the non-message branch).
@@ -1293,12 +1313,14 @@ pub fn view_tick(v: &mut View, now: i64) {
 /// The map's Clear track (session_plot.dart sessionTrackClear).
 pub fn view_clear_track(v: &mut View) {
 	v.track = track_new();
+	v.track_gen = v.track_gen.wrapping_add(1);
 }
 
 /// The position plot's Clear (sessionSamplesClear).
 pub fn view_clear_samples(v: &mut View) {
 	v.samples.start = 0;
 	v.samples.len = 0;
+	v.samples_gen = v.samples_gen.wrapping_add(1);
 }
 
 fn stats_json(s: Option<PlotStats>) -> Value {
@@ -1358,6 +1380,8 @@ pub fn view_reset_plot(v: &mut View) {
 	v.track = track_new();
 	v.samples.start = 0;
 	v.samples.len = 0;
+	v.track_gen = v.track_gen.wrapping_add(1);
+	v.samples_gen = v.samples_gen.wrapping_add(1);
 	v.trip = trip_new();
 }
 
