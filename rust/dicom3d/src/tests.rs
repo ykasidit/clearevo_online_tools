@@ -253,6 +253,7 @@ fn pick_and_view() {
         persp: 0.0,
         level2: None,
         slice: None,
+        a3: 1.0,
         kind: "surface".into(),
         level: 0.5,
         step: 0.002,
@@ -343,6 +344,7 @@ fn the_swimming_eye_sees_all_from_outside_and_passes_through_what_it_is_in() {
         persp: SWIM_PERSP,
         level2: None,
         slice: None,
+        a3: 1.0,
     };
     let at = |p: V3| js_hypot(&[p[0] * 32.0 - 16.0, p[1] * 32.0 - 16.0, p[2] * 32.0 - 16.0]);
     let a = cam_matrix(&g, cam).unwrap();
@@ -479,6 +481,7 @@ fn a_tap_on_an_opaque_slice_image_is_on_the_slice() {
             map,
             alpha: 1.0,
         }),
+        a3: 1.0,
     };
     let mi = inv_affine(&g.m).unwrap();
     let on_slice = |q: V3| (dot(plane.n, q) - plane.c).abs() < 1e-9;
@@ -490,6 +493,7 @@ fn a_tap_on_an_opaque_slice_image_is_on_the_slice() {
         0.0,
         &PickOpt {
             slice: None,
+            a3: 1.0,
             ..opt.clone()
         }
     )

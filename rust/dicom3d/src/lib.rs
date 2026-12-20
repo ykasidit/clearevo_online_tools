@@ -1441,6 +1441,13 @@ pub struct PickOpt {
     /// the slice layer as drawn: its plane, where a point lies on its image (slice_map) and its opacity
     #[cfg_attr(feature = "serde", serde(default))]
     pub slice: Option<SliceLayer>,
+    /// the 3D layer's opacity (1 = as before the layers)
+    #[cfg_attr(feature = "serde", serde(default = "one_f"))]
+    pub a3: f64,
+}
+#[cfg(feature = "serde")]
+fn one_f() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1450,8 +1457,6 @@ pub struct SliceLayer {
     pub map: [f64; 8],
     pub alpha: f64,
 }
-/// at this opacity or more the slice image hides what lies behind it (a tap goes to the slice itself)
-pub const SLICE_HIDES: f64 = 0.5;
 
 // does the trilinear footprint of texture point q (its 2 x 2 x 2 voxels) touch a voxel no slice wrote? (the shader's
 // touchesNoData: real air is never 0)
@@ -1487,8 +1492,9 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
     let r = clip_ray(a, sx, sy, opt.persp, opt.cut, opt.plane)?;
     let (o, d) = (r.o, r.d);
     let p = |t: f64| [o[0] + t * d[0], o[1] + t * d[1], o[2] + t * d[2]];
-    // the slice image where the ray meets it, when it is opaque enough to hide what is behind it
-    let ts = opt.slice.filter(|s| s.alpha >= SLICE_HIDES).and_then(|s| {
+    // the slice image where the ray meets it (the shader's slice layer)
+    let sl = opt.slice.filter(|s| s.alpha > 0.0);
+    let ts = sl.and_then(|s| {
         let dn = dot(s.plane.n, d);
         if dn.abs() <= 1e-12 {
             return None;
@@ -1503,12 +1509,27 @@ pub fn pick_point(vol: &[u8], dims: Dims, a: &M4, sx: f64, sy: f64, opt: &PickOp
         let on = (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v);
         (on && t >= r.t0 - 1e-9 && t <= r.t1 + 1e-9).then_some(t)
     });
-    let t3 = pick_t(vol, dims, &r, opt);
+    let t3 = if opt.a3 > 0.0 {
+        pick_t(vol, dims, &r, opt)
+    } else {
+        None
+    };
+    // two layers on the ray: the tap goes to the one that shows more, as the shader blends them front to back (the
+    // front one with its opacity, the back one with what the front lets through); a projection lies behind the slice
+    let (as_, a3) = (sl.map_or(0.0, |s| s.alpha.min(1.0)), opt.a3.clamp(0.0, 1.0));
     let projection = opt.kind != "surface" && opt.kind != "glass";
     match (ts, t3) {
-        (Some(s), Some(t)) if projection || s <= t => Some(p(s)),
+        (Some(s), Some(t)) => {
+            let slice_front = projection || s <= t;
+            let slice_wins = if slice_front {
+                as_ >= (1.0 - as_) * a3
+            } else {
+                (1.0 - a3) * as_ > a3
+            };
+            Some(p(if slice_wins { s } else { t }))
+        }
         (Some(s), None) => Some(p(s)),
-        (_, t) => t.map(p),
+        (None, t) => t.map(p),
     }
 }
 
@@ -1522,8 +1543,11 @@ fn pick_t(vol: &[u8], dims: Dims, r: &Clip, opt: &PickOpt) -> Option<f64> {
             .copied()
             .unwrap_or(0) as f64
     };
+    // the cut face shows the volume's own values only while the slice layer is off (the shader's rule): with it on,
+    // the slice image is that face, and the march goes on behind it
     let face = opt.face_level.unwrap_or(f64::NAN);
-    if r.via_face && at(p(r.t0 + opt.step * 0.5)) >= face * 255.0 {
+    let slice_on = opt.slice.is_some_and(|s| s.alpha > 0.0);
+    if r.via_face && !slice_on && at(p(r.t0 + opt.step * 0.5)) >= face * 255.0 {
         return Some(r.t0);
     }
     if opt.step.is_nan() || opt.step <= 0.0 {
@@ -1600,34 +1624,60 @@ pub struct Pick {
 /// A patient point -> the slice to show: the current stack's nearest slice when the point lies within it,
 /// else the first other stack of the same scan and modality that holds it, else the current one clamped.
 pub fn slice_pick(stacks: &[Option<Stack>], current: usize, p: V3) -> Option<Pick> {
-    // along the slice normal, not the step: a gantry-tilted stack steps sideways too
-    let k_of = |st: &Stack| -> f64 {
+    // along the slice normal, not the step: a gantry-tilted stack steps sideways too. (k inside the stack, or out of
+    // range; the nearest slice for the fallback)
+    let k_of = |st: &Stack| -> (f64, f64) {
         match (&st.pos, &st.used) {
             (Some(pos), Some(used)) => {
-                let (mut best, mut bd) = (None, f64::INFINITY);
-                for i in 0..st.n {
-                    if used[i] == 0 {
-                        continue;
-                    }
-                    let dd = dot(sub(p, pos[i].unwrap()), st.nrm).abs();
-                    if dd < bd {
+                let zp = dot(p, st.nrm);
+                let mut idx: Vec<(f64, usize)> = (0..st.n)
+                    .filter(|&i| used[i] != 0)
+                    .map(|i| (dot(pos[i].unwrap(), st.nrm), i))
+                    .collect();
+                if idx.is_empty() {
+                    return (-1.0, 0.0);
+                }
+                idx.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                let mut gaps: Vec<f64> = idx.windows(2).map(|w| w[1].0 - w[0].0).collect();
+                let usual = if gaps.is_empty() {
+                    st.gap
+                } else {
+                    gaps.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                    gaps[gaps.len() >> 1]
+                };
+                // the nearest used slice (the lowest index on a tie, as before)
+                let (mut k, mut bd) = (0usize, f64::INFINITY);
+                for (j, &(z, i)) in idx.iter().enumerate() {
+                    let dd = (zp - z).abs();
+                    if dd < bd || (dd == bd && i < idx[k].1) {
                         bd = dd;
-                        best = Some(i);
+                        k = j;
                     }
                 }
-                if bd <= st.max_gap.filter(|g| *g != 0.0).unwrap_or(st.gap) {
-                    best.map_or(-1.0, |b| b as f64)
-                } else if dot(sub(p, st.first), st.nrm) < 0.0 {
-                    -1.0
+                let best = idx[k].1 as f64;
+                // what the build gave that slice on the point's side: half the way to its neighbour, the usual half
+                // beside a hole (choose_slices' sides); a little more, for the voxel the tap lands in
+                let nb = if zp >= idx[k].0 {
+                    idx.get(k + 1)
                 } else {
-                    st.n as f64
+                    k.checked_sub(1).map(|j| &idx[j])
+                };
+                let g = nb.map_or(usual, |n| (n.0 - idx[k].0).abs());
+                let cover = (if g > 1.5 * usual { usual } else { g }) / 2.0;
+                if bd <= 1.5 * cover + 1e-9 {
+                    (best, best)
+                } else {
+                    (-1.0, best)
                 }
             }
-            _ => dot(sub(p, st.first), st.nrm) / dot(st.step, st.nrm),
+            _ => {
+                let k = dot(sub(p, st.first), st.nrm) / dot(st.step, st.nrm);
+                (k, k)
+            }
         }
     };
     let inside = |st: &Stack| -> Option<usize> {
-        let k = k_of(st);
+        let k = k_of(st).0;
         if !(k >= -0.5 && k <= st.n as f64 - 0.5) {
             return None;
         }
@@ -1666,7 +1716,7 @@ pub fn slice_pick(stacks: &[Option<Stack>], current: usize, p: V3) -> Option<Pic
         }
     }
     let c = cur?;
-    let k = k_of(c);
+    let k = k_of(c).1;
     Some(Pick {
         s: current,
         i: js_round(k).max(0.0).min(c.n as f64 - 1.0) as usize,

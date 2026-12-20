@@ -14,7 +14,8 @@
 
 // Every function of public/dicom/vol-logic.js (rust/dicom3d) gives the answer test/dicom_vol_oracle.js (the 1.9.0
 // JavaScript engine) gives, over random stacks of any orientation, uneven ones, holes, CT padding, every look and
-// view; a built volume must match byte for byte. Numbers may differ in the last bits only where the two use
+// view; a built volume must match byte for byte. slicePick differs on purpose for stacks read slice by slice (a tap in
+// one series' hole goes to the series drawn there: test/review/opus_d3_r4_hole_pick.test.js). Numbers may differ in the last bits only where the two use
 // different sin / cos (the view functions).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -190,7 +191,8 @@ test('random stacks: grid, chosen slices, plan, merge, pick', () => {
       both('clipRay', [A, sx, sy, k % 2 === 1, pl], 1e-9);
       const P = J.texToPatient(g, [r(), r(), r()]);
       both('texToPatient', [g, [0.2, 0.5, 0.9]]);
-      both('slicePick', [stacks, Math.floor(r() * stacks.length), P]);
+      // stacks read slice by slice: a tap in one's hole goes to the series drawn there (round 4) - no longer the oracle's
+      if (!stacks.some((x) => x && x.pos)) both('slicePick', [stacks, Math.floor(r() * stacks.length), P]);
     }
   }
 });

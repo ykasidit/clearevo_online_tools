@@ -190,7 +190,7 @@ async function openAny(src) {
 async function openRun(src, signal) {
   stopCine();
   for (const f of cache.values()) if (f.bitmap) f.bitmap.close();
-  cache.clear(); inflight.clear(); frame = null; cur = null; series = []; items = []; bannerMeta = null;
+  cache.clear(); inflight.clear(); frame = null; frameOf = null; cur = null; series = []; items = []; bannerMeta = null;
   v3Reset();
   $('serieslist').replaceChildren(); drawEmpty(); setBrowseLock(false);
   setSource(src.url ? 'remote' : 'local', sourceLabel(src), src.url);
@@ -461,6 +461,8 @@ function paint(fr, wc, ww, invert) {
 }
 
 // ---- viewer state ----
+// frameOf: the series and index the frame is of (cur / idx move first, the frame follows when decoded)
+let frameOf = null;
 let frame = null, wc = 0, ww = 1, invert = false, zoom = 1, panX = 0, panY = 0, tool = 'browse', needWL = true;
 let rot = 0, flipH = false;                    // quarter-turns CW, mirror left-right
 let measure = [], measureKind = 'measure', lastTf = null, lastTap = 0;
@@ -556,7 +558,7 @@ async function show(i) {
     }
     if (!showGate.isCurrent(token)) return;             // a newer show() is already the current frame
     busy(null);
-    frame = fr;
+    frame = fr; frameOf = { s: cur, i: idx };
     // a single multi-frame file (ultrasound/angio clip): expand its frames into
     // virtual instances so the slider, browse drag and cine all just work.
     // ponytail: only the 1-file-series case; a series mixing several multi-frame
@@ -727,7 +729,7 @@ function v3SetProg(spec, frac, force = false) {
   const p = $('vProg');
   if (!spec) { p.hidden = true; v3PadShow(); return; }
   const now = performance.now(), wasHidden = p.hidden;
-  p.hidden = false; $('vProgBar').style.width = `${Math.round((frac || 0) * 100)}%`;
+  p.hidden = !!v3.msg;   // a message (a graphics reset, a question) has the middle of the panel; the bar comes back after $('vProgBar').style.width = `${Math.round((frac || 0) * 100)}%`;
   if (force || wasHidden || now - v3ProgSaid >= 500) { $('vProgTxt').textContent = v3Text(spec.t, spec.a); v3ProgSaid = now; }
   v3PadShow();
 }
@@ -736,7 +738,8 @@ function v3PadShow() { $('vPad').hidden = !$('vProg').hidden || !$('vMsg').hidde
 function v3SetMsg(spec) {
   v3.msg = spec;
   const m = $('vMsg');
-  if (!spec) { m.hidden = true; v3PadShow(); return; }
+  if (!spec) { m.hidden = true; if (v3.prog) $('vProg').hidden = false; v3PadShow(); return; }
+  $('vProg').hidden = true;
   m.hidden = false; $('vMsgTxt').textContent = v3Text(spec.t, spec.a);
   $('vGo').hidden = !spec.go; if (spec.go) $('vGo').textContent = v3Text(spec.go);
   v3PadShow();
@@ -1016,7 +1019,7 @@ function v3GlLost(lost) {
 function v3Plane() {
   const k = seriesIndex(cur), st = v3.stacks.get(k);
   if (!st || !v3.grid || !v3.set.includes(k)) return null;
-  return slicePlaneEye(v3.grid, (frame && frame.ipp) || slicePos(st, idx), st.N, v3.cam ? v3.cam.pos : v3.grid.center);
+  return slicePlaneEye(v3.grid, (frameIsCurrent() && frame.ipp) || slicePos(st, idx), st.N, v3.cam ? v3.cam.pos : v3.grid.center);
 }
 function v3Draw() {
   if (v3.raf) return;
@@ -1029,11 +1032,17 @@ function v3Ray(w, h) {
   if (!v3.cam) v3.cam = camDefault(v3.grid, DEFAULT_VIEW);
   return { A: camMatrix(v3.grid, v3.cam), half: viewHalf(w / h, 1), persp: SWIM_PERSP };
 }
-// the slice layer: the current slice's image as the slice view draws it (window, invert), placed where it lies
+// is the frame the one of the current series and index? (between a step and its decode, it is the one before)
+function frameIsCurrent() { return !!frame && !!frameOf && frameOf.s === cur && frameOf.i === idx; }
+const frameIds = new WeakMap();
+let frameIdNext = 1;
+function frameId(fr) { if (!frameIds.has(fr)) frameIds.set(fr, frameIdNext++); return frameIds.get(fr); }
+// the slice layer: the current slice's image as the slice view draws it (window, invert), placed where it lies; none
+// until the frame of the current slice is decoded (never the one before at the new place)
 function v3SliceLayer(pl) {
   const st = cur && v3.stacks.get(seriesIndex(cur));
-  if (!pl || !frame || !st || !(v3.opS > 0)) return null;
-  const key = `${seriesIndex(cur)}:${idx}:${wc}:${ww}:${invert}:${frame.cols}x${frame.rows}`;
+  if (!pl || !frameIsCurrent() || !st || !(v3.opS > 0)) return null;
+  const key = `${frameId(frame)}:${wc}:${ww}:${invert}`;
   if (key !== v3.sliceKey) { v3.sliceKey = key; volSlice(v3.vs, frame.bitmap ?? paint(frame, wc, ww, invert)); }
   return sliceMap(v3.grid, frame.ipp || slicePos(st, idx), st.X, st.Y, st.dc, st.dr, frame.cols || st.cols, frame.rows || st.rows);
 }
@@ -1088,6 +1097,9 @@ function v3Home() {
   v3Draw();
 }
 $('vcv').addEventListener('pointerdown', (e) => {
+  // a new press ends a tap still waiting (it would go to a slice of the scan as it is after this drag); a second tap of a
+  // double tap still finds v3lastTap
+  if (v3tapWait) { v3tapWait.abort(); v3tapWait = null; }
   $('vcv').setPointerCapture(e.pointerId);
   v3pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (v3pts.size === 1) v3down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 };
@@ -1196,7 +1208,7 @@ async function v3Tap(cx, cy) {
   const l = v3.looks[v3.look], pl = v3Plane(), lv = v3Levels(l), sm = v3SliceLayer(pl);
   const p = pickPoint(v3.buf.vol, v3.grid.dims, ray.A, sx, sy, {
     kind: l.kind, level: lv.level, level2: lv.level2, persp: ray.persp, step: (v3.grid.voxel / v3.grid.radius) * 0.7,
-    cut: v3.cut && !!pl && l.kind === 'surface', slice: sm && pl ? { plane: pl, map: sm, alpha: v3.opS } : null,
+    cut: v3.cut && !!pl && l.kind === 'surface', slice: sm && pl ? { plane: pl, map: sm, alpha: v3.opS } : null, a3: v3.op3,
     plane: pl, faceLevel: v3.isCT ? toNorm(-500, v3.range) : Math.max(8, v3.otsuT * 0.6) / 255,
   });
   if (!p) return;
@@ -1242,13 +1254,16 @@ function v3OpUi() {
 }
 function v3OpSet(which, v) {
   const x = Math.max(0, Math.min(1, v));
-  if (which === '3d') { v3.op3 = x; if (x > 0) v3.op3Last = x; } else { v3.opS = x; if (x > 0) v3.opSLast = x; }
+  if (which === '3d') v3.op3 = x; else v3.opS = x;
   v3OpUi(); v3Draw();
 }
 $('v3On').onchange = () => v3OpSet('3d', /** @type {HTMLInputElement} */ ($('v3On')).checked ? v3.op3Last || 1 : 0);
 $('vSlOn').onchange = () => v3OpSet('slice', /** @type {HTMLInputElement} */ ($('vSlOn')).checked ? v3.opSLast || 1 : 0);
 $('vOp3').oninput = () => v3OpSet('3d', +$('vOp3').value / 100);
 $('vOpS').oninput = () => v3OpSet('slice', +$('vOpS').value / 100);
+// the value a tick brings back: where the slider was let go, if it was visibly on (a drag down to 0 keeps the one before)
+$('vOp3').onchange = () => { if (v3.op3 >= 0.05) v3.op3Last = v3.op3; };
+$('vOpS').onchange = () => { if (v3.opS >= 0.05) v3.opSLast = v3.opS; };
 $('vSave').onclick = () => {
   if (!v3.grid || !v3.done || v3Panel().hidden) { toast(T.v3NothingYet); return; }   // never an empty picture
   v3Paint();

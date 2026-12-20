@@ -3,7 +3,7 @@
 # (WebGL 2 through SwiftShader) and page server, ports 9440 / 8440 so they never meet test/browser/run.sh.
 set -e
 cd "$(dirname "$0")/../.."
-node --test test/review/fable_d3_*.test.js test/review/opus_d3_r3_*.test.js
+node --test test/review/fable_d3_*.test.js test/review/opus_d3_r*.test.js
 cd test/browser
 [ -f data/vol_sag_29.dcm ] || ${PYTHON:-python3} gen_dicom.py
 cd ../..
@@ -25,5 +25,5 @@ for t in test/review/fable_d3_r1a_*.mjs; do
 done
 # the other rounds bring their own Chrome and server (r1b 9460 / 8460, r2a 9470 / 8470, r2b 9480 / 8480, r3 sonnet
 # 9500 / 8500, r3 opus 9490 / 8490)
-for r in fable_d3_r1b fable_d3_r2a fable_d3_r2b sonnet_d3_r3 opus_d3_r3; do PY=${PYTHON:-python3} test/review/${r}_run.sh || rc=1; done
+for r in fable_d3_r1b fable_d3_r2a fable_d3_r2b sonnet_d3_r3 opus_d3_r3 sonnet_d3_r4 opus_d3_r4; do PY=${PYTHON:-python3} test/review/${r}_run.sh || rc=1; done
 exit $rc

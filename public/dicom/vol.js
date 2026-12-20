@@ -415,7 +415,18 @@ export function volDraw(vs, p) {
 }
 
 // free the GPU texture and the CPU copy (a new open, or the panel switched off)
+// an empty view: nothing drawn (the canvas keeps its last picture otherwise: preserveDrawingBuffer)
+function clearView(vs) {
+  if (vs.lost)
+    return;
+  const gl = vs.gl;
+  gl.viewport(0, 0, vs.canvas.width, vs.canvas.height);
+  gl.clearColor(0.027, 0.059, 0.094, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+}
+
 export function volFree(vs) {
+  clearView(vs);
   if (vs.tex && !vs.lost)
     vs.gl.deleteTexture(vs.tex);
   if (vs.sliceTex && !vs.lost)
