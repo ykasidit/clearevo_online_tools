@@ -68,6 +68,9 @@ export const I18N = {
     v3OnlyOne: 'No other series of this scan lines up with this one - showing it alone.',
     v3Saved: '3D image saved - check your Downloads folder',
     v3NoOrient: 'orientation unknown (no position tags): no L/R letters',
+    v3NoStackAny: 'No series on this CD is a stack of slices (pictures and clips only), so there is no 3D view.',
+    v3StoppedNone: '3D stopped before it began.',
+    v3Positions: (d, n) => `Reading slice positions: ${d} of ${n} (this series is not evenly spaced)`,
     notDevice: 'not a medical device: for personal viewing, not diagnosis',
     privacy: '100% in-browser - your medical images are NEVER uploaded', langName: 'EN' },
   th: {
@@ -122,6 +125,9 @@ export const I18N = {
     v3OnlyOne: 'ไม่มีซีรีส์อื่นของสแกนนี้ที่วางตรงกับซีรีส์นี้ - แสดงซีรีส์นี้อย่างเดียว',
     v3Saved: 'บันทึกภาพ 3 มิติแล้ว - ดูในโฟลเดอร์ดาวน์โหลด (Downloads)',
     v3NoOrient: 'ไม่รู้ทิศของภาพ (ไม่มีข้อมูลตำแหน่ง) จึงไม่แสดงตัวอักษร ซ้าย/ขวา',
+    v3NoStackAny: 'แผ่นนี้ไม่มีซีรีส์ที่เป็น slice เรียงซ้อนกัน (มีแต่ภาพเดี่ยวหรือคลิป) จึงไม่มีภาพ 3 มิติ',
+    v3StoppedNone: 'หยุดก่อนเริ่มสร้างภาพ 3 มิติ',
+    v3Positions: (d, n) => `กำลังอ่านตำแหน่ง slice: ${d} จาก ${n} (ซีรีส์นี้ระยะห่างไม่เท่ากัน)`,
     notDevice: 'ไม่ใช่เครื่องมือแพทย์: สำหรับดูส่วนตัว ไม่ใช้วินิจฉัย',
     privacy: 'ทำงานในเบราว์เซอร์ของคุณ 100% - ภาพทางการแพทย์ของคุณไม่ถูกอัปโหลดออกไป', langName: 'ไทย' },
 };

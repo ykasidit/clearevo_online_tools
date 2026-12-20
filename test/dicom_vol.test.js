@@ -17,7 +17,7 @@ import {
   dsNums, volumeBudget, stackInfo, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange,
   toNorm, placeSlice, histogram, otsu, looks, levelRange, levelText, viewRotation, rayMatrix, viewHalf, slicePlane,
   boxHit, clipRay, pickPoint, slicePick, axisLabels, isTap, clampPitch, clampZoom3d, invAffine, mul4, apply4,
-  texToPatient, DEFAULT_VIEW, CT_LO, CT_HI, CT_PAD,
+  texToPatient, DEFAULT_VIEW, CT_LO, CT_HI, CT_PAD, withPositions, slabFor, finishVolume,
 } from '../public/dicom/vol-logic.js';
 
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
@@ -322,14 +322,57 @@ test('slicePick: the current series when it holds the point, else the series tha
   assert.equal(slicePick([null], 0, [0, 0, 0]), null);
 });
 
-test('axisLabels: facing the patient shows L right and S up, A / P point out of the screen and stay hidden', () => {
+test('axisLabels: facing the patient shows L right and H (head) up, A / P point out of the screen and stay hidden', () => {
   const l = Object.fromEntries(axisLabels({ yaw: 0, pitch: 0 }).map((e) => [e.t, e]));
   assert.ok(l.L.show && near(l.L.x, 1) && near(l.L.y, 0));
   assert.ok(l.R.show && near(l.R.x, -1));
-  assert.ok(l.S.show && near(l.S.y, 1) && l.I.show && near(l.I.y, -1));
+  assert.ok(l.H.show && near(l.H.y, 1) && l.F.show && near(l.F.y, -1), 'H / F, the letters of the slice view');
   assert.ok(!l.A.show && !l.P.show && l.A.front && !l.P.front);
   const side = Object.fromEntries(axisLabels({ yaw: Math.PI / 2, pitch: 0 }).map((e) => [e.t, e]));
   assert.ok(side.A.show && side.P.show && !side.L.show);
+});
+
+test('uneven stacks: flagged from the neighbours of the ends; withPositions keeps one image per position, ends by position', () => {
+  const zs = [0, 2, 4, 6, 8, 14, 20, 26, 32, 38];
+  const h = (z) => ({ cols: 16, rows: 16, spacing: { r: 1, c: 1 }, iop: [1, 0, 0, 0, 1, 0], ipp: [0, 0, z], modality: 'CT' });
+  const st = stackInfo(h(zs[0]), h(zs[9]), 10, h(zs[1]), h(zs[8]));
+  assert.ok(st && st.uneven, 'first step 2 mm, average 4.2 mm: uneven');
+  assert.ok(!stackInfo(h(0), h(18), 10, h(2), h(16)).uneven, 'even');
+  const w = withPositions(st, zs.map((z) => [0, 0, z]));
+  assert.equal(w.gap, 2); assert.equal(w.maxGap, 6); assert.deepEqual(w.ends, [0, 9]);
+  for (const [i, z] of zs.entries()) assert.deepEqual(slicePos(w, i), [0, 0, z]);
+  // two images per position, as a DWI series: b0 then b1000 at each position - the first of each is used
+  const dup = withPositions({ ...st, n: 6 }, [[0, 0, 0], [0, 0, 0], [0, 0, 5], [0, 0, 5], [0, 0, 10], [0, 0, 10]]);
+  assert.deepEqual([...dup.use], [1, 0, 1, 0, 1, 0]); assert.equal(dup.gap, 5);
+  assert.equal(withPositions(st, zs.map(() => null)), null, 'no positions: no stack');
+  assert.equal(withPositions(st, zs.map(() => [0, 0, 7])), null, 'one position: no stack');
+});
+
+test('uneven stacks: chooseSlices spaces by position with each slice its own spacing; a tap picks the nearest used slice', () => {
+  const zs = [0, 2, 4, 6, 8, 14, 20, 26, 32, 38];
+  const h = (z) => ({ cols: 16, rows: 16, spacing: { r: 1, c: 1 }, iop: [1, 0, 0, 0, 1, 0], ipp: [0, 0, z], modality: 'CT' });
+  const w = withPositions(stackInfo(h(0), h(38), 10, h(2), h(32)), zs.map((z) => [0, 0, z]));
+  const g = planGrid([w], BIG);
+  assert.ok(near(g.vox[2], 2, 1e-9), 'the grid keeps the 2 mm part');
+  const c = chooseSlices(g, w);
+  assert.deepEqual(c.list, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(c.spacings, [2, 2, 2, 2, 6, 6, 6, 6, 6, 6]);
+  assert.deepEqual(slicePick([w], 0, [5, 5, 15]), { s: 0, i: 5 });
+  assert.deepEqual(slicePick([w], 0, [5, 5, 3.2]), { s: 0, i: 2 });
+});
+
+test('slabFor / finishVolume: what only a stand-in reached goes back to no data; a slice\'s own slab stays', () => {
+  const st = tiny([1, 0, 0, 0, 1, 0], [0, 0, 0], [0, 0, 15]);
+  const g = planGrid([st], BIG), buf = volumeBuffers(g.dims);
+  const flat = (v) => new Uint8Array(256).fill(v);
+  const a = slabFor(1, 8, g.voxel);
+  assert.ok(a.half > a.final && near(a.final, 0.5 + g.voxel * 0.01));
+  placeSlice(g, buf, st, slicePos(st, 4), flat(40), 1, 0, R255, a.half, -Infinity, a.final);
+  const at = (z) => buf.vol[(z * 16 + 8) * 16 + 8];
+  assert.equal(at(7), 40, 'the stand-in reaches layer 7 while the build runs');
+  assert.ok(finishVolume(buf) > 0);
+  assert.equal(at(4), 40, 'its own layer stays');
+  assert.equal(at(7), 0, 'the stand-in reach goes');
 });
 
 test('isTap: short and still only', () => {

@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { dsNums, volumeBudget, stackInfo, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange, toNorm, placeSlice, slabFor, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, clampPitch, clampZoom3d, rayMatrix, viewHalf, slicePlane, pickPoint, slicePick, axisLabels, isTap, texToPatient } from './vol-logic.js';
+import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, storeRange, toNorm, placeSlice, slabFor, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, clampPitch, clampZoom3d, rayMatrix, viewHalf, slicePlane, pickPoint, slicePick, axisLabels, isTap, texToPatient } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -422,7 +422,7 @@ async function decodeInstance(inst) {
     // ultrasound & co: standard JPEG inside - the browser decodes it natively
     const frame = encapFrame(ds, el, f, nframes, true);
     const bmp = await createImageBitmap(new Blob([frame], { type: 'image/jpeg' }));
-    return { bitmap: bmp, rows: bmp.height, cols: bmp.width, samples, photo, slope: 1, icept: 0, wc0: 128, ww0: 256, ts, ds, iop: ds.string('x00200037') || null, spacing: spacingOf(ds), nframes, frameTime };
+    return { bitmap: bmp, rows: bmp.height, cols: bmp.width, samples, photo, slope: 1, icept: 0, wc0: 128, ww0: 256, ts, ds, iop: ds.string('x00200037') || null, ipp: dsNums(ds.string('x00200032'), 3), spacing: spacingOf(ds), nframes, frameTime };
   } else {
     throw new Error(T.tsUnsupported(ts));
   }
@@ -434,7 +434,8 @@ async function decodeInstance(inst) {
     for (let i = 0; i < px.length; i += 7) { const v = px[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
     wc = ((mn + mx) / 2) * slope + icept; ww = Math.max(1, (mx - mn)) * slope;
   }
-  return { px, rows, cols, samples, photo, slope, icept, wc0: wc, ww0: ww, ts, ds, iop: ds.string('x00200037') || null, spacing: spacingOf(ds), nframes, frameTime };
+  // ipp stays when the cache drops ds: the 3D view places and marks a slice by its own position
+  return { px, rows, cols, samples, photo, slope, icept, wc0: wc, ww0: ww, ts, ds, iop: ds.string('x00200037') || null, ipp: dsNums(ds.string('x00200032'), 3), spacing: spacingOf(ds), nframes, frameTime };
 }
 function spacingOf(ds) {
   const v = ds.string('x00280030') || ds.string('x00181164'); // PixelSpacing, else ImagerPixelSpacing
@@ -635,7 +636,7 @@ function drawMeasureOverlay(g, t, w, h) {
 function render() {
   const { w, h } = fitCanvas();
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
-  if (!frame) { drawEmpty(); return; }
+  if (!frame || !cur) { drawEmpty(); return; }   // a slice of the previous CD finishing after a new open: nothing of it is drawn
   $('empty').style.display = 'none';
   const off = frame.bitmap ?? paint(frame, wc, ww, invert);
   // fit against the rotated footprint (90/270 swap width/height)
@@ -709,19 +710,25 @@ const v3 = {
   on: localStorage.getItem('ce_3d') !== '0', src: localStorage.getItem('ce_3d_src') === 'all' ? 'all' : 'this',
   vs: null, glTried: false, job: null, key: null, grid: null, buf: null, stacks: new Map(), set: [], chosen: [], plan: [], placed: null,
   isCT: false, looks: [], look: 0, level: 0, cut: true, view: { ...DEFAULT_VIEW }, raf: 0, dragging: false,
-  done: 0, skipped: 0, ref: null, otsuT: 64, confirmed: false, range: null, rangeKey: null,
+  done: 0, skipped: 0, ref: null, otsuT: 64, agreedBytes: 0, planBytes: 0, range: null, rangeKey: null,
+  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null,
 };
 function v3Panel() { return $('vol3d'); }
-function v3SetProg(txt, frac) {
+// the panel's progress and message boxes hold a spec ({ t: string key, a: its arguments, go: the button's key }),
+// not text, so a language switch and a restored graphics context can say them again
+function v3Text(t, a) { const v = T[t]; return typeof v === 'function' ? v(...(a || [])) : v; }
+function v3SetProg(spec, frac) {
+  v3.prog = spec ? { ...spec, frac: frac || 0 } : null;
   const p = $('vProg');
-  if (txt == null) { p.hidden = true; return; }
-  p.hidden = false; $('vProgTxt').textContent = txt; $('vProgBar').style.width = `${Math.round((frac || 0) * 100)}%`;
+  if (!spec) { p.hidden = true; return; }
+  p.hidden = false; $('vProgTxt').textContent = v3Text(spec.t, spec.a); $('vProgBar').style.width = `${Math.round((frac || 0) * 100)}%`;
 }
-function v3SetMsg(txt, go) {
+function v3SetMsg(spec) {
+  v3.msg = spec;
   const m = $('vMsg');
-  if (txt == null) { m.hidden = true; return; }
-  m.hidden = false; $('vMsgTxt').textContent = txt;
-  $('vGo').hidden = !go; if (go) $('vGo').textContent = go;
+  if (!spec) { m.hidden = true; return; }
+  m.hidden = false; $('vMsgTxt').textContent = v3Text(spec.t, spec.a);
+  $('vGo').hidden = !spec.go; if (spec.go) $('vGo').textContent = v3Text(spec.go);
 }
 // the series index of the current series, its stack (header numbers of its first and last slice, read once)
 function seriesIndex(s) { return series.indexOf(s); }
@@ -744,6 +751,19 @@ async function stackOf(k, signal) {
     // the ends, and their neighbours: a series whose slices do not advance evenly is no stack (vol-logic stackInfo)
     try { st = stackInfo(await at(0), await at(n - 1), n, n >= 4 ? await at(1) : null, n >= 4 ? await at(n - 2) : null); }
     catch (e) { if (isAbort(e)) throw e; st = null; }
+    signal.throwIfAborted();
+    if (st && st.uneven) {
+      // the slices do not advance evenly: read every slice's position (index first, the pixels later)
+      const ipps = [];
+      for (let i = 0; i < n; i++) {
+        let h = null;
+        try { h = await at(i); } catch (e) { if (isAbort(e)) throw e; }
+        signal.throwIfAborted();
+        ipps.push(h && h.ipp);
+        if (i % 8 === 0) v3SetProg({ t: 'v3Positions', a: [i + 1, n] }, (i + 1) / n);
+      }
+      st = withPositions(st, ipps);
+    }
   }
   signal.throwIfAborted();
   v3.stacks.set(k, st);
@@ -753,29 +773,36 @@ function v3Free() {
   if (v3.job) { v3.job.abort(); v3.job = null; }
   if (v3.vs) volFree(v3.vs);
   v3.key = null; v3.grid = null; v3.buf = null; v3.plan = []; v3.placed = null; v3.set = []; v3.done = 0; v3.skipped = 0; v3.range = null; v3.rangeKey = null;
-  v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = '';
+  v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = ''; $('vAxes').replaceChildren();
 }
 // a new open: everything about the old scan goes
-function v3Reset() { v3Free(); v3.stacks = new Map(); v3.view = { ...DEFAULT_VIEW }; v3.confirmed = false; v3Show(); }
+function v3Reset() { v3Free(); v3.stacks = new Map(); v3.view = { ...DEFAULT_VIEW }; v3.agreedBytes = 0; v3.noStacks = false; v3Show(); }
+// why the 3D view cannot be had at all here (no WebGL 2, or a CD without a single stack), else null
+function v3Unavailable() { return v3.noGl ? 'v3NoWebgl' : v3.noStacks ? 'v3NoStackAny' : null; }
 function v3Show() {
-  const vis = v3.on && !!cur;
+  const na = v3Unavailable();
+  const vis = v3.on && !!cur && !na;
+  // the panel never takes the slice view's room for nothing: hidden when there is nothing it could show
   v3Panel().hidden = !vis;
-  $('b3d').classList.toggle('on', v3.on);
-  $('b3d').setAttribute('aria-pressed', String(v3.on));
+  $('b3d').classList.toggle('on', v3.on && !na);
+  $('b3d').classList.toggle('na', !!na);
+  $('b3d').setAttribute('aria-pressed', String(v3.on && !na));
+  $('b3d').title = na ? v3Text(na) : T.v3Title;
+  if (!vis) $('vAxes').replaceChildren();
   return vis;
 }
 // what the panel should hold now; start a build when that changed
 function v3Sync() {
-  if (!v3Show()) { if (v3.job) { v3.job.abort(); v3.job = null; } return; }
-  if (!v3.vs && !v3.glTried) {
+  if (v3.on && !v3.vs && !v3.glTried) {
     v3.glTried = true;
-    try { v3.vs = volCreate($('vcv'), v3GlLost); } catch (e) { v3.vs = null; v3SetMsg(T.v3Failed(e.message)); return; }
+    try { v3.vs = volCreate($('vcv'), v3GlLost); } catch { v3.vs = null; }
+    v3.noGl = !v3.vs;
   }
-  if (!v3.vs) { v3SetMsg(T.v3NoWebgl); return; }
+  if (!v3Show()) { if (v3.job) { v3.job.abort(); v3.job = null; } return; }
   const k = seriesIndex(cur);
-  // "All series" keeps its volume while the current series is in it (or is no stack, a topogram); a series of
-  // another scan builds that scan's volume
-  const keepAll = v3.src === 'all' && v3.key && v3.key.startsWith('all:') && (v3.set.includes(k) || (v3.stacks.has(k) && !v3.stacks.get(k)) || !v3.set.length);
+  // "All series" keeps its volume while the current series is in it (or is no stack, a topogram, beside a built
+  // volume); a stack outside it, of this scan or another, builds anew with it as the reference
+  const keepAll = v3.src === 'all' && v3.key && v3.key.startsWith('all:') && v3.set.length > 0 && (v3.set.includes(k) || (v3.stacks.has(k) && !v3.stacks.get(k)));
   const key = keepAll ? v3.key : `${v3.src}:${k}`;
   if (key === v3.key) { v3Draw(); return; }
   v3Free();
@@ -789,10 +816,18 @@ function v3Start(k, all) {
 async function v3Run(k, all, ac) {
   const signal = ac.signal;
   try {
-    v3SetMsg(null); v3SetProg(T.v3Preparing, 0);
+    v3SetMsg(null); v3SetProg({ t: 'v3Preparing' }, 0);
     const ref = await stackOf(k, signal);
     signal.throwIfAborted();
-    if (!ref) { v3SetProg(null); v3SetMsg(T.v3NoStack); return; }
+    if (!ref) {
+      // is there a stack anywhere on this CD? If not, the panel steps aside instead of asking for one
+      for (let j = 0; j < series.length; j++) await stackOf(j, signal);
+      signal.throwIfAborted();
+      v3SetProg(null);
+      if (series.every((_, j) => !v3.stacks.get(j))) { v3.noStacks = true; v3Show(); render(); return; }
+      v3SetMsg({ t: 'v3NoStack' });
+      return;
+    }
     v3.isCT = (ref.modality || series[k].modality) === 'CT';
     if (all) {
       for (let j = 0; j < series.length; j++) await stackOf(j, signal);
@@ -809,28 +844,30 @@ async function v3Run(k, all, ac) {
     v3.buf = volumeBuffers(v3.grid.dims);
     volAlloc(v3.vs, v3.grid.dims, v3.buf.vol);
     v3SetInfo();
-    if (source === 'remote' && !v3.confirmed) {
-      const bytes = v3.plan.reduce((a, e) => a + (series[v3.set[e.s]].instances[e.i].item.usize || 0), 0);
+    // over HTTP, ask before reading: again whenever a build would read more than the person agreed to before
+    const bytes = v3.plan.reduce((a, e) => a + (series[v3.set[e.s]].instances[e.i].item.usize || 0), 0);
+    v3.planBytes = bytes;
+    if (source === 'remote' && bytes > v3.agreedBytes * 1.1) {
       v3SetProg(null);
-      v3SetMsg(T.v3Remote(v3.plan.length, Math.max(1, Math.round(bytes / 1048576))), T.v3Build);
+      v3SetMsg({ t: 'v3Remote', a: [v3.plan.length, Math.max(1, Math.round(bytes / 1048576))], go: 'v3Build' });
       return;
     }
     await v3Fill(ac);
   } catch (e) {
     if (isAbort(e)) return;
-    v3SetProg(null); v3SetMsg(T.v3Failed(e.message));
+    v3SetProg(null); v3SetMsg({ t: 'v3Failed', a: [e.message] });
   } finally { if (v3.job === ac) v3.job = null; }
 }
 // place every planned slice not placed yet: two readers over one queue, coarse to fine
 async function v3Fill(ac) {
   const signal = ac.signal;
-  // the stored range: fixed on a CT, else the first slice's own window
-  const first = v3.plan.find((_, j) => !v3.placed[j]);
-  if (!first) { v3Finish(); return; }
+  // the stored range: fixed on a CT, else the window of the reference series' middle slice (an end slice can be
+  // all noise: its range would saturate every tissue)
+  if (!v3.plan.some((_, j) => !v3.placed[j])) { v3Finish(); return; }
   if (!v3.range || v3.rangeKey !== v3.key) {
     let r = storeRange(true);
     if (!v3.isCT) {
-      const fr = await v3Decode(first);
+      const fr = await v3Decode({ s: 0, i: Math.floor(series[v3.set[0]].instances.length / 2) });
       signal.throwIfAborted();
       r = storeRange(false, fr && fr.wc0, fr && fr.ww0);
       if (fr && fr.px) v3.otsuT = otsu(frameHistogram(fr.px, fr.slope, fr.icept, r));
@@ -846,7 +883,7 @@ async function v3Fill(ac) {
     dz0 = Infinity; dz1 = -Infinity; lastSync = performance.now();
     v3Draw();
   };
-  v3SetProg(T.v3Building(v3.done, total), v3.done / total);
+  v3SetProg({ t: 'v3Building', a: [v3.done, total] }, v3.done / total);
   async function reader() {
     for (;;) {
       const j = queue.shift();
@@ -856,9 +893,8 @@ async function v3Fill(ac) {
       signal.throwIfAborted();
       const st = v3.stacks.get(v3.set[e.s]);
       if (fr && fr.px && fr.samples === 1 && fr.cols === st.cols && fr.rows === st.rows) {
-        const own = fr.ds && dsNums(fr.ds.string('x00200032'), 3);
-        const pos = own || slicePos(st, e.i);
-        const slab = slabFor(v3.chosen[e.s].spacing, e.reach, v3.grid.voxel);
+        const pos = fr.ipp || slicePos(st, e.i);
+        const c = v3.chosen[e.s], slab = slabFor(c.spacings ? c.spacings[e.j] : c.spacing, e.reach, v3.grid.voxel);
         const z = placeSlice(v3.grid, v3.buf, st, pos, fr.px, fr.slope, fr.icept, v3.range, slab.half, v3.isCT ? CT_PAD : -Infinity, slab.final);
         if (z) { dz0 = Math.min(dz0, z[0]); dz1 = Math.max(dz1, z[1]); }
       } else {
@@ -866,7 +902,7 @@ async function v3Fill(ac) {
       }
       v3.placed[j] = 1;
       v3.done++;
-      v3SetProg(T.v3Building(v3.done, total), v3.done / total);
+      v3SetProg({ t: 'v3Building', a: [v3.done, total] }, v3.done / total);
       if (performance.now() - lastSync > 250) flush();
     }
   }
@@ -898,7 +934,7 @@ function v3SetInfo() {
   const d = v3.grid.dims, s = series[v3.ref];
   const head = v3.set.length > 1 ? T.v3Joined(v3.set.length) : `S${s.num ?? '?'} ${s.modality} ${(s.desc || '').slice(0, 28)}`;
   const ref = v3.stacks.get(v3.ref);
-  const notes = [v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : ''].filter(Boolean);
+  const notes = [v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : '', v3.key && v3.key.startsWith('all:') && v3.set.length === 1 ? T.v3OnlyOne : ''].filter(Boolean);
   $('vInfo').textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${v3.grid.voxel.toFixed(2)} mm${notes.map((x) => `\n${x}`).join('')}`;
 }
 function v3SetLooks() {
@@ -920,16 +956,16 @@ function v3SetLevelUi() {
   $('vLevelTxt').textContent = levelText(l.kind, v3.isCT, v3.level);
 }
 function v3GlLost(lost) {
-  if (lost) { v3SetMsg(T.v3Lost); return; }
+  if (lost) { v3.lostMsg = v3.msg; v3SetMsg({ t: 'v3Lost' }); return; }
   if (v3.grid && v3.buf) volAlloc(v3.vs, v3.grid.dims, v3.buf.vol);
-  v3SetMsg(null); v3Draw();
+  v3SetMsg(v3.lostMsg); v3.lostMsg = null;   // what the panel said before the reset (a stopped build, a clip...)
+  v3Draw();
 }
 // the current 2D slice as a plane in the volume (null when the current series is not a stack)
 function v3Plane() {
   const k = seriesIndex(cur), st = v3.stacks.get(k);
   if (!st || !v3.grid || !v3.set.includes(k)) return null;
-  const own = frame && frame.ds && dsNums(frame.ds.string('x00200032'), 3);
-  return slicePlane(v3.grid, own || slicePos(st, idx), st.N, v3.view);
+  return slicePlane(v3.grid, (frame && frame.ipp) || slicePos(st, idx), st.N, v3.view);
 }
 function v3Draw() {
   if (v3.raf) return;
@@ -1024,6 +1060,8 @@ async function v3Tap(cx, cy) {
   await show(pick.i);
 }
 $('b3d').onclick = () => {
+  const na = v3Unavailable();
+  if (na) { toast(v3Text(na)); return; }
   v3.on = !v3.on; localStorage.setItem('ce_3d', v3.on ? '1' : '0');
   if (!v3.on) v3Free();
   v3Sync(); render();
@@ -1051,18 +1089,19 @@ $('vSave').onclick = () => {
 $('vCancel').onclick = () => {
   if (!v3.job) return;
   v3.job.abort(); v3.job = null;
-  v3SetProg(null); v3SetMsg(T.v3Stopped(v3.done, v3.plan.length), T.v3Continue);
+  v3SetProg(null);
+  v3SetMsg(v3.plan.length ? { t: 'v3Stopped', a: [v3.done, v3.plan.length], go: 'v3Continue' } : { t: 'v3StoppedNone', go: 'v3Build' });
 };
 $('vGo').onclick = () => {
   if (!v3.grid || !v3.plan.length) { v3Free(); v3Sync(); return; }
-  v3.confirmed = true;
+  v3.agreedBytes = Math.max(v3.agreedBytes, v3.planBytes || 0);
   const ac = new AbortController(); v3.job = ac;
   v3SetMsg(null);
   void v3Resume(ac);
 };
 async function v3Resume(ac) {
   try { await v3Fill(ac); }
-  catch (e) { if (!isAbort(e)) { v3SetProg(null); v3SetMsg(T.v3Failed(e.message)); } }
+  catch (e) { if (!isAbort(e)) { v3SetProg(null); v3SetMsg({ t: 'v3Failed', a: [e.message] }); } }
   finally { if (v3.job === ac) v3.job = null; }
 }
 function v3Lang() {
@@ -1071,11 +1110,18 @@ function v3Lang() {
   $('vCut').textContent = T.v3Cut; $('vCut').title = T.v3CutTitle; $('vReset').textContent = T.v3Reset; $('vSave').textContent = T.v3Save;
   $('vCancel').textContent = T.v3Cancel; $('vHint').textContent = T.v3Hint;
   if (v3.looks.length) v3SetLooks();
+  v3SetMsg(v3.msg); if (v3.prog) v3SetProg(v3.prog, v3.prog.frac);
+  if (v3.grid) v3SetInfo();
+  v3Show();
 }
-new ResizeObserver(() => { v3Draw(); }).observe(v3Panel());
+new ResizeObserver(() => {
+  // a short panel (phone sideways, A+ zoom) keeps its picture: the controls go to one scrolling row, the hint goes
+  v3Panel().classList.toggle('tight', v3Panel().clientHeight < 330);
+  v3Draw();
+}).observe(v3Panel());
 // test hook (?test): the 3D state for the browser tests
 if (/[?&]test\b/.test(location.search)) /** @type {any} */ (window).__dicom3d = { v3, get cur() { return cur; }, get idx() { return idx; }, get frame() { return frame; }, series: () => series, plane: () => v3Plane() };
-new ResizeObserver(() => { if (frame) render(); }).observe(vp);
+new ResizeObserver(() => { if (frame && cur) render(); }).observe(vp);
 
 // ---- input wiring ----
 const presetSel = $('preset');

@@ -114,7 +114,7 @@ export function stackInfo(hFirst, hLast, n, hSecond = null, hPenult = null) {
   }
   const N = unit(cross(X, Y));
   const dc = hFirst.spacing && hFirst.spacing.c > 0 ? hFirst.spacing.c : 1, dr = hFirst.spacing && hFirst.spacing.r > 0 ? hFirst.spacing.r : 1;
-  let step = null, first = finite3(hFirst.ipp) ? hFirst.ipp.slice(0, 3) : null;
+  let step = null, first = finite3(hFirst.ipp) ? hFirst.ipp.slice(0, 3) : null, uneven = false;
   if (first && finite3(hLast.ipp)) {
     if (len(sub(hLast.ipp, first)) < 0.01)
       return null;   // every image at one position: a time series, not a stack
@@ -122,7 +122,7 @@ export function stackInfo(hFirst, hLast, n, hSecond = null, hPenult = null) {
     const along = dot(step, N);
     for (const [a, b] of [[first, hSecond && hSecond.ipp], [hPenult && hPenult.ipp, hLast.ipp]]) {
       if (n >= 4 && finite3(a) && finite3(b) && Math.abs(dot(sub(b, a), N) - along) > 0.25 * Math.abs(along) + 0.01)
-        return null;   // a neighbour step that is not the average step: not one even stack
+        uneven = true;   // a neighbour step that is not the average step: every slice's own position is needed
     }
     const l = len(step);
     // a stack moves along its normal; one that slides sideways or not at all is a scout set or a time series
@@ -136,12 +136,51 @@ export function stackInfo(hFirst, hLast, n, hSecond = null, hPenult = null) {
     first = [0, 0, 0];
   return {
     n, cols: hFirst.cols, rows: hFirst.rows, X, Y, N, dc, dr, first, step, dir: unit(step), gap: len(step),
-    frameUID: hFirst.frameUID || null, modality: hFirst.modality || '', oriented, positioned,
+    frameUID: hFirst.frameUID || null, modality: hFirst.modality || '', oriented, positioned, uneven: positioned && uneven,
+    pos: null, use: null, ends: [0, n - 1],
   };
 }
 
-// the estimated position of slice i (a slice's own ImagePositionPatient, when known, replaces it)
-export function slicePos(st, i) { return add(st.first, scale(st.step, i)); }
+// the position of slice i: its own, when the stack has every slice's (an uneven one), else first + i * step
+export function slicePos(st, i) { return st.pos && st.pos[i] ? st.pos[i] : add(st.first, scale(st.step, i)); }
+
+// an uneven stack with every slice's ImagePositionPatient (ipps[i], null where unreadable): the first image at each
+// position is used (two images per position - DWI b0 / b1000, dual echo - would mix two contrasts), the ends are
+// the lowest and highest along the normal, gap is the finest distance between used positions (the grid keeps the
+// thin part's detail) and maxGap the widest.
+// null when fewer than two positions are known.
+export function withPositions(st, ipps) {
+  const N = st.N, seen = [], use = new Uint8Array(st.n), pos = new Array(st.n).fill(null);
+  for (let i = 0; i < st.n; i++) {
+    const p = ipps[i];
+    if (!finite3(p))
+      continue;
+    pos[i] = p.slice(0, 3);
+    const z = dot(p, N);
+    if (seen.some((q) => Math.abs(q - z) < 0.01))
+      continue;
+    seen.push(z);
+    use[i] = 1;
+  }
+  if (seen.length < 2)
+    return null;
+  const zs = seen.slice().sort((a, b) => a - b), gaps = [];
+  for (let k = 1; k < zs.length; k++)
+    gaps.push(zs[k] - zs[k - 1]);
+  gaps.sort((a, b) => a - b);
+  const gap = Math.max(0.01, gaps[0]), maxGap = gaps.at(-1);
+  let iLo = -1, iHi = -1;
+  for (let i = 0; i < st.n; i++) {
+    if (!use[i])
+      continue;
+    if (iLo < 0 || dot(pos[i], N) < dot(pos[iLo], N))
+      iLo = i;
+    if (iHi < 0 || dot(pos[i], N) > dot(pos[iHi], N))
+      iHi = i;
+  }
+  return { ...st, pos, use, gap, maxGap, ends: [iLo, iHi], dir: N, step: scale(N, gap), first: pos[iLo] };
+}
+const endsOf = (st) => st.ends || [0, st.n - 1];
 
 // the stacks that join the reference in "all series": the same scan (frame of reference) and modality, with
 // position tags. A CT's Hounsfield units mean the same in every series, so any orientation joins (where two slices
@@ -155,7 +194,7 @@ export function mergeSet(stacks, ref, isCT) {
   if (!r.positioned)
     return out;
   const slab = (st) => {
-    const a = dot(st.first, r.N), b = dot(slicePos(st, st.n - 1), r.N), g = st.gap / 2;
+    const [e0, e1] = endsOf(st), a = dot(slicePos(st, e0), r.N), b = dot(slicePos(st, e1), r.N), g = st.gap / 2;
     return [Math.min(a, b) - g, Math.max(a, b) + g];
   };
   stacks.forEach((st, k) => {
@@ -191,7 +230,7 @@ export function planGrid(stacks, budget) {
   for (const st of stacks) {
     px = Math.min(px, st.dc, st.dr);
     gap = Math.min(gap, st.gap);
-    for (const i of [0, st.n - 1]) {
+    for (const i of endsOf(st)) {
       const p0 = slicePos(st, i);
       for (const [c, r] of [[-0.5, -0.5], [st.cols - 0.5, -0.5], [-0.5, st.rows - 0.5], [st.cols - 0.5, st.rows - 0.5]]) {
         const p = add(add(p0, scale(st.X, c * st.dc)), scale(st.Y, r * st.dr));
@@ -224,6 +263,24 @@ export function planGrid(stacks, budget) {
 export function chooseSlices(grid, st) {
   const d = st.dir, gx = dot(d, grid.X) * grid.vox[0], gy = dot(d, grid.Y) * grid.vox[1], gz = dot(d, grid.N) * grid.vox[2];
   const along = Math.hypot(gx, gy, gz);
+  if (st.pos) {
+    // by position: the used slices low to high, one per voxel along the normal, each with its own spacing (the
+    // larger distance to its chosen neighbours, so no ground between two of them is left to nobody)
+    const idx = [];
+    for (let i = 0; i < st.n; i++) {
+      if (st.use[i])
+        idx.push(i);
+    }
+    idx.sort((a, b) => dot(st.pos[a], st.N) - dot(st.pos[b], st.N));
+    const list = [];
+    for (const i of idx) {
+      if (!list.length || dot(st.pos[i], st.N) - dot(st.pos[list.at(-1)], st.N) >= along * 0.9 || i === idx.at(-1))
+        list.push(i);
+    }
+    const z = (i) => dot(st.pos[i], st.N);
+    const spacings = list.map((i, k) => Math.max(k ? z(i) - z(list[k - 1]) : 0, k < list.length - 1 ? z(list[k + 1]) - z(i) : 0) || st.gap);
+    return { list, spacing: Math.max(...spacings), spacings };
+  }
   const k = Math.max(1, Math.round(along / st.gap));   // spacing/2 slabs still cover every voxel between them
   const out = [];
   for (let i = 0; i < st.n; i += k)
@@ -250,7 +307,7 @@ export function buildPlan(lists) {
       for (let j = 0; j < list.length; j += k) {
         if (!seen[j]) {
           seen[j] = 1;
-          passes[p].push({ s, i: list[j], reach: k });
+          passes[p].push({ s, j, i: list[j], reach: k });
         }
       }
     }
@@ -314,7 +371,7 @@ export function placeSlice(grid, buf, st, pos, px, slope, icept, range, halfSlab
   const kc = Math.max(1, Math.min(4, Math.round(inPlane / st.dc))), kr = Math.max(1, Math.min(4, Math.round(inPlane / st.dr)));
   const scaleQ = 255 / (range.hi - range.lo), qUnit = grid.voxel / 8;
   // never past the stack's own ends: a stand-in slab must not paint ground no slice of this series covers
-  const n0 = dot(st.first, n), n1 = dot(slicePos(st, st.n - 1), n), g2 = st.gap / 2;
+  const [e0, e1] = endsOf(st), n0 = dot(slicePos(st, e0), n), n1 = dot(slicePos(st, e1), n), g2 = (st.maxGap || st.gap) / 2;
   const nLo = Math.min(n0, n1) - g2, nHi = Math.max(n0, n1) + g2, posN = dot(pos, n);
   const vox = [grid.vox[0], grid.vox[1], grid.vox[2]], axes = [grid.X, grid.Y, grid.N];
   const { vol, qual } = buf, cols = st.cols, rows = st.rows;
@@ -557,7 +614,21 @@ export function pickPoint(vol, dims, A, sx, sy, opt) {
 // first other stack that holds it, else the current stack clamped. stacks[k] may be null (not a stack).
 export function slicePick(stacks, current, P) {
   // along the slice normal, not the step: a gantry-tilted stack steps sideways too
-  const kOf = (st) => dot(sub(P, st.first), st.N) / dot(st.step, st.N);
+  const kOf = (st) => {
+    if (!st.pos)
+      return dot(sub(P, st.first), st.N) / dot(st.step, st.N);
+    let best = -1, bd = Infinity;   // an uneven stack: the used slice nearest along the normal
+    for (let i = 0; i < st.n; i++) {
+      if (!st.use[i])
+        continue;
+      const dd = Math.abs(dot(sub(P, st.pos[i]), st.N));
+      if (dd < bd) {
+        bd = dd;
+        best = i;
+      }
+    }
+    return bd <= (st.maxGap || st.gap) ? best : (dot(sub(P, st.first), st.N) < 0 ? -1 : st.n);
+  };
   const inside = (st) => {
     const k = kOf(st);
     if (k < -0.5 || k > st.n - 0.5)
@@ -586,11 +657,11 @@ export function slicePick(stacks, current, P) {
   return { s: current, i: Math.max(0, Math.min(cur.n - 1, Math.round(k))) };
 }
 
-// the orientation letters around the 3D view: where each patient direction points on screen (x right, y up, unit
+// the orientation letters around the 3D view (H / F for head / feet, as the slice view's edge letters): where each patient direction points on screen (x right, y up, unit
 // circle), and whether it points mostly out of the screen (then it is not drawn: it would sit on the centre)
 export function axisLabels(view) {
   const R = viewRotation(view.yaw, view.pitch);
-  const dirs = [{ t: 'L', v: [1, 0, 0] }, { t: 'R', v: [-1, 0, 0] }, { t: 'P', v: [0, 1, 0] }, { t: 'A', v: [0, -1, 0] }, { t: 'S', v: [0, 0, 1] }, { t: 'I', v: [0, 0, -1] }];
+  const dirs = [{ t: 'L', v: [1, 0, 0] }, { t: 'R', v: [-1, 0, 0] }, { t: 'P', v: [0, 1, 0] }, { t: 'A', v: [0, -1, 0] }, { t: 'H', v: [0, 0, 1] }, { t: 'F', v: [0, 0, -1] }];
   return dirs.map(({ t, v }) => {
     const x = dot(R[0], v), y = dot(R[1], v), z = dot(R[2], v);
     const l = Math.hypot(x, y);

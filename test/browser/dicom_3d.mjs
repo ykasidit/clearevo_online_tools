@@ -100,7 +100,7 @@ const lr = await evalJs(`(() => { const gl = ${H}.v3.vs.gl, w = gl.drawingBuffer
   return { left: w / 2 - best.l, right: best.r - w / 2 }; })()`);
 check('facing the patient, the marker on their LEFT shows on the screen\'s RIGHT', lr.right > lr.left + 8, JSON.stringify(lr));
 const letters = await evalJs(`(() => { const r = document.getElementById('vol3d').getBoundingClientRect(); const o = {}; for (const s of document.querySelectorAll('#vAxes span')) { const b = s.getBoundingClientRect(); o[s.textContent] = [b.left + b.width / 2 - r.left - r.width / 2, b.top - r.top]; } return o; })()`);
-check('orientation letters: L right, R left, S above I; A / P hidden when facing', letters.L && letters.R && letters.L[0] > 0 && letters.R[0] < 0 && letters.S[1] < letters.I[1] && !letters.A && !letters.P, JSON.stringify(letters));
+check('orientation letters: L right, R left, H above F; A / P hidden when facing', letters.L && letters.R && letters.L[0] > 0 && letters.R[0] < 0 && letters.H[1] < letters.F[1] && !letters.A && !letters.P, JSON.stringify(letters));
 
 // tap-to-slice: the upper part of the ball is a higher axial slice than the lower part
 const vcv = await evalJs(`(() => { const r = document.getElementById('vcv').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()`);
@@ -160,7 +160,7 @@ check('a series switch mid-build ends with the new series built', await until(`$
 // a series that is no stack (one image): said, no volume
 await drop(['us_clip.dcm']);
 await until(`${H}.series().length === 1`);
-check('a clip is no stack: the panel says so', await until(`!document.getElementById('vMsg').hidden && /stack/.test(document.getElementById('vMsgTxt').textContent)`, 10000));
+check('a CD of clips only: the panel steps aside (the slice view keeps its room) and the 3D button says why', await until(`document.getElementById('vol3d').hidden && document.getElementById('b3d').classList.contains('na') && /stack/.test(document.getElementById('b3d').title)`, 15000));
 
 // ---- phone: the panel goes below the slice view ----
 await load(500, 900, true);
@@ -169,8 +169,8 @@ await until(`${H}.series().length === 1`);
 check('phone: builds too', await until(built, 60000));
 const pl = await evalJs(`(() => { const a = document.getElementById('vol3d').getBoundingClientRect(), b = document.getElementById('viewport').getBoundingClientRect(); return { a: [a.top, a.height, a.width], b: [b.bottom, b.height], doc: document.documentElement.scrollWidth }; })()`);
 check('phone: 3D below the slice view, full width, both at least 180 px tall, no sideways scroll', pl.a[0] >= pl.b[0] - 1 && pl.a[2] >= 490 && pl.a[1] >= 180 && pl.b[1] >= 180 && pl.doc <= 500, JSON.stringify(pl));
-const ctl = await evalJs(`(() => { const r = document.getElementById('vCtl').getBoundingClientRect(); return [...document.querySelectorAll('#vCtl > *')].every((e) => { const b = e.getBoundingClientRect(); return b.right <= r.right + 1 && b.left >= r.left - 1; }); })()`);
-check('phone: every 3D control fits the width', ctl);
+const ctl = await evalJs(`(() => { const c = document.getElementById('vCtl'), r = c.getBoundingClientRect(); const fits = [...c.querySelectorAll(':scope > *')].every((e) => { const b = e.getBoundingClientRect(); return b.right <= r.right + 1 && b.left >= r.left - 1; }); return { fits, scrolls: getComputedStyle(c).overflowX === 'auto' && c.scrollWidth > c.clientWidth, page: document.documentElement.scrollWidth }; })()`);
+check('phone: the 3D controls fit the width, or (a short panel) scroll in their own row - never the page', (ctl.fits || ctl.scrolls) && ctl.page <= 500, JSON.stringify(ctl));
 
 check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 console.log(`${results.filter((r) => r.ok).length}/${results.length} passed`);

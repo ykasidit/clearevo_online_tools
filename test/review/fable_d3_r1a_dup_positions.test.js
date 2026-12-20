@@ -27,7 +27,7 @@
 // nearest to it (here: within one real slice spacing, 5 mm, of the layer's centre) - never "no data" inside the scan.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stackInfo } from '../../public/dicom/vol-logic.js';
+import { stackInfo, withPositions } from '../../public/dicom/vol-logic.js';
 import { buildVolume, head } from './fable_d3_r1a_lib.mjs';
 
 const POSITIONS = 20, GAP = 5;
@@ -41,7 +41,10 @@ const byteOf = (v) => Math.round((v - RANGE.lo) * (255 / (RANGE.hi - RANGE.lo)))
 test('20 positions x 2 images: no layer of the finished volume is empty or holds a slice more than one spacing away', () => {
   const h = (i) => head({ modality: 'MR', thickness: 5, ipp: [0, 0, zOf(i)] });
   // the page reads the ends and their neighbours (round-1 fix: stackInfo takes the second and second-to-last header)
-  const st = stackInfo(h(0), h(39), 40, h(1), h(38));
+  let st = stackInfo(h(0), h(39), 40, h(1), h(38));
+  // an uneven stack: the page reads every slice's position first (round-1 fix: withPositions)
+  if (st && st.uneven)
+    st = withPositions(st, Array.from({ length: 40 }, (_, i) => [0, 0, zOf(i)]));
   if (st === null)
     return;   // refusing the series as a stack is a correct answer too
   const v = buildVolume([st], { isCT: false, range: RANGE, slope: 1, icept: 0, pos: (s, i) => [0, 0, zOf(i)], px: (s, i) => slice(i) });

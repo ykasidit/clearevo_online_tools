@@ -31,7 +31,7 @@ export function buildVolume(stacks, opt) {
   const range = opt.range || storeRange(isCT, 128, 256);
   for (const e of plan) {
     const st = stacks[e.s];
-    const slab = slabFor(chosen[e.s].spacing, e.reach, grid.voxel);
+    const c = chosen[e.s], slab = slabFor(c.spacings ? c.spacings[e.j] : c.spacing, e.reach, grid.voxel);
     placeSlice(grid, buf, st, opt.pos(e.s, e.i), opt.px(e.s, e.i), opt.slope ?? 1, opt.icept ?? -1024, range, slab.half, isCT ? CT_PAD : -Infinity, slab.final);
   }
   if (!opt.unfinished)
