@@ -30,6 +30,10 @@ mod pvt_fix;
 mod gsv_signals;
 pub mod view;
 pub mod pmtiles;
+#[cfg(feature = "share")]
+pub mod share;
+#[cfg(all(test, feature = "share"))]
+mod share_tests;
 #[cfg(any(test, feature = "vectors"))]
 pub mod view_replay;
 

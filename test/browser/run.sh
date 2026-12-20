@@ -15,6 +15,7 @@
 #   batray_push.mjs  - the "reader stopped" push: sign-up while sharing (stubbed push service), the real service worker shows it, a stop forgets it
 #   batray_histoff.mjs - no location ever (header, zero calls, nothing sent) and the greyed History card when nothing can be kept
 #   batray_tabs.mjs - one store per tab: two tabs store at once, a reopened reader adopts its closed store, Browse lists and deletes every tab's
+#   btgnss_viewer.mjs - the Bluetooth GNSS live viewer over its own fake relay and Chrome: several phones, retained ages, wrong key
 #   clinician.mjs - 24-scenario DICOM viewer suite (measure landing under
 #                   zoom/pan/rotate/flip/hi-DPI, wheel/keys/slider, cine,
 #                   multi-frame US, tags, capture-with-overlay)
@@ -66,6 +67,7 @@ fresh_chrome; node batray_resume.mjs || rc=1
 node batray_push.mjs || rc=1
 node batray_tone.mjs || rc=1
 node batray_histoff.mjs || rc=1
+node btgnss_viewer.mjs || rc=1             # its own server and Chrome (port 9471)
 fresh_chrome; node batray_tabs.mjs || rc=1
 fresh_chrome; node batray_log.mjs || rc=1      # last: it throws deliberate errors that Chrome replays to the next Runtime.enable
 node probe.mjs
