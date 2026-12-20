@@ -89,7 +89,10 @@ body.simple .adv{display:none!important}
 #vol3d.tight #vProg,#vol3d.tight #vMsg{top:calc(var(--ctlh,0px) + (100% - var(--ctlh,0px)) / 2);max-height:calc(100% - var(--ctlh,0px) - 8px);width:min(320px,94%);padding:7px 9px;gap:6px;font-size:12px}
 #vol3d.tight #vProgTxt,#vol3d.tight #vMsgTxt{flex:0 1 auto;min-height:0;overflow-y:auto}
 #vol3d.tight #vCancel,#vol3d.tight #vGo{flex:0 0 auto}
-#vol3d.short #vInfo{display:none}
+#vol3d.short #vInfo:not(.hasnote){display:none}
+#vol3d.short #vInfo .ih{display:none}
+#vol3d.tight #vLevelLbl{flex:0 0 auto}
+#main.side.narrow #serieslist{min-height:64px}
 #vol3d.tight #vWhere{top:auto;bottom:8px;left:8px;right:auto}
 #vol3d.tight.talk #vInfo{display:none}
 #vol3d.tight #vPad{grid-template-columns:repeat(3,30px);gap:3px}

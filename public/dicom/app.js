@@ -811,7 +811,7 @@ function v3Free() {
   volumeFree(v3.buf);
   v3.sliceKey = null;
   v3.key = null; v3.grid = null; v3.buf = null; v3.plan = []; v3.placed = null; v3.set = []; v3.done = 0; v3.skipped = 0; v3.range = null; v3.rangeKey = null;
-  v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = ''; $('vAxes').replaceChildren();
+  v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = ''; $('vInfo').classList.remove('hasnote'); $('vAxes').replaceChildren();
 }
 // a new open: everything about the old scan goes
 function v3Reset() { v3Free(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
@@ -987,12 +987,17 @@ function v3Finish() {
   v3Draw();
 }
 function v3SetInfo() {
-  if (!v3.grid) { $('vInfo').textContent = ''; return; }
+  if (!v3.grid) { $('vInfo').textContent = ''; $('vInfo').classList.remove('hasnote'); return; }
   const d = v3.grid.dims, s = series[v3.ref];
   const head = v3.set.length > 1 ? T.v3Joined(v3.set.length) : `S${s.num ?? '?'} ${s.modality} ${(s.desc || '').slice(0, 28)}`;
   const ref = v3.stacks.get(v3.ref);
   const notes = [v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : '', v3.key && v3.key.startsWith('all:') && v3.set.length === 1 ? T.v3OnlyOne : ''].filter(Boolean);
-  $('vInfo').textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${v3.grid.voxel.toFixed(2)} mm${notes.map((x) => `\n${x}`).join('')}`;
+  // the series lines step aside in a panel too short for them and the move pad; the notes (what the picture lacks) stay
+  const ih = document.createElement('span'); ih.className = 'ih';
+  ih.textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${v3.grid.voxel.toFixed(2)} mm${notes.length ? '\n' : ''}`;
+  const nt = document.createElement('span'); nt.textContent = notes.join('\n');
+  $('vInfo').replaceChildren(ih, nt);
+  $('vInfo').classList.toggle('hasnote', notes.length > 0);
 }
 function v3SetLooks() {
   const prev = v3.looks[v3.look] && v3.looks[v3.look].key;
