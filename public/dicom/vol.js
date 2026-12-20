@@ -47,14 +47,6 @@ const vec3 CYAN = vec3(0.165, 0.663, 0.878);
 
 float vol(vec3 p) { return texture(uVol, p).r; }
 
-// the voxel at p holds no slice (0), or p is outside the box: the ray met the edge of the data, not a surface
-bool noData(vec3 p) {
-  ivec3 n = textureSize(uVol, 0);
-  ivec3 q = ivec3(floor(p * vec3(n)));
-  if (any(lessThan(q, ivec3(0))) || any(greaterThanEqual(q, n))) return true;
-  return texelFetch(uVol, q, 0).r == 0.0;
-}
-
 vec2 boxHit(vec3 o, vec3 d) {
   vec3 dd = d + vec3(1e-9) * vec3(equal(d, vec3(0.0)));
   vec3 a = (vec3(0.0) - o) / dd, b = (vec3(1.0) - o) / dd;
@@ -63,9 +55,11 @@ vec2 boxHit(vec3 o, vec3 d) {
 }
 
 vec3 shade(vec3 p, float tRel) {
-  vec3 g = vec3(vol(p + vec3(uTexel.x, 0, 0)) - vol(p - vec3(uTexel.x, 0, 0)),
-                vol(p + vec3(0, uTexel.y, 0)) - vol(p - vec3(0, uTexel.y, 0)),
-                vol(p + vec3(0, 0, uTexel.z)) - vol(p - vec3(0, 0, uTexel.z))) / (2.0 * uTexel);
+  // a two-voxel central difference: smooth enough that a stack's one-voxel stair does not stripe the shading
+  vec3 e = 2.0 * uTexel;
+  vec3 g = vec3(vol(p + vec3(e.x, 0, 0)) - vol(p - vec3(e.x, 0, 0)),
+                vol(p + vec3(0, e.y, 0)) - vol(p - vec3(0, e.y, 0)),
+                vol(p + vec3(0, 0, e.z)) - vol(p - vec3(0, 0, e.z))) / (2.0 * e);
   vec3 n = transpose(mat3(uA)) * g;
   float ln = length(n);
   n = ln > 1e-6 ? -n / ln : vec3(0.0, 0.0, 1.0);
@@ -111,18 +105,9 @@ void main() {
       tHit = t0;
     } else if (uKind == 0) {
       float t = t0;
-      float lastEmpty = t0 - uStep;   // where the ray last crossed a voxel no slice reached (the box outside counts)
       for (int i = 0; i < 2048; i++) {
         if (t > t1) break;
         float v = vol(o + d * t);
-        if (noData(o + d * t)) lastEmpty = t;
-        if (v >= uLevel && t - lastEmpty < 4.0 * uStep) {
-          // straight out of "no data" into tissue: the edge of a sheared or partial stack - show the image there
-          float gray = clamp((v - uWin.x) / max(1e-4, uWin.y - uWin.x), 0.0, 1.0);
-          col = vec3(gray) * 0.85;
-          tHit = t;
-          break;
-        }
         if (v >= uLevel) {
           float a = max(t0, t - uStep), b = t;
           for (int k = 0; k < 6; k++) { float m = 0.5 * (a + b); if (vol(o + d * m) >= uLevel) b = m; else a = m; }

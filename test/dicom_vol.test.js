@@ -375,6 +375,23 @@ test('slabFor / finishVolume: what only a stand-in reached goes back to no data;
   assert.equal(at(7), 0, 'the stand-in reach goes');
 });
 
+test('placeSlice: a tie in quantised distance never hands a covered voxel to a slice outside its slab (no empty layers)', () => {
+  // 0.3 mm slices on 0.42 mm layers (the demo's coronal series on a 512-layer grid): every layer centre lies within
+  // 0.15 mm of some slice, so after finishVolume no layer may be empty
+  const n = 100, st = stackInfo({ cols: 8, rows: 8, spacing: { r: 1, c: 1 }, iop: [1, 0, 0, 0, 1, 0], ipp: [0, 0, 0], modality: 'CT' }, { cols: 8, rows: 8, iop: [1, 0, 0, 0, 1, 0], ipp: [0, 0, 0.3 * (n - 1)] }, n);
+  const g = planGrid([st], { maxXY: 8, maxZ: Math.round((0.3 * n) / 0.42) });
+  assert.ok(g.vox[2] > 0.4 && g.vox[2] < 0.44, `layer ${g.vox[2]}`);
+  const c = chooseSlices(g, st), buf = volumeBuffers(g.dims), px = new Uint8Array(64).fill(100);
+  for (const e of buildPlan([c.list])) {
+    const sl = slabFor(c.spacing, e.reach, g.voxel);
+    placeSlice(g, buf, st, slicePos(st, e.i), px, 1, 0, R255, sl.half, -Infinity, sl.final);
+  }
+  finishVolume(buf);
+  const empty = [];
+  for (let z = 0; z < g.dims.nz; z++) if (!buf.vol[(z * g.dims.ny + 4) * g.dims.nx + 4]) empty.push(z);
+  assert.deepEqual(empty, [], `empty layers ${empty.slice(0, 8).join(',')}`);
+});
+
 test('isTap: short and still only', () => {
   assert.ok(isTap(120, 2)); assert.ok(!isTap(800, 2)); assert.ok(!isTap(120, 30));
 });

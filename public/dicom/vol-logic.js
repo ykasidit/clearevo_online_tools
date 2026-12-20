@@ -416,7 +416,10 @@ export function placeSlice(grid, buf, st, pos, px, slope, icept, range, halfSlab
         // quality: distance in 1/8 voxel (low 7 bits, nearer wins), and bit 7 = within this slice's own final slab
         const qv = Math.min(126, Math.round(dist / qUnit)) | (dist <= finalHalf ? 128 : 0);
         const idx = baseIdx + d * strides[dAx];
-        if ((qv & 127) <= (qual[idx] & 127)) {
+        const old = qual[idx];
+        // nearer wins; at the same (quantised) distance a voxel inside its writer's own slab is never handed to a
+        // slice it lies outside of (else finishVolume would clear whole layers where two slices tie)
+        if ((qv & 127) < (old & 127) || ((qv & 127) === (old & 127) && ((qv & 128) || !(old & 128)))) {
           qual[idx] = qv;
           vol[idx] = byte;
           const z = dAx === 2 ? d : v;   // the grid's third axis is either the depth or v (u is never axis 2)

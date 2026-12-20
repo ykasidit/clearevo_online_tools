@@ -15,7 +15,7 @@ PROFILE=$(mktemp -d)
 CHROME_PID=$!
 python3 test/browser/serve.py 8440 public >/dev/null 2>&1 &
 SRV_PID=$!
-trap 'kill $CHROME_PID $SRV_PID 2>/dev/null; wait $CHROME_PID 2>/dev/null; rm -rf "$PROFILE"' EXIT
+trap 'kill $CHROME_PID $SRV_PID 2>/dev/null || true; wait $CHROME_PID 2>/dev/null || true; rm -rf "$PROFILE"' EXIT
 sleep 3
 rc=0
 for t in test/review/fable_d3_r1a_*.mjs; do
@@ -23,7 +23,6 @@ for t in test/review/fable_d3_r1a_*.mjs; do
   echo "== $t"
   CDP=9440 PORT=8440 node "$t" || rc=1
 done
-kill $CHROME_PID $SRV_PID 2>/dev/null || true
 # round 1 reviewer B brings its own Chrome and Range server (9460 / 8460)
 PY=${PYTHON:-python3} test/review/fable_d3_r1b_run.sh || rc=1
 exit $rc
