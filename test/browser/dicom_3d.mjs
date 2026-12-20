@@ -147,6 +147,26 @@ await send('Input.dispatchKeyEvent', { type: 'keyDown', key: '+', text: '+' });
 await send('Input.dispatchKeyEvent', { type: 'keyDown', key: '0', text: '0' });
 await sleep(200);
 check('Reset and the 0 key bring the eye back to the start', Math.abs(dR - d0) < 1e-6 && Math.abs((await camDist()) - d0) < 1e-6, `${dR.toFixed(3)} / ${(await camDist()).toFixed(3)}`);
+// Fly down: from just above the head straight down through it; a second tap stops; it ends below the scan
+const top = `(() => { const m = ${H}.v3.grid.m, z = []; for (let c = 0; c < 8; c++) { const t = [c & 1, (c >> 1) & 1, (c >> 2) & 1];
+  z.push(m[2] * t[0] + m[6] * t[1] + m[10] * t[2] + m[14]); } return [Math.min(...z), Math.max(...z)]; })()`;   // m: column-major 4x4
+const [zLo, zHi] = await evalJs(top);
+await evalJs(`document.getElementById('vFly').click()`);
+await sleep(150);
+const f0 = await evalJs(`({ z: ${H}.v3.cam.pos[2], pitch: ${H}.v3.cam.pitch, on: document.getElementById('vFly').getAttribute('aria-pressed'), txt: document.getElementById('vFly').textContent })`);
+check('Fly down starts just above the top of the scan looking straight down, the button pressed', f0.z > zHi && Math.abs(f0.pitch - Math.PI / 2) < 1e-9 && f0.on === 'true' && /stop/i.test(f0.txt), JSON.stringify({ ...f0, zHi }));
+await sleep(1200);
+const f1 = await evalJs(`${H}.v3.cam.pos[2]`);
+check('...and flies down by itself', f1 < f0.z - 1, `${f0.z.toFixed(1)} -> ${f1.toFixed(1)} mm`);
+await evalJs(`document.getElementById('vFly').click()`);
+const f2 = await evalJs(`${H}.v3.cam.pos[2]`);
+await sleep(500);
+check('a second tap stops it where it is', Math.abs((await evalJs(`${H}.v3.cam.pos[2]`)) - f2) < 1e-9 && (await evalJs(`document.getElementById('vFly').getAttribute('aria-pressed')`)) === 'false');
+await evalJs(`(() => { ${H}.v3.flyTest = 12; document.getElementById('vFly').click(); return 1; })()`);
+const ended = await until(`!${H}.v3.fly`, 20000);
+check('the flight ends below the scan and the button comes back', ended && (await evalJs(`${H}.v3.cam.pos[2]`)) < zLo && (await evalJs(`document.getElementById('vFly').textContent`)) === 'Fly down', String(await evalJs(`${H}.v3.cam.pos[2]`)));
+await evalJs(`(() => { ${H}.v3.flyTest = 0; document.getElementById('vReset').click(); return 1; })()`);
+await sleep(200);
 const cv0 = cvR;
 // a tap while swimming still goes to the slice under the finger
 const idxBefore = await evalJs(`${H}.idx`);

@@ -167,6 +167,9 @@ export function camMatrix(grid, cam) { return f64(call('camMatrix', grid, cam));
 export function camMove(grid, cam, right, up, fwd) { return call('camMove', grid, cam, right, up, fwd); }
 export function camTurn(cam, dyaw, dpitch) { return call('camTurn', cam, dyaw, dpitch); }
 export function camInside(grid, cam) { return call('camInside', grid, cam); }
+// the fly-through: its start (above the top of the scan, looking straight down) and its end (the eye below the scan)
+export function camTop(grid) { return call('camTop', grid); }
+export function camBelow(grid, cam) { return call('camBelow', grid, cam); }
 // the see-through look: { look, levels (0..1), alphas }, and a layer's opacity for the slider
 export function seeThrough(isCT, otsuT) { return call('seeThrough', !!isCT, otsuT); }
 export function glassAlpha(alpha, level) { return call('glassAlpha', alpha, level); }

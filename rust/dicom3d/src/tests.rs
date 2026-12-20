@@ -404,7 +404,7 @@ fn the_swimming_eye_sees_all_from_outside_and_passes_through_what_it_is_in() {
     let t = cam_turn(c2, 0.3, 9.0);
     assert_eq!(t.target, c2.target);
     assert!((len(sub(t.pos, t.target)) - c2.dist).abs() < 1e-9);
-    assert_eq!(t.pitch, 1.5);
+    assert_eq!(t.pitch, CAM_PITCH_MAX);   // straight down from above at most
     // swimming on past the point ahead moves it along: the eye goes straight on, as far as asked
     let s1 = cam_move(&g, c2, 0.0, 0.0, 0.5);
     let r = view_rotation(c2.yaw, c2.pitch);
@@ -666,4 +666,42 @@ fn the_volume_is_one_kind_and_a_lost_file_stays_a_gap() {
     let ipps: Vec<Option<V3>> = zs.iter().map(|&z| Some([0.0, 0.0, z])).collect();
     let st = with_positions(&even(zs.len()), &ipps).unwrap();
     assert_eq!(st.used.as_ref().unwrap(), &vec![1, 1, 1, 1, 1]);
+}
+
+#[test]
+fn the_fly_through_starts_above_the_head_looking_down_and_ends_below() {
+    let (_, g, _) = ball();
+    let c = cam_top(&g);
+    let r = view_rotation(c.yaw, c.pitch);
+    // the eye above the top of the scan (z 0..31 mm, LPS z = up), looking straight down, the face up the picture
+    assert!(c.pos[2] > 31.0 && c.pos[2] < 31.0 + g.radius, "{:?}", c.pos);
+    assert!(r[2][2] > 0.999, "the view's back is up: {:?}", r[2]);
+    assert!(
+        r[1][1] < -0.999,
+        "anterior (LPS -y) up the picture: {:?}",
+        r[1]
+    );
+    assert!(
+        r[0][0] < -0.999,
+        "the patient's left on the left: {:?}",
+        r[0]
+    );
+    assert!(!cam_below(&g, c));
+    // flying forward goes down through the scan, then below it
+    let mut k = c;
+    let mut steps = 0;
+    while !cam_below(&g, k) && steps < 1000 {
+        let before = k.pos[2];
+        k = cam_move(&g, k, 0.0, 0.0, 0.05);
+        assert!(k.pos[2] < before, "each step goes down");
+        steps += 1;
+    }
+    assert!(
+        cam_below(&g, k) && steps < 1000,
+        "{steps} steps, eye at {:?}",
+        k.pos
+    );
+    // a drag can look straight down too (no jump at the first touch), and no further
+    assert_eq!(cam_turn(c, 0.0, 0.0).pitch, CAM_PITCH_MAX);
+    assert_eq!(cam_turn(c, 0.0, 0.3).pitch, CAM_PITCH_MAX);
 }

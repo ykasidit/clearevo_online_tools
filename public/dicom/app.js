@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
+import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree, volSlice } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -716,7 +716,7 @@ const v3 = {
   // slice's own image inside it, each with its opacity (a tick = 0 % or back to where it was)
   cam: null, glass: null, op3: 1, opS: 1, op3Last: 1, opSLast: 1, sliceKey: null,
   done: 0, skipped: 0, missing: 0, ref: null, otsuT: 64, agreed: new Set(), planBytes: 0, testDelay: 0, range: null, rangeKey: null,
-  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null,
+  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0,
 };
 function v3Panel() { return $('vol3d'); }
 // the panel's progress and message boxes hold a spec ({ t: string key, a: its arguments, go: the button's key }),
@@ -806,6 +806,7 @@ async function stackOf(k, signal) {
   return st;
 }
 function v3Free() {
+  v3FlyStop();
   if (v3.job) { v3.job.abort(); v3.job = null; }
   if (v3.vs) volFree(v3.vs);
   volumeFree(v3.buf);
@@ -998,6 +999,7 @@ function v3SetInfo() {
   const nt = document.createElement('span'); nt.textContent = notes.join('\n');
   $('vInfo').replaceChildren(ih, nt);
   $('vInfo').classList.toggle('hasnote', notes.length > 0);
+  v3HintPlace();
 }
 function v3SetLooks() {
   const prev = v3.looks[v3.look] && v3.looks[v3.look].key;
@@ -1108,10 +1110,12 @@ let v3pinch = 0, v3down = null, v3lastTap = 0, v3mid = null;
 // the swimming eye moves along its own axes, in the scan's radius
 function v3Swim(right, up, fwd) {
   if (!v3.grid || !v3.cam) return;
+  if (!v3.fly) $('vHint').hidden = true;   // used: the hint has done its job (a flight hid it at its start)
   v3.cam = camMove(v3.grid, v3.cam, right, up, fwd);
   v3Draw();
 }
 function v3Home() {
+  v3FlyStop();
   if (!v3.grid) return;
   v3.cam = camDefault(v3.grid, DEFAULT_VIEW);
   v3Draw();
@@ -1204,6 +1208,43 @@ async function v3HoldRun(dir, signal) {
   }
 }
 function v3HoldStop() { if (v3hold) { v3hold.abort(); v3hold = null; } }
+// the fly-through: from just above the head straight down through it, at a steady pace (the scan's radius a second
+// times V3_FLY); the pad, keys, drag and fingers still steer. One loop per flight (v3.fly, its AbortController); it ends
+// below the scan, where the eye can go no further, or on a second tap, Reset or a new volume.
+const V3_FLY = 0.14;
+function v3FlyStop() {
+  if (v3.fly) { v3.fly.abort(); v3.fly = null; }
+  v3FlyButton();
+}
+function v3FlyButton() {
+  const on = !!v3.fly;
+  $('vFly').classList.toggle('on', on); $('vFly').setAttribute('aria-pressed', String(on));
+  $('vFly').textContent = on ? T.v3FlyStop : T.v3Fly; $('vFly').title = T.v3FlyTitle;
+}
+async function v3FlyRun(signal) {
+  v3.cam = camTop(v3.grid); v3Draw();
+  let last = performance.now(), still = 0;
+  for (;;) {
+    try { await sleep(40, signal); } catch { return; }
+    if (signal.aborted || !v3.grid || !v3.cam) return;
+    const now = performance.now(), dt = Math.min(0.25, Math.max(0, now - last) / 1000);
+    last = now;
+    const before = v3.cam.pos;
+    v3Swim(0, 0, V3_FLY * (v3.flyTest || 1) * dt);   // flyTest: a faster flight in the browser tests
+    // the end: below the scan, or held where it can go no further for a second
+    const moved = Math.hypot(v3.cam.pos[0] - before[0], v3.cam.pos[1] - before[1], v3.cam.pos[2] - before[2]);
+    still = moved < 1e-6 ? still + dt : 0;
+    if (camBelow(v3.grid, v3.cam) || still > 1) break;
+  }
+  if (v3.fly && v3.fly.signal === signal) { v3.fly = null; v3FlyButton(); }
+}
+$('vFly').onclick = () => {
+  if (v3.fly) { v3FlyStop(); return; }
+  if (!v3.grid || !v3.cam) { toast(T.v3NothingYet); return; }
+  $('vHint').hidden = true;
+  const ac = new AbortController(); v3.fly = ac; v3FlyButton();
+  void v3FlyRun(ac.signal);
+};
 $('vPad').addEventListener('pointerdown', (e) => {
   const b = /** @type {HTMLElement} */ (e.target).closest('button[data-move]');
   if (!b) return;
@@ -1325,14 +1366,21 @@ $('vCancel').onclick = () => {
 $('vGo').onclick = () => {
   if (v3.msg && v3.msg.pos !== undefined) {
     // yes to reading an uneven remote series' headers: read them, then the usual question about the slices
-    v3.agreed.add(`pos:${v3.msg.pos}`); v3.stacks.delete(v3.msg.pos); v3Free(); v3Sync(); return;
+    const had = document.activeElement === $('vGo');
+    v3.agreed.add(`pos:${v3.msg.pos}`); v3.stacks.delete(v3.msg.pos); v3Free(); v3Sync();
+    if (had) v3KeepFocus();
+    return;
   }
   if (!v3.grid || !v3.plan.length) { v3Free(); v3Sync(); return; }
   v3.agreed.add(v3.key);
   const ac = new AbortController(); v3.job = ac;
+  const had = document.activeElement === $('vGo');
   v3SetMsg(null);
   void v3Resume(ac);
+  if (had) v3KeepFocus();
 };
+// the keyboard stays in the panel after Continue / Build: on Cancel while the build runs, else on the picture
+function v3KeepFocus() { if (!$('vProg').hidden) $('vCancel').focus(); else $('vcv').focus(); }
 async function v3Resume(ac) {
   try { await v3Fill(ac); }
   catch (e) { if (!isAbort(e)) { v3SetProg(null); v3SetMsg({ t: 'v3Failed', a: [e.message] }); } }
@@ -1341,7 +1389,7 @@ async function v3Resume(ac) {
 function v3Lang() {
   $('b3d').querySelector('.lbl').textContent = T.v3; $('b3d').title = T.v3Title;
   $('vSrc').replaceChildren(new Option(T.v3This, 'this'), new Option(T.v3All, 'all')); $('vSrc').value = v3.src;
-  $('vCut').textContent = T.v3Cut; $('vCut').title = T.v3CutTitle; $('vReset').textContent = T.v3Reset; $('vSave').textContent = T.v3Save;
+  $('vCut').textContent = T.v3Cut; $('vCut').title = T.v3CutTitle; $('vReset').textContent = T.v3Reset; v3FlyButton(); $('vSave').textContent = T.v3Save;
   $('vCancel').textContent = T.v3Cancel; $('vHint').textContent = T.v3Hint;
   $('v3OnTxt').textContent = T.v3Show3d; $('vSlOnTxt').textContent = T.v3ShowSlice;
   $('vOp3').setAttribute('aria-label', T.v3Op3Label); $('vOpS').setAttribute('aria-label', T.v3OpSLabel);
@@ -1367,9 +1415,12 @@ const v3Fit = new ResizeObserver(() => {
   v3Panel().classList.toggle('short', tight && v3Panel().clientHeight - ctlh < V3_INFO_PAD_MIN);
   v3Panel().style.setProperty('--ctlh', `${ctlh}px`);
   $('vPad').style.bottom = tight ? '8px' : `${$('vCtl').offsetHeight + 8}px`;   // the pad keeps clear of the controls
+  v3HintPlace();
   v3Draw();
 });
-v3Fit.observe(v3Panel()); v3Fit.observe($('vCtl'));
+v3Fit.observe(v3Panel()); v3Fit.observe($('vCtl')); v3Fit.observe($('vInfo'));
+// the usage hint under the info box (its notes can run to several lines), never over it
+function v3HintPlace() { $('vHint').style.top = `${Math.max(40, $('vInfo').offsetTop + $('vInfo').offsetHeight + 6)}px`; }
 // a phone's main area too short for the slice view (140 px) and the 3D panel (200 px) stacked under the series strip: the two
 // go side by side (the panel would start below the fold and no swipe on either view scrolls the page)
 function v3Squeeze() {
