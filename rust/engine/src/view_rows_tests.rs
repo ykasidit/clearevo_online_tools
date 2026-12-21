@@ -157,3 +157,20 @@ fn a_reader_never_misses_rows_when_time_goes_back() {
         );
     }
 }
+
+#[test]
+fn clear_trip_starts_the_figures_again_and_keeps_the_track() {
+    let mut v = view_new();
+    for i in 0..5 {
+        fix(&mut v, i, T0 + i * 1000);
+    }
+    assert!(v.trip.distance_m > 30.0 && v.trip.session_ms > 0);
+    view_clear_trip(&mut v);
+    assert_eq!((v.trip.distance_m, v.trip.session_ms, v.trip.moving_ms), (0.0, 0, 0));
+    assert_eq!(rows(&view_track_rows(&v, i64::MIN, ROWS_MAX)).len(), 5);
+    // the next fix is the new start: no jump from the old one
+    fix(&mut v, 50, T0 + 5000);
+    assert_eq!(v.trip.distance_m, 0.0);
+    fix(&mut v, 51, T0 + 6000);
+    assert!((v.trip.distance_m - 11.1).abs() < 0.5, "{}", v.trip.distance_m);
+}

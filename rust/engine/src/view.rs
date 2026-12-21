@@ -1323,6 +1323,11 @@ pub fn view_clear_samples(v: &mut View) {
 	v.samples_gen = v.samples_gen.wrapping_add(1);
 }
 
+/// The Trip section's "Start the trip figures again" (trip_logic.dart tripClear); the next fix starts it.
+pub fn view_clear_trip(v: &mut View) {
+	v.trip = trip_new();
+}
+
 fn stats_json(s: Option<PlotStats>) -> Value {
 	let Some(s) = s else { return Value::Null };
 	serde_json::json!({
