@@ -36,7 +36,9 @@ import { evalJs, person, drop, dataFiles, until, sleep, box, shot, check, done, 
 // the part of an element that the start area shows (px of its height)
 const seen = async (id) => { const b = await box(id), v = await box('viewport'); return b && v ? Math.round(Math.min(b.b, v.b) - Math.max(b.y, v.y)) : 0; };
 // since the fix the toolbar has it too (#bPlace: with nothing to share it asks for a link), and the start page scrolls
-const tool = async () => { const b = await box('bPlace'); if (!b || b.y < 0 || b.r > await evalJs('innerWidth')) return false; await evalJs(`document.getElementById('bPlace').click()`); const ok = await evalJs(`document.getElementById('gotoDlg').open`); await evalJs(`document.getElementById('gotoDlg').close()`); return ok; };
+const tool = async () => { const b = await box('bPlace'); if (!b || b.y < 0 || b.r > await evalJs('innerWidth')) return false; await evalJs(`document.getElementById('bPlace').click()`); for (let i = 0; i < 40 && !(await evalJs(`!!document.querySelector('dialog[open]')`)); i++) await sleep(100);
+  // with a scan open it is the share dialog, which has the way too
+  await evalJs(`(document.getElementById('shareDlg').open && document.getElementById('plAsk').click(), 1)`); const ok = await evalJs(`document.getElementById('gotoDlg').open`); await evalJs(`document.getElementById('gotoDlg').close()`); return ok; };
 await person({ w: 412, h: 915 });
 check('premise: on a 412 x 915 phone the start page shows "Go to a shared place" whole', (await seen('gotoBtn')) >= (await box('gotoBtn')).h - 1);
 for (const [w, h, lang] of [[360, 640, 'en'], [360, 640, 'th'], [844, 390, 'en']]) {

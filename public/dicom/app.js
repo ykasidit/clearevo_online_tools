@@ -41,7 +41,7 @@ function applyLang(code) {
   $('mode').replaceChildren(new Option(T.modeSimple, 'simple'), new Option(T.modeAdvanced, 'advanced'));
   $('mode').value = mode;
   const lbl = (id, t) => { const el = $(id) && $(id).querySelector('.lbl'); if (el) el.textContent = t; };
-  lbl('bZip', T.open); lbl('bDir', T.folder);
+  lbl('bZip', T.open); lbl('bDir', T.folder); $('bZip').title = T.open;
   $('demoSmallBtn').textContent = T.demoSmall; $('demoCtBtn').textContent = T.demoCT; $('demoMriBtn').textContent = T.demoMRI;
   $('shareBtn').textContent = T.share; $('aboutShare').textContent = T.share;
   lbl('tWL', simple ? T.wlSimple : T.wl); lbl('tBrowse', T.browse); lbl('tPan', T.pan); lbl('tZoom', T.zoom); lbl('tMeasure', T.measure); lbl('tAngle', T.angle); lbl('bMUndo', T.undoPt);
@@ -1673,7 +1673,8 @@ function v3Layout() {
   m.classList.toggle('only3d', v3.shown === '3d'); m.classList.toggle('onlyslice', v3.shown === 'slice');
   // big text or a short screen: the footer goes to one line, the tools lose their words, the series strip its thumbnails
   const z = (parseFloat(document.body.style.zoom) || 100) / 100, low = window.innerHeight / z < 520;
-  document.body.classList.toggle('lowpage', low); document.body.classList.toggle('narrowpage', window.innerWidth / z < 320);
+  document.body.classList.toggle('lowpage', low); document.body.classList.toggle('iconpage', low && window.innerWidth < 900);   // (a PC window has the room for the words)
+  document.body.classList.toggle('narrowpage', window.innerWidth / z < 320);
   m.classList.toggle('low', low || m.clientHeight < 330);
   $('bViews').hidden = !panel || v3.shown === 'both' || st === null;
   for (const [id, v] of [['vw3d', '3d'], ['vwSlice', 'slice']]) { $(id).classList.toggle('on', v3.shown === v); $(id).setAttribute('aria-pressed', String(v3.shown === v)); }
