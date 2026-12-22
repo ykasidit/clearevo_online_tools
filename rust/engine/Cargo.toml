@@ -15,6 +15,8 @@ default = ["gnss"]
 # the receiver parsers; always built today, a feature so a BMS-only build can drop them later
 gnss = []
 jkbms = ["dep:jkbms"]
+# the DICOM viewer's 3D engine (stacks, grid, slice placement, view, pick)
+dicom3d = ["dep:dicom3d"]
 # view_replay: an app that pins the engine replays the view vectors against it
 vectors = []
 # share (batray_merge phase 6): the BatRay share format - AES-128-GCM sealing, base64url keys, links, envelopes
@@ -27,5 +29,6 @@ serde_json = { version = "1.0.109", features = ["float_roundtrip"] } # exact dou
 nmea = { version = "0.7.0", features = ["serde"] }
 anyhow = "1.0.89"
 jkbms = { path = "../jkbms", optional = true }
+dicom3d = { path = "../dicom3d", optional = true }
 flate2 = "1" # gzip: PMTiles directories (phase 7), the view vectors
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"], optional = true } # share: AES-128-GCM (RustCrypto, pure Rust)
