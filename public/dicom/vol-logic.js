@@ -207,6 +207,8 @@ export function camInside(grid, cam) { return call('camInside', grid, cam); }
 // over the point the eye looks at now (aim first, then fly), else the scan's middle
 export function camTop(grid, cam = null) { return call('camTop', grid, cam); }
 export function camBelow(grid, cam) { return call('camBelow', grid, cam); }
+// is any part of the scan's box in the picture (half: viewHalf)
+export function camSees(grid, cam, half) { return call('camSees', grid, cam, half); }
 // does a texture-space plane {n, c} pass through the volume's box (a slice beyond a Detail box cuts nothing)
 export function planeMeetsBox(pl) { return call('planeMeetsBox', pl); }
 // a new volume seen from the eye's last direction, around the point it was aimed at (else its centre)

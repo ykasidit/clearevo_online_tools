@@ -958,3 +958,46 @@ fn a_volume_too_big_for_the_memory_is_an_answer_not_a_crash() {
     assert!(volume_buffers(d(2_000_000)).is_none());
     assert!(volume_buffers(d(usize::MAX / 2)).is_none());
 }
+
+#[test]
+fn the_scan_is_in_the_picture_or_not() {
+    let (_, g, _) = ball();
+    let half = view_half(1.3, 1.0);
+    let c = cam_default(&g, DEFAULT_VIEW);
+    assert!(cam_sees(&g, c, half));
+    // from every side, also from below; inside it, looking out
+    for (yaw, pitch) in [(0.0, -1.4), (3.0, 0.2), (1.5, 1.4)] {
+        let v = cam_default(
+            &g,
+            View {
+                yaw,
+                pitch,
+                zoom: 1.0,
+            },
+        );
+        assert!(cam_sees(&g, v, half));
+        assert!(cam_sees(&g, cam_at(g.center, 0.1, yaw, pitch), half));
+        // swum through to the far side: nothing ahead
+        let mut k = v;
+        for _ in 0..200 {
+            k = cam_move(&g, k, 0.0, 0.0, 0.1);
+        }
+        assert!(!cam_inside(&g, k) && !cam_sees(&g, k, half), "{:?}", k.pos);
+        // the same eye turned right round
+        let w = view_rotation(yaw, pitch)[2];
+        let away = cam_at(
+            add(v.pos, scale(w, 10.0)),
+            10.0,
+            yaw + std::f64::consts::PI,
+            -pitch,
+        );
+        assert!(len(sub(away.pos, v.pos)) < 1e-9 && !cam_sees(&g, away, half));
+    }
+    // the flight's start sees it, its end does not
+    let mut f = cam_top(&g, None);
+    assert!(cam_sees(&g, f, half));
+    while !cam_below(&g, f) {
+        f = cam_move(&g, f, 0.0, 0.0, 0.1);
+    }
+    assert!(!cam_sees(&g, f, half));
+}

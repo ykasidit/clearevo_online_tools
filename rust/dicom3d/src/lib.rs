@@ -2637,6 +2637,30 @@ pub fn cam_below(grid: &Grid, cam: Cam) -> bool {
     let lo = box_span(grid)[2][0];
     cam_at(cam.target, cam.dist, cam.yaw, cam.pitch).pos[2] < lo - FLY_ABOVE * grid.radius
 }
+/// Is any part of the scan's box in the picture (half: view_half)? A corner of it in view, or a ray of a fine raster
+/// that meets it (the eye inside, or the box wider than the view).
+pub fn cam_sees(grid: &Grid, cam: Cam, half: [f64; 2]) -> bool {
+    let (Ok(a), n) = (cam_matrix(grid, cam), 8) else {
+        return false;
+    };
+    let Ok(inv) = inv_affine(&a) else {
+        return false;
+    };
+    let lim = [half[0] * SWIM_PERSP, half[1] * SWIM_PERSP];
+    let corner = (0..8).any(|c| {
+        let t = [(c & 1) as f64, ((c >> 1) & 1) as f64, ((c >> 2) & 1) as f64];
+        let v = apply4(&inv, t, 1.0);
+        v[2] < 0.0 && v[0].abs() <= -v[2] * lim[0] && v[1].abs() <= -v[2] * lim[1]
+    });
+    corner
+        || (0..=2 * n).any(|i| {
+            (0..=2 * n).any(|j| {
+                let at = |k: i32, h: f64| (k - n) as f64 / n as f64 * h;
+                let (x, y) = (at(i, half[0]), at(j, half[1]));
+                clip_ray(&a, x, y, SWIM_PERSP, false, None).is_some()
+            })
+        })
+}
 /// Is the eye inside the scan's box?
 pub fn cam_inside(grid: &Grid, cam: Cam) -> bool {
     let e = cam_at(cam.target, cam.dist, cam.yaw, cam.pitch).pos;

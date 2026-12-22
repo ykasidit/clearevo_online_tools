@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { engineReady, volumeLive, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camAim, camFace, slicePoint, flyReaches, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
+import { engineReady, volumeLive, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camSees, camAim, camFace, slicePoint, flyReaches, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree, volSlice } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -1004,13 +1004,16 @@ function v3Finish() {
   v3SetInfo();
   v3Draw();
 }
-// the flight in words, for as long as it is so: flying or paused, where the chosen point is, or over below the scan
+// what the eye's place means, for as long as it is so: the scan out of the picture (after a flight, a long swim), a
+// flight going on or paused, where the chosen point is
 function v3FlyNotes() {
   const a = v3.flyAt;
-  if (!v3Aside()) return [v3.cam && v3.grid && v3.done && camBelow(v3.grid, v3.cam) ? T.v3FlyOver : ''];
+  const c = $('vcv'), w = c.clientWidth, h = c.clientHeight;
+  const lost = v3.cam && v3.grid && v3.done && w && h && !camSees(v3.grid, v3.cam, viewHalf(w / h, 1)) ? T.v3OutOfSight : '';
+  if (!v3Aside()) return [lost];
   const at = a && a.passed && v3.flyPaused && v3AimLive() ? T.v3FlyHere(Math.round(v3.cam.dist))
     : a && !a.passed && a.shown !== null ? (a.shown < 0 ? T.v3FlyAbove(-a.shown) : T.v3FlyBelow(a.shown)) : '';
-  return [at, v3.flyPaused ? T.v3FlyPausedNote : T.v3FlyAsideNote];
+  return [lost, at, v3.flyPaused ? T.v3FlyPausedNote : T.v3FlyAsideNote];
 }
 function v3SetInfo() {
   // (also while a new open has emptied the series list and the old volume is not freed yet)
@@ -1114,7 +1117,7 @@ function v3Paint() {
   if (!w || !h) return;
   const dpr = (window.devicePixelRatio || 1) * ((document.body.style.zoom && parseFloat(document.body.style.zoom) / 100) || 1);
   volFit(v3.vs, w, h, dpr, (navigator.deviceMemory || 4) <= 4 ? 420000 : 900000);
-  if (v3FlyNotes().join() !== v3.flyNote) v3SetInfo();   // the eye moved off the point, or out of the scan
+  if (v3FlyNotes().join() !== v3.flyNote) v3SetInfo();   // the eye moved off the point, or the scan out of the picture
   // the aim: the centre of the picture, what Detail here and Fly down go for (with something drawn to aim at)
   $('vAim').hidden = !(v3.done > 0 && v3.op3 > 0);
   $('vAim').style.top = `${c.offsetTop + h / 2}px`;

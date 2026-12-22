@@ -392,6 +392,7 @@ fn dispatch(s: &mut State, f: &str, a: &[Value]) -> R {
                 e.as_ref().and_then(|e| d::finite3(&Some(e.clone()))),
             ))
         }
+        "camSees" => to_json(&d::cam_sees(&grid(a, 0)?, arg(a, 1)?, arg(a, 2)?)),
         "camBelow" => to_json(&d::cam_below(&grid(a, 0)?, arg(a, 1)?)),
         "seeThrough" => to_json(&d::see_through(
             arg::<Option<bool>>(a, 0)?.unwrap_or(false),
