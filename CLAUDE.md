@@ -587,8 +587,9 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
   a rebuild. The engine crate offers it as the optional feature `dicom3d` for a native shell. `vol-logic.js` wraps it,
   `vol.js` is the WebGL half, `app.js` (`v3*`) the shell.
 - **The 2D viewer never needs the engine** (review round 19): no WebAssembly, no WebGL 2, a refused allocation or a
-  crashed engine cost the 3D view only, with a sentence that says so. Nothing on the slice view's path may call
-  `vol-logic.js` (`logic.js` has its own `dsNums`); an engine call can throw, a crash replaces the engine and its volumes.
+  crashed engine cost the 3D view only, with a sentence that says so. The page asks for the 700 KB engine
+  file only once it is up (`engineLoad`, round 21: a static import had held every button back on a slow link). Nothing on
+  the slice view's path may call `vol-logic.js` (`logic.js` has its own `dsNums`); an engine call can throw, a crash replaces the engine and its volumes.
 - **What the screen says holds for as long as it is on the screen**: the flight's notes come from `v3FlyNotes` (what is
   in the picture, where the aimed point is), never from a toast alone; "the 3D cannot tell whether a very thin bone is
   there" stays in the how-to; no text may claim a finding.

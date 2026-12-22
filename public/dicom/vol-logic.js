@@ -17,24 +17,35 @@
 // buffer; a slice's pixels go through its pixel buffer; a volume stays inside the module (a handle) and the page
 // reads it through views that are made again whenever the module's memory grows. Same functions and answers as
 // the JavaScript engine they replace (test/dicom_vol_parity.test.js against test/dicom_vol_oracle.js).
-import { WASM_B64 } from './vol-logic-wasm-bytes.js';
-
 /** @typedef {{ memory: WebAssembly.Memory, d3_in: (n: number) => number, d3_px: (n: number) => number,
  *  d3_call: (n: number) => number, d3_out: () => number, d3_vol: (h: number) => number,
  *  d3_qual: (h: number) => number }} D3Exports */
 
-// Without WebAssembly (switched off, an old browser) there is no 3D view, and nothing else: the page still loads.
 /** @type {WebAssembly.Module | null} */
 let mod = null;
 /** @type {D3Exports | null} */
 let ex = null;
+/** @type {'idle' | 'loading' | 'ready' | 'nofile' | 'none'} */
+let state = 'idle';
 const exportsOf = (instance) => /** @type {D3Exports} */ (/** @type {unknown} */ (instance.exports));
-try {
-  const r = await WebAssembly.instantiate(Uint8Array.from(atob(WASM_B64), (c) => c.charCodeAt(0)));
-  mod = r.module;
-  ex = exportsOf(r.instance);
-} catch { /* engineReady() says so */ }
+// The engine is 700 KB: the page asks for it once it is up itself (the slice view never waits for it), and lives
+// without it - no WebAssembly ('none') or the file not to be had ('nofile') cost the 3D view, nothing else.
+export async function engineLoad() {
+  if (state !== 'idle') return;
+  state = 'loading';
+  let file;
+  try { file = await import('./vol-logic-wasm-bytes.js'); } catch { state = 'nofile'; return; }
+  try {
+    const r = await WebAssembly.instantiate(Uint8Array.from(atob(file.WASM_B64), (c) => c.charCodeAt(0)));
+    mod = r.module;
+    ex = exportsOf(r.instance);
+    readConsts();
+    state = 'ready';
+  } catch { state = 'none'; }
+}
 export function engineReady() { return ex !== null; }
+/** idle (not asked for yet) / loading / ready / nofile / none (cannot run here, or it crashed and did not come back) */
+export function engineState() { return state === 'ready' && !ex ? 'none' : state; }
 // an older Chrome makes a module this size only asynchronously on a page: until then there is no engine
 async function restart() {
   try {
@@ -88,9 +99,14 @@ function putPixels(px) {
 }
 
 const f64 = (m) => Float64Array.from(m);
-const consts = ex ? call('consts') : { DEFAULT_VIEW: {} };
-export const CT_LO = consts.CT_LO, CT_HI = consts.CT_HI, CT_PAD = consts.CT_PAD;
-export const DEFAULT_VIEW = Object.freeze({ ...consts.DEFAULT_VIEW });
+// the engine's constants, there once it is loaded
+export let CT_LO = NaN, CT_HI = NaN, CT_PAD = NaN, SWIM_PERSP = NaN;
+export let DEFAULT_VIEW = Object.freeze({ yaw: 0, pitch: 0, zoom: 1 });
+function readConsts() {
+  const c = call('consts');
+  ({ CT_LO, CT_HI, CT_PAD, SWIM_PERSP } = c);
+  DEFAULT_VIEW = Object.freeze({ ...c.DEFAULT_VIEW });
+}
 
 export function mul4(a, b) { return f64(call('mul4', a, b)); }
 export function invAffine(m) { return f64(call('invAffine', m)); }
@@ -204,7 +220,6 @@ export function slicePlaneEye(grid, pos, dir, eye) { return call('slicePlaneEye'
 export function boxHit(o, d) { return call('boxHit', o, d); }
 export function clipRay(A, sx, sy, cut, plane, persp = 0) { return call('clipRay', A, sx, sy, !!cut, plane || null, persp); }
 // the camera ({ target, dist, yaw, pitch, pos }): it turns around a point ahead and swims in, through anything
-export const SWIM_PERSP = consts.SWIM_PERSP;
 export function camDefault(grid, view) { return call('camDefault', grid, view); }
 export function camMatrix(grid, cam) { return f64(call('camMatrix', grid, cam)); }
 export function camMove(grid, cam, right, up, fwd) { return call('camMove', grid, cam, right, up, fwd); }
@@ -254,3 +269,5 @@ export function slabOf(chosen, j, reach, voxel) { return call('slabOf', chosen, 
 export function finishVolume(buf) {
   return withHandle(buf, buf.dims || { nx: buf.vol.length, ny: 1, nz: 1 }, (h) => call('finishVolume', h));
 }
+// outside a page (node: the tests) there is nobody to keep waiting: the module is ready when it is imported
+if (typeof document === 'undefined') await engineLoad();

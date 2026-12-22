@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { engineReady, volumeLive, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camSees, camAim, camFace, slicePoint, flyReaches, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
+import { engineLoad, engineState, volumeLive, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camSees, camAim, camFace, slicePoint, flyReaches, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree, volSlice } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -730,6 +730,7 @@ function v3SetProg(spec, frac, force = false) {
   if (!spec) { p.hidden = true; v3PadShow(); return; }
   const now = performance.now(), wasHidden = p.hidden;
   p.hidden = !!v3.msg;   // a message (a graphics reset, a question) has the middle of the panel; the bar comes back after
+  $('vCancel').style.display = v3.job ? '' : 'none';   // while the engine's file loads there is no build to stop
   $('vProgBar').style.width = `${Math.round((frac || 0) * 100)}%`;
   if (force || wasHidden || now - v3ProgSaid >= 500) { $('vProgTxt').textContent = v3Text(spec.t, spec.a); v3ProgSaid = now; }
   v3PadShow();
@@ -818,7 +819,18 @@ function v3Free() {
 // a new open: everything about the old scan goes
 function v3Reset() { v3Free(); v3.detail = null; v3.camNext = null; v3.detailAsk = null; v3DetailButton(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
 // why the 3D view cannot be had at all here (no WebAssembly, no WebGL 2, or a CD without a single stack), else null
-function v3Unavailable() { return !engineReady() ? 'v3NoEngine' : v3.noGl ? 'v3NoWebgl' : v3.noStacks ? 'v3NoStackAny' : null; }
+function v3Unavailable() {
+  const e = engineState();
+  return e === 'none' ? 'v3NoEngine' : e === 'nofile' ? 'v3NoEngineFile' : v3.noGl ? 'v3NoWebgl' : v3.noStacks ? 'v3NoStackAny' : null;
+}
+// the engine's file, asked for once the page is up and the 3D is wanted; the panel says so until it is there
+async function v3Engine() {
+  if (engineState() !== 'idle') return;
+  await engineLoad();
+  if (v3.job) return;
+  v3SetProg(null);   // the wait is said no longer: the build says its own
+  v3Sync();
+}
 function v3Show() {
   const na = v3Unavailable();
   const vis = v3.on && !!cur && !na;
@@ -841,7 +853,9 @@ function v3Sync() {
     try { v3.vs = volCreate($('vcv'), v3GlLost); } catch { v3.vs = null; }
     v3.noGl = !v3.vs;
   }
+  if (v3.on) void v3Engine();
   if (!v3Show()) { if (v3.job) { v3.job.abort(); v3.job = null; } return; }
+  if (engineState() !== 'ready') { v3SetProg({ t: 'v3Preparing' }, 0); return; }
   const k = seriesIndex(cur);
   // "All series" keeps its volume while the current series is in it (or is no stack, a topogram, beside a built
   // volume); a stack outside it, of this scan or another, builds anew with it as the reference
@@ -1894,3 +1908,5 @@ async function capHook() {
   if (frame) $('srcbadge').style.display = 'none';
 }
 if (location.hash.startsWith('#cap=')) void capHook();
+// the page is up: now the 3D engine's file
+if (v3.on) void v3Engine();

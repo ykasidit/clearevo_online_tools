@@ -43,7 +43,8 @@ export default {
     custom(test, h) {
       test('the 3D engine is Rust: vol-logic.js only moves arguments in and answers out (no loops, no maths)', () => {
         const src = h.strip(h.read('vol-logic.js'));
-        assert.ok(/import \{ WASM_B64 \} from '\.\/vol-logic-wasm-bytes\.js'/.test(src), 'it loads the WebAssembly build of rust/dicom3d');
+        assert.ok(/await import\('\.\/vol-logic-wasm-bytes\.js'\)/.test(src), 'it loads the WebAssembly build of rust/dicom3d, once the page is up');
+        assert.ok(!/^import /m.test(src), 'nothing the page would have to wait for');
         assert.ok(!/\bMath\.|\bfor \(|\bwhile \(/.test(src), 'no decision or computation is left in JavaScript');
       });
       test('the open flow is one loop under one AbortController: a new open aborts the previous, every await in the chain is followed by a signal check, no generation counters remain', () => {
