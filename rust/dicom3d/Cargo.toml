@@ -1,0 +1,24 @@
+[package]
+name = "dicom3d"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "The DICOM viewer's 3D engine: series as stacks, a patient-space grid, slice placement, view, pick. Pure Rust, no IO. Shared by the browser (WebAssembly glue: ../dicom3d_wasm) and any native shell."
+repository = "https://github.com/ykasidit/clearevo_online_tools"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+# the JSON shapes of the browser's calls (the wasm glue turns them on)
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

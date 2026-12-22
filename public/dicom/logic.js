@@ -136,6 +136,14 @@ export function firstNum(s) {
   return Number.isFinite(v) ? v : null;
 }
 
+// the first `count` numbers of a multi-valued DICOM decimal string, or null when one of them is not a number (the slice
+// view's own: it must not need the 3D engine)
+export function dsNums(s, count) {
+  if (s === null || s === undefined) return null;
+  const v = String(s).split('\\').map(parseFloat);
+  return v.length >= count && v.slice(0, count).every(Number.isFinite) ? v.slice(0, count) : null;
+}
+
 // normalize a DICOMDIR Referenced File ID / zip path to one comparable key
 export function normKey(name) { return name.replace(/\\/g, '/').replace(/^\//, '').toUpperCase(); }
 
