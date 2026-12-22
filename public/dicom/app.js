@@ -943,6 +943,10 @@ async function v3Run(k, all, ac) {
     // a Detail box built around a point keeps it as the aim (Fly down goes there) until the eye moves
     v3.aimP = v3.camNext && v3.camNext.target ? { p: v3.camNext.p || v3.camNext.target, cam: v3.cam, press: !!v3.camNext.p && !v3.detail } : null;
     v3.camNext = null;
+    if (v3.mark && v3.mark.early && v3.set.includes(seriesIndex(v3.mark.s)) && !v3.aimP) {
+      v3.cam = camAim(v3.grid, DEFAULT_VIEW.yaw, DEFAULT_VIEW.pitch, v3.mark.p); v3.aimP = { p: v3.mark.p, cam: v3.cam, press: true };
+      v3.mark.early = false;
+    }
     v3.chosen = v3.set.map((j) => chooseSlices(v3.grid, stacks[j]));
     v3.plan = buildPlan(v3.chosen.map((c) => c.list));
     v3.placed = new Uint8Array(v3.plan.length);
@@ -1822,6 +1826,11 @@ function v3PlaceLook(pl) {
   if (pl.o3 !== null) { v3OpSet('3d', pl.o3); v3OpSet('slice', pl.oS); v3OpKeep('3d'); v3OpKeep('slice'); }
   if (pl.cut !== null && pl.cut !== v3.cut) $('vCut').click();
 }
+// is a point in the Detail box on screen (a slice elsewhere may be on view beside it)
+function v3InBox(p) {
+  const r = v3.stacks.get(v3.ref), b = v3.detail;
+  return !!b && !!r && [r.X, r.Y, r.N].every((a) => Math.abs(a.reduce((t, v, n) => t + v * (p[n] - b.center[n]), 0)) <= b.half + v3.grid.voxel);
+}
 // the place on screen. With the 3D in sight: the aimed point (else what the centre mark is on) and the eye. On the slice
 // view alone, or with no 3D of this series: the ringed point, else the middle of that slice (the dialog says so)
 async function placeShare() {
@@ -1831,7 +1840,9 @@ async function placeShare() {
   v3FlyPause();   // the flight waits while the dialog is up, at the place that is shared
   let p = null, middle = false;
   if (v3.shown === 'slice' || !has) {
-    const r = vp.getBoundingClientRect(), at = markOnSlice(), q = at || sliceAt(r.left + r.width / 2, r.top + r.height / 2);
+    const r = vp.getBoundingClientRect(), ring = v3.mark && !v3.mark.mid ? markOnSlice() : null, q0 = ring && img2scr(ring);
+    // a pressed point counts while its ring is in sight; the middle taken for an earlier share is no choice
+    const at = q0 && q0[0] >= 0 && q0[1] >= 0 && q0[0] <= vp.clientWidth && q0[1] <= vp.clientHeight ? ring : null, q = at || sliceAt(r.left + r.width / 2, r.top + r.height / 2);
     if (!q) { toast(T.plPressFirst); return; }
     middle = !at;
     if (has) { if (!v3AimSlice(q)) return; } else {
@@ -1849,13 +1860,13 @@ async function placeShare() {
       v3.aimP = { p, cam: v3.cam, press: !v3.detail };   // in a Detail box its button stays the way back to the whole scan
     }
   }
-  v3.mark = { p, s };
+  v3.mark = { p, s, mid: middle, early: !has && !middle };
   const cam = has ? v3.cam : null, it = s.instances[i], gray = !!frame && !frame.bitmap;
   const named = source === 'remote' || /\.(zip|tar|dcm)$/i.test(curSourceLabel || '');
   /** @type {any} */
   const pl = { f: named ? curSourceLabel : '', sha: '', s: s.num === 9999 ? null : s.num ?? null, i: i + 1, n: s.instances.length, k: it.instance ?? null, p, e: cam && cam.pos,
     yaw: cam && cam.yaw, pitch: cam && cam.pitch, look: has ? l.key : null, level: has ? v3.level : null, o3: has ? v3.op3 : null, oS: has ? v3.opS : null, cut: has ? v3.cut : null, wc: gray ? wc : null, ww: gray ? ww : null,
-    box: has && v3.detail ? v3.detail.center : null, all: has && v3.src === 'all', plain: has && !st.oriented };
+    box: has && v3InBox(p) ? v3.detail.center : null, all: has && v3.src === 'all', plain: has && !st.oriented };
   try { pl.sha = await sha256(await it.item.getBytes()); } catch (e) { toast(T.plNoSha(e.message)); return; }
   if (cur !== s || document.querySelector('dialog[open]')) return;
   placeMade = pl;
@@ -2112,10 +2123,11 @@ function v3AimSlice(q) {
 function v3AimAt(x, y) {
   const q = sliceAt(x, y); if (!q) return;
   if (!v3Has(seriesIndex(cur))) {
-    // no 3D of this series to aim: with one on screen that is said, else the point is ringed, for Share place
-    if (!v3Panel().hidden && v3.grid && v3.done) { toast(T.v3AimOther); return; }
+    // no 3D of this series to aim (with one of another on screen that is said): the point is ringed, for Share place
+    const other = !v3Panel().hidden && v3.grid && v3.done ? `${T.v3AimOther}. ` : '';
     const p = frameIsCurrent() && imageAt(frame.ipp, dsNums(frame.iop, 6), frame.spacing, q);
-    if (p) { v3.mark = { p, s: cur }; render(); toast(T.plMarked); }
+    // (early: a 3D of this series built later starts aimed at it, v3Run)
+    if (p) { v3.mark = { p, s: cur, early: true }; render(); toast(other + T.plMarked); } else if (other) toast(T.v3AimOther);
     return;
   }
   if (!v3AimSlice(q)) return;
