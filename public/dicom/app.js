@@ -1852,7 +1852,7 @@ async function placeShare() {
   $('plNameRow').hidden = !pl.f; /** @type {HTMLInputElement} */ ($('plNameOn')).checked = true;
   $('plSend').hidden = !navigator.share;
   $('plNote').textContent = T.plNote;
-  placeText(); $('shareDlg').showModal(); $('plCopy').focus();
+  placeText(); $('shareDlg').showModal(); $('plCopy').focus(); $('plTxt').scrollTop = 0;
   v3SetInfo(); render();
 }
 function placeText() {
