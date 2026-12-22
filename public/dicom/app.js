@@ -716,7 +716,7 @@ const v3 = {
   // slice's own image inside it, each with its opacity (a tick = 0 % or back to where it was)
   cam: null, glass: null, op3: 1, opS: 1, op3Last: 1, opSLast: 1, sliceKey: null,
   done: 0, skipped: 0, missing: 0, ref: null, otsuT: 64, agreed: new Set(), planBytes: 0, testDelay: 0, range: null, rangeKey: null,
-  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false, detail: null, detailN: 0, camNext: null, detailAsk: null, aimP: null, flyAt: null,
+  noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false, detail: null, detailN: 0, camNext: null, detailAsk: null, aimP: null, flyAt: null, flyNote: '',
 };
 function v3Panel() { return $('vol3d'); }
 // the panel's progress and message boxes hold a spec ({ t: string key, a: its arguments, go: the button's key }),
@@ -1004,15 +1004,24 @@ function v3Finish() {
   v3SetInfo();
   v3Draw();
 }
+// the flight in words, for as long as it is so: flying or paused, where the chosen point is, or over below the scan
+function v3FlyNotes() {
+  const a = v3.flyAt;
+  if (!v3Aside()) return [v3.cam && v3.grid && v3.done && camBelow(v3.grid, v3.cam) ? T.v3FlyOver : ''];
+  const at = a && a.passed && v3.flyPaused && v3AimLive() ? T.v3FlyHere(Math.round(v3.cam.dist))
+    : a && !a.passed && a.shown !== null ? (a.shown < 0 ? T.v3FlyAbove(-a.shown) : T.v3FlyBelow(a.shown)) : '';
+  return [at, v3.flyPaused ? T.v3FlyPausedNote : T.v3FlyAsideNote];
+}
 function v3SetInfo() {
   // (also while a new open has emptied the series list and the old volume is not freed yet)
   if (!v3.grid || !series[v3.ref]) { $('vInfo').textContent = ''; $('vInfo').classList.remove('hasnote'); return; }
   const d = v3.grid.dims, s = series[v3.ref];
   const head = v3.set.length > 1 ? T.v3Joined(v3.set.length) : `S${s.num ?? '?'} ${s.modality} ${(s.desc || '').slice(0, 28)}`;
   const ref = v3.stacks.get(v3.ref);
-  const notes = [v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : '', v3.key && v3.key.startsWith('all:') && v3.set.length === 1 ? T.v3OnlyOne : '',
-    v3.detail ? T.v3DetailOn(Math.round(2 * v3.detail.half)) : '', v3Aside() ? T.v3FlyAsideNote : '',
-    v3Aside() && v3.flyAt && !v3.flyAt.passed && v3.flyAt.shown !== null ? (v3.flyAt.shown < 0 ? T.v3FlyAbove(-v3.flyAt.shown) : T.v3FlyBelow(v3.flyAt.shown)) : ''].filter(Boolean);
+  // the flight's first: what a phone's short panel has no room for is cut from the end
+  const notes = [...v3FlyNotes(), v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : '', v3.key && v3.key.startsWith('all:') && v3.set.length === 1 ? T.v3OnlyOne : '',
+    v3.detail ? T.v3DetailOn(Math.round(2 * v3.detail.half)) : ''].filter(Boolean);
+  v3.flyNote = v3FlyNotes().join();
   // the voxel's coarse side too: across a slice (in-plane) and between slices - the finest alone flatters the volume
   const [vx, vy, vz] = v3.grid.vox;
   // the series lines step aside in a panel too short for them and the move pad; the notes (what the picture lacks) stay
@@ -1105,6 +1114,7 @@ function v3Paint() {
   if (!w || !h) return;
   const dpr = (window.devicePixelRatio || 1) * ((document.body.style.zoom && parseFloat(document.body.style.zoom) / 100) || 1);
   volFit(v3.vs, w, h, dpr, (navigator.deviceMemory || 4) <= 4 ? 420000 : 900000);
+  if (v3FlyNotes().join() !== v3.flyNote) v3SetInfo();   // the eye moved off the point, or out of the scan
   // the aim: the centre of the picture, what Detail here and Fly down go for (with something drawn to aim at)
   $('vAim').hidden = !(v3.done > 0 && v3.op3 > 0);
   $('vAim').style.top = `${c.offsetTop + h / 2}px`;
