@@ -1001,3 +1001,25 @@ fn the_scan_is_in_the_picture_or_not() {
     }
     assert!(!cam_sees(&g, f, half));
 }
+
+#[test]
+fn a_distance_nobody_gave_is_a_guess_and_x_ray_views_are_no_stack() {
+    let h = |modality: &str, thickness: Option<f64>, z: Option<f64>| Header {
+        cols: Some(8.0),
+        rows: Some(8.0),
+        thickness,
+        modality: Some(modality.into()),
+        ipp: z.map(|z| vec![Some(0.0), Some(0.0), Some(z)]),
+        ..Header::default()
+    };
+    let st = |m, t, z: bool| {
+        let (a, b) = (h(m, t, z.then_some(0.0)), h(m, t, z.then_some(8.0)));
+        stack_info(Some(&a), Some(&b), 5, None, None)
+    };
+    assert_eq!(st("CT", None, false).unwrap().gap_guessed, Some(true));
+    assert_eq!(st("CT", Some(3.0), false).unwrap().gap_guessed, None);
+    assert_eq!(st("CT", None, true).unwrap().gap_guessed, None);
+    // five chest or tooth pictures without positions: views; an angiography that has positions stays what it says
+    assert!(st("DX", Some(3.0), false).is_none() && st("CR", None, false).is_none());
+    assert!(st("XA", None, true).is_some());
+}

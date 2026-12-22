@@ -162,7 +162,15 @@ test('small functions on edge inputs', () => {
     [{ ...base, iop: null, ipp: null }, { ...base, ipp: null }, 10], [base, { ...base, ipp: [90, 0, 0] }, 10],
     [{ ...base, iop: [1, null, 0, 0, 1, 0] }, { ...base, ipp: [0, 0, 9] }, 10], [{ ...base, iop: [1, 0, 0] }, { ...base, ipp: [0, 0, 9] }, 10],
     [{ ...base, spacing: null, thickness: NaN }, { ...base, ipp: [0, 0, 900] }, 10], [null, base, 10]])
-    both('stackInfo', [a, b, n]);
+  {
+    // the one thing the old engine did not say: that nothing in the file gives the distance between the images
+    const wst = W.stackInfo(a, b, n);
+    if (wst && wst.gapGuessed) {
+      assert.ok(!wst.positioned && !(a.thickness > 0));
+      delete wst.gapGuessed;
+      same(wst, J.stackInfo(a, b, n), 0, 'stackInfo');
+    } else both('stackInfo', [a, b, n]);
+  }
 });
 
 test('random stacks: grid, chosen slices, plan, merge, pick', () => {

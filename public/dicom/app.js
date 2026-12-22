@@ -1036,14 +1036,15 @@ function v3SetInfo() {
   const head = v3.set.length > 1 ? T.v3Joined(v3.set.length) : `S${s.num ?? '?'} ${s.modality} ${(s.desc || '').slice(0, 28)}`;
   const ref = v3.stacks.get(v3.ref);
   // the flight's first: what a phone's short panel has no room for is cut from the end
-  const notes = [...v3FlyNotes(), v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : '', v3.key && v3.key.startsWith('all:') && v3.set.length === 1 ? T.v3OnlyOne : '',
+  const guess = !!ref && !!ref.gapGuessed;
+  const notes = [...v3FlyNotes(), guess ? T.v3GapGuess : '', v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : '', v3.key && v3.key.startsWith('all:') && v3.set.length === 1 ? T.v3OnlyOne : '',
     v3.detail ? T.v3DetailOn(Math.round(2 * v3.detail.half)) : ''].filter(Boolean);
   v3.flyNote = v3FlyNotes().join();
   // the voxel's coarse side too: across a slice (in-plane) and between slices - the finest alone flatters the volume
   const [vx, vy, vz] = v3.grid.vox;
   // the series lines step aside in a panel too short for them and the move pad; the notes (what the picture lacks) stay
   const ih = document.createElement('span'); ih.className = 'ih';
-  ih.textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${T.v3Voxel(Math.max(vx, vy).toFixed(2), vz.toFixed(2))}${notes.length ? '\n' : ''}`;
+  ih.textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${T.v3Voxel(Math.max(vx, vy).toFixed(2), guess ? null : vz.toFixed(2))}${notes.length ? '\n' : ''}`;
   const nt = document.createElement('span'); nt.id = 'vNotes'; nt.textContent = notes.join('\n');
   $('vInfo').replaceChildren(ih, nt);
   $('vInfo').classList.toggle('hasnote', notes.length > 0);
@@ -1773,9 +1774,10 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (!ready) return;
-  // a key typed into a control (the level slider, a select) or on the 3D view is theirs, not a slice step
+  // a key typed into a control (the level slider, a select) or in the 3D panel is theirs, not a slice step (a button just
+  // clicked keeps the keyboard, not the arrows)
   const tg = /** @type {HTMLElement} */ (e.target);
-  if (tg && tg.closest && tg.closest('input, select, textarea, button, #vol3d')) return;
+  if (tg && tg.closest && tg.closest('input, select, textarea, #vol3d')) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowRight') void show(idx + 1);
   if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') void show(idx - 1);
 });

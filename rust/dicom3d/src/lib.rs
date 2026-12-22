@@ -342,7 +342,19 @@ pub struct Stack {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub inst: Option<Vec<Option<f64>>>,
+    /// Some(true): no position and no slice thickness in the file, so the distance between the images is made up
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            rename = "gapGuessed",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )
+    )]
+    pub gap_guessed: Option<bool>,
 }
+/// X-ray pictures (one projection each): several in a series are views, never slices of a stack.
+const PROJECTIONS: [&str; 8] = ["CR", "DX", "MG", "PX", "IO", "XA", "RF", "RG"];
 
 /// One series as a stack, from its first and last slice's header fields, and (four or more slices) the
 /// second and the second-to-last. None when it cannot be a 3D stack: one image, a colour or multi-frame
@@ -428,13 +440,12 @@ pub fn stack_info(
         };
     }
     let positioned = step.is_some();
-    let step = step.unwrap_or_else(|| {
-        let t = match hf.thickness {
-            Some(t) if t > 0.0 => t,
-            _ => dc.min(dr),
-        };
-        scale(nrm, t)
-    });
+    let modality = hf.modality.clone().unwrap_or_default();
+    if !positioned && PROJECTIONS.contains(&modality.trim()) {
+        return None;
+    }
+    let thick = hf.thickness.filter(|t| *t > 0.0);
+    let step = step.unwrap_or_else(|| scale(nrm, thick.unwrap_or(dc.min(dr))));
     let first = first.unwrap_or([0.0, 0.0, 0.0]);
     Some(Stack {
         n,
@@ -450,13 +461,14 @@ pub fn stack_info(
         dir: unit(step).unwrap_or(nrm),
         gap: len(step),
         frame_uid: hf.frame_uid.clone().filter(|s| !s.is_empty()),
-        modality: hf.modality.clone().unwrap_or_default(),
+        modality,
         oriented,
         positioned,
         uneven: positioned && uneven,
         pos: None,
         used: None,
         ends: [0, n - 1],
+        gap_guessed: (!positioned && thick.is_none()).then_some(true),
         max_gap: None,
         inst: None,
     })
@@ -547,6 +559,7 @@ pub fn with_positions(st: &Stack, ipps: &[Option<V3>]) -> Option<Stack> {
         gap,
         max_gap: Some(max_gap),
         inst: st.inst.clone(),
+        gap_guessed: None,
         ends: [lo, hi],
         dir: nrm,
         step: scale(nrm, gap),

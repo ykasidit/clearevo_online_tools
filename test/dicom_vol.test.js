@@ -406,4 +406,7 @@ test('a series without any position tags stays a stack placed by its slice thick
   const w = withPositions(st, [null, null, null, null, null]);
   assert.ok(w && !w.positioned && w.pos === null && w.use === null, 'kept as it was');
   assert.equal(planGrid([w], BIG).dims.nz, 5);
+  // the distance is made up, and says so; X-ray pictures without positions are views, no stack
+  assert.ok(st.gapGuessed && w.gapGuessed && !('gapGuessed' in stackInfo({ ...h, thickness: 2 }, h, 5, h, h)));
+  assert.equal(stackInfo({ ...h, modality: 'DX' }, h, 5, h, h), null);
 });

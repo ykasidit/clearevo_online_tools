@@ -118,7 +118,10 @@ export function slicePos(st, i) { return st.pos && st.pos[i] ? st.pos[i] : call(
 // insts: each image's instance number (or null), in file order; they tell which file of a position is missing
 export function withPositions(st, ipps, insts = null) {
   const r = call('withPositions', st, ipps, insts && Array.from(insts, (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null)));
-  return r && { ...st, ...r, use: r.use ? Uint8Array.from(r.use) : null };
+  // positions that were read end a guessed distance (r says it if it still is one)
+  const known = { ...st };
+  delete known.gapGuessed;
+  return r && { ...known, ...r, use: r.use ? Uint8Array.from(r.use) : null };
 }
 export function readAllPositions(st, remote) { return call('readAllPositions', st || null, !!remote); }
 export function mergeSet(stacks, ref, isCT) { return call('mergeSet', stacks, ref, !!isCT); }
