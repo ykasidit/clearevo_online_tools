@@ -16,13 +16,14 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
+import { PLACE_URL, pointWords, placeLink, parsePlace, placeCandidates, imagePoint, imageAt, viewsFor } from './place-logic.js';
 import { engineLoad, engineState, volumeLive, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camSees, camAim, camFace, slicePoint, flyReaches, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree, volSlice } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
 // App identity - the <title> is version-free (stable SERP snippet); bump APP_VERSION alone.
 const APP_NAME = 'DICOM Viewer by ClearEvo.com';
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 const APP_TITLE = `${APP_NAME} v${APP_VERSION}`;
 $('titleText').textContent = APP_TITLE;
 $('aboutVer').textContent = `v${APP_VERSION}`;
@@ -40,7 +41,7 @@ function applyLang(code) {
   $('mode').replaceChildren(new Option(T.modeSimple, 'simple'), new Option(T.modeAdvanced, 'advanced'));
   $('mode').value = mode;
   const lbl = (id, t) => { const el = $(id) && $(id).querySelector('.lbl'); if (el) el.textContent = t; };
-  lbl('bZip', T.open); lbl('bDir', T.folder);
+  lbl('bZip', T.open); lbl('bDir', T.folder); $('bZip').title = T.open;
   $('demoSmallBtn').textContent = T.demoSmall; $('demoCtBtn').textContent = T.demoCT; $('demoMriBtn').textContent = T.demoMRI;
   $('shareBtn').textContent = T.share; $('aboutShare').textContent = T.share;
   lbl('tWL', simple ? T.wlSimple : T.wl); lbl('tBrowse', T.browse); lbl('tPan', T.pan); lbl('tZoom', T.zoom); lbl('tMeasure', T.measure); lbl('tAngle', T.angle); lbl('bMUndo', T.undoPt);
@@ -51,6 +52,7 @@ function applyLang(code) {
   if (!frame && !series.length) drawEmpty();
   if (curSourceLabel) setSource(source, curSourceLabel, remoteUrl);
   v3Lang();
+  placeLang();
 }
 $('lang') && ($('lang').innerHTML = '<option value="en">EN</option><option value="th">ไทย</option>');
 function detectLang() {
@@ -190,7 +192,7 @@ async function openAny(src) {
 async function openRun(src, signal) {
   stopCine();
   for (const f of cache.values()) if (f.bitmap) f.bitmap.close();
-  cache.clear(); inflight.clear(); frame = null; frameOf = null; cur = null; series = []; items = []; bannerMeta = null;
+  cache.clear(); inflight.clear(); unread.clear(); frame = null; frameOf = null; cur = null; series = []; items = []; bannerMeta = null;
   v3Reset();
   $('serieslist').replaceChildren(); drawEmpty(); setBrowseLock(false);
   setSource(src.url ? 'remote' : 'local', sourceLabel(src), src.url);
@@ -218,12 +220,18 @@ async function openRun(src, signal) {
   if (!dd) patientBanner(metas[0]);
   renderSeriesList();
   setBrowseLock(true);
-  await selectSeries(biggestSeries());   // skip 1-frame localizers/topograms - land on the real stack
+  // a link asked for a place: the scan opens at it when it has that very image
+  const want = placeWant, found = want ? await placeFind(want, signal) : null, hit = found && found.hit;
   signal.throwIfAborted();
+  if (want && hit) await placeLand(want, hit);
+  else await selectSeries(biggestSeries());   // skip 1-frame localizers/topograms - land on the real stack
+  signal.throwIfAborted();
+  if (want && found && !hit) placeMissed(want, found);
   await Promise.all([dd ? fillDescriptions(signal) : Promise.resolve(), decodePreviews(signal)]);
   signal.throwIfAborted();
   setBrowseLock(false);
-  toast(T.ready); showGesture(tool);   // teach the active (default) tool once the scan is browsable
+  toast(want && hit ? T.plThere(pointWords(want.p, want.plain)) : T.ready);
+  if (v3.shown !== '3d') showGesture(tool);   // teach the active (default) tool once the scan is browsable
 }
 
 async function metasFromDicomdir(dd, resolve, signal) {
@@ -482,6 +490,7 @@ function scr2img(sx, sy) {
 // blocking one Range request per frame.
 const cache = new Map();       // UNIQUE image id (file name) -> frame
 const inflight = new Set();    // image ids currently decoding
+const unread = new Set();      // ... that did not decode: not asked for ahead again (each failure would ask at once), only when shown
 const prefetchN = prefetchDepth(navigator.deviceMemory);   // decode-ahead depth by device class
 let lastDir = 1;
 const showGate = makeLatestGate();   // latest show() call wins - guards against stale-frame paints
@@ -507,13 +516,13 @@ function cachePut(name, v) {
 // wrong slot)
 function decodeIntoCache(i) {
   const inst = cur.instances[i], name = inst.name;
-  if (cache.has(name) || inflight.has(name)) return;
+  if (cache.has(name) || inflight.has(name) || unread.has(name)) return;
   inflight.add(name);
   void prefetchOne(inst, name);
 }
 async function prefetchOne(inst, name) {
   try { const f = await decodeInstance(inst); cachePut(name, f); }
-  catch { /* a failed prefetch is simply decoded again when shown */ }
+  catch { unread.add(name); }   // decoded again when it is shown
   finally { inflight.delete(name); ensurePrefetch(); }
 }
 function ensurePrefetch() {
@@ -525,11 +534,12 @@ function ensurePrefetch() {
   const b = idx - lastDir; if (inflight.size < DL_CONCURRENCY && b >= 0 && b < n) decodeIntoCache(b);
 }
 
-async function selectSeries(s) {
+async function selectSeries(s, at = null) {
   stopCine();
   // land mid-stack: slice 1 of a thin-slice reformat is the edge of the volume (near-empty)
-  const start = Math.floor((s.instances.length - 1) / 2);
-  cur = s; idx = start; inflight.clear(); zoom = 1; panX = panY = 0; rot = 0; flipH = false; $('bFlip').classList.remove('on'); invert = false; needWL = true; lastDir = 1;
+  const start = at ?? Math.floor((s.instances.length - 1) / 2);
+  if (v3.placeNext && v3.placeNext.s !== s) v3.placeNext = null;   // another series was chosen meanwhile: the place is not of it
+  cur = s; idx = start; inflight.clear(); unread.clear(); zoom = 1; panX = panY = 0; rot = 0; flipH = false; $('bFlip').classList.remove('on'); invert = false; needWL = true; lastDir = 1;
   nameIdx = new Map(s.instances.map((it, i) => [it.name, i]));
   series.forEach((x) => x.el && x.el.classList.toggle('on', x === s));
   $('slice').max = s.instances.length - 1; $('slice').value = start;
@@ -606,7 +616,7 @@ function drawEmpty() {
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
   $('emptyTxt').textContent = T.emptyHint;
   $('emptyWhy').textContent = T.why;
-  $('empty').style.display = 'flex';
+  $('empty').style.display = 'flex'; vp.classList.toggle('start', !cur);   // the start page scrolls under a finger where it is short of room
 }
 // measure/angle markers + value label, shared by the screen render and PNG export
 function drawMeasureOverlay(g, t, w, h) {
@@ -635,11 +645,22 @@ function drawMeasureOverlay(g, t, w, h) {
     }
   }
 }
+// a ring on the slice view around the aimed or shared point, on the slices that pass through it (screen only: a saved
+// image stays the scan's own)
+function drawPlaceMark() {
+  const q = markOnSlice();
+  if (!q) return;
+  const [x, y] = img2scr(q);
+  for (const [c, lw] of [['rgba(0,0,0,.65)', 4], ['#ffd24a', 1.6]]) {
+    ctx.strokeStyle = /** @type {string} */ (c); ctx.lineWidth = /** @type {number} */ (lw);
+    ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.stroke();
+  }
+}
 function render() {
   const { w, h } = fitCanvas();
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
   if (!frame || !cur) { drawEmpty(); return; }   // a slice of the previous CD finishing after a new open: nothing of it is drawn
-  $('empty').style.display = 'none';
+  $('empty').style.display = 'none'; vp.classList.remove('start');
   const off = frame.bitmap ?? paint(frame, wc, ww, invert);
   // fit against the rotated footprint (90/270 swap width/height)
   const fw = rot % 2 ? frame.rows : frame.cols, fh = rot % 2 ? frame.cols : frame.rows;
@@ -654,6 +675,7 @@ function render() {
   if (flipH) ctx.scale(-1, 1);
   ctx.drawImage(off, -dw / 2, -dh / 2, dw, dh);
   ctx.restore();
+  drawPlaceMark();
   drawMeasureOverlay(ctx, lastTf, w, h);
   const p = bannerMeta || {};
   $('ovTL').textContent = [p.patient, p.pid && `ID: ${p.pid}`, p.dob && `DOB: ${p.dob}`, p.sex].filter(Boolean).join('\n');
@@ -708,13 +730,18 @@ async function decodePreviews(signal) {
 // placed in patient space (vol-logic.js), drawn by one WebGL 2 ray march (vol.js). The build is one loop per volume
 // under one AbortController (v3.job): a series switch, a new open, Cancel or the 3D button aborts it. A cancelled
 // build keeps what it placed; Continue reads only the slices it had not placed yet.
+// both layers start partly see-through: the slice shows inside the 3D at first sight, and the sliders, off their ends,
+// say that they move
+const V3_OP = 0.7;
 const v3 = {
   on: localStorage.getItem('ce_3d') !== '0', src: localStorage.getItem('ce_3d_src') === 'all' ? 'all' : 'this',
   vs: null, glTried: false, job: null, key: null, grid: null, buf: null, stacks: new Map(), set: [], chosen: [], plan: [], placed: null,
   isCT: false, looks: [], look: 0, level: 0, cut: true, raf: 0, dragging: false,
   // one view: the camera turns around a point ahead and swims in, through anything; two layers, the 3D and the current
   // slice's own image inside it, each with its opacity (a tick = 0 % or back to where it was)
-  cam: null, glass: null, op3: 1, opS: 1, op3Last: 1, opSLast: 1, sliceKey: null,
+  cam: null, glass: null, op3: V3_OP, opS: V3_OP, op3Last: V3_OP, opSLast: V3_OP, sliceKey: null,
+  // where two views do not fit: the one asked for, and what is on screen now ('both', '3d', 'slice')
+  view: '3d', shown: 'slice', mark: null, placeNext: null, lookNext: null,
   done: 0, skipped: 0, missing: 0, ref: null, otsuT: 64, agreed: new Set(), planBytes: 0, testDelay: 0, range: null, rangeKey: null,
   noGl: false, noStacks: false, msg: null, prog: null, lostMsg: null, fly: null, flyTest: 0, flyPaused: false, detail: null, detailN: 0, camNext: null, detailAsk: null, aimP: null, flyAt: null, flyNote: '',
 };
@@ -817,7 +844,9 @@ function v3Free() {
   v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = ''; $('vInfo').classList.remove('hasnote'); $('vAxes').replaceChildren();
 }
 // a new open: everything about the old scan goes
-function v3Reset() { v3Free(); v3.detail = null; v3.camNext = null; v3.detailAsk = null; v3DetailButton(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
+function v3Reset() { v3Free(); v3.detail = null; v3.camNext = null; v3.detailAsk = null; v3DetailButton(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3.mark = null; v3.placeNext = null; v3.lookNext = null;
+  v3.src = localStorage.getItem('ce_3d_src') === 'all' ? 'all' : 'this'; $('vSrc').value = v3.src;   // a link's This / All was for its scan
+  v3Show(); }
 // why the 3D view cannot be had at all here (no WebAssembly, no WebGL 2, or a CD without a single stack), else null
 function v3Unavailable() {
   const e = engineState();
@@ -836,7 +865,7 @@ function v3Show() {
   const vis = v3.on && !!cur && !na;
   // the panel never takes the slice view's room for nothing: hidden when there is nothing it could show
   v3Panel().hidden = !vis;
-  v3Squeeze();
+  v3Layout();
   $('b3d').classList.toggle('on', v3.on && !na);
   $('b3d').classList.toggle('na', !!na);
   $('b3d').setAttribute('aria-pressed', String(v3.on && !na));
@@ -891,6 +920,7 @@ async function v3Run(k, all, ac) {
       signal.throwIfAborted();
       v3SetProg(null);
       if (series.every((_, j) => !v3.stacks.get(j))) { v3.noStacks = true; v3Show(); render(); return; }
+      v3Layout();   // one view at a time: its picture shows
       v3SetMsg({ t: 'v3NoStack' });
       return;
     }
@@ -904,14 +934,19 @@ async function v3Run(k, all, ac) {
     v3.set = all ? mergeSet(stacks, k, v3.isCT) : [k];
     v3.ref = k;
     const budget = volumeBudget(navigator.deviceMemory), set = v3.set.map((j) => stacks[j]);
+    v3PlaceIn(set, budget);
     v3.grid = v3.detail ? planGridIn(set, budget, v3.detail) : null;
     if (v3.detail && !v3.grid) { v3.detail = null; v3.key = v3Base(v3.key); v3DetailButton(); toast(T.v3DetailMiss); }
     if (!v3.grid) v3.grid = planGrid(set, budget);
     // a new volume: the eye starts outside with all of it in sight (Detail here on / off: from where it looked)
-    v3.cam = v3.camNext ? camAim(v3.grid, v3.camNext.yaw, v3.camNext.pitch, v3.camNext.target, v3.camNext.eye) : camDefault(v3.grid, DEFAULT_VIEW);
+    v3.cam = v3.camNext && v3.camNext.p ? v3PlaceCam(v3.camNext.yaw, v3.camNext.pitch, v3.camNext.p, v3.camNext.eye) : v3.camNext ? camAim(v3.grid, v3.camNext.yaw, v3.camNext.pitch, v3.camNext.target, v3.camNext.eye) : camDefault(v3.grid, DEFAULT_VIEW);
     // a Detail box built around a point keeps it as the aim (Fly down goes there) until the eye moves
-    v3.aimP = v3.camNext && v3.camNext.target ? { p: v3.camNext.target, cam: v3.cam, press: false } : null;
+    v3.aimP = v3.camNext && v3.camNext.target ? { p: v3.camNext.p || v3.camNext.target, cam: v3.cam, press: !!v3.camNext.p && !v3.detail } : null;
     v3.camNext = null;
+    if (v3.mark && v3.mark.early && v3.set.includes(seriesIndex(v3.mark.s)) && !v3.aimP) {
+      v3.cam = camAim(v3.grid, DEFAULT_VIEW.yaw, DEFAULT_VIEW.pitch, v3.mark.p); v3.aimP = { p: v3.mark.p, cam: v3.cam, press: true };
+      v3.mark.early = false;
+    }
     v3.chosen = v3.set.map((j) => chooseSlices(v3.grid, stacks[j]));
     v3.plan = buildPlan(v3.chosen.map((c) => c.list));
     v3.placed = new Uint8Array(v3.plan.length);
@@ -1029,6 +1064,14 @@ function v3FlyNotes() {
     : a && !a.passed && a.shown !== null ? (a.shown < 0 ? T.v3FlyAbove(-a.shown) : T.v3FlyBelow(a.shown)) : '';
   return [lost, at, v3.flyPaused ? T.v3FlyPausedNote : T.v3FlyAsideNote];
 }
+// what the info box says that a move of the eye can change
+// the box ends above the centre mark; when not all of it fits, the series lines go, not half a line of what matters
+function v3InfoFit() {
+  const e = $('vInfo');
+  e.classList.remove('full');
+  if (e.scrollHeight > e.clientHeight + 1) e.classList.add('full');
+}
+function v3NoteKey() { return `${v3AimLive() ? v3.aimP.p.join() : ''};${v3FlyNotes().join()}`; }
 function v3SetInfo() {
   // (also while a new open has emptied the series list and the old volume is not freed yet)
   if (!v3.grid || !series[v3.ref]) { $('vInfo').textContent = ''; $('vInfo').classList.remove('hasnote'); return; }
@@ -1039,27 +1082,35 @@ function v3SetInfo() {
   const guess = !!ref && !!ref.gapGuessed;
   const notes = [...v3FlyNotes(), guess ? T.v3GapGuess : '', v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : '', v3.key && v3.key.startsWith('all:') && v3.set.length === 1 ? T.v3OnlyOne : '',
     v3.detail ? T.v3DetailOn(Math.round(2 * v3.detail.half)) : ''].filter(Boolean);
-  v3.flyNote = v3FlyNotes().join();
+  v3.flyNote = v3NoteKey();
   // the voxel's coarse side too: across a slice (in-plane) and between slices - the finest alone flatters the volume
   const [vx, vy, vz] = v3.grid.vox;
   // the series lines step aside in a panel too short for them and the move pad; the notes (what the picture lacks) stay
   const ih = document.createElement('span'); ih.className = 'ih';
   ih.textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${T.v3Voxel(Math.max(vx, vy).toFixed(2), guess ? null : vz.toFixed(2))}${notes.length ? '\n' : ''}`;
+  const pt = document.createElement('span'); pt.textContent = v3AimLive() ? `${T.plPoint(pointWords(v3.aimP.p, !(ref && ref.oriented)))}\n` : '';
   const nt = document.createElement('span'); nt.id = 'vNotes'; nt.textContent = notes.join('\n');
-  $('vInfo').replaceChildren(ih, nt);
+  $('vInfo').replaceChildren(pt, ih, nt);
   $('vInfo').classList.toggle('hasnote', notes.length > 0);
+  v3InfoFit();
   v3HintPlace();
 }
 function v3SetLooks() {
   const prev = v3.looks[v3.look] && v3.looks[v3.look].key;
   v3.glass = seeThrough(v3.isCT, v3.otsuT);
   v3.looks = [v3.glass.look, ...looks(v3.isCT, v3.otsuT)];
-  const keep = v3.looks.findIndex((l) => l.key === prev);
+  const want = v3.lookNext, asked = want ? v3.looks.findIndex((l) => l.key === want.look) : -1;
+  v3.lookNext = null;
+  const keep = asked >= 0 ? asked : v3.looks.findIndex((l) => l.key === prev);
   const sel = $('vLook');
   sel.replaceChildren(...v3.looks.map((l, j) => new Option(T.v3Look[l.key], String(j))));
   v3.look = keep >= 0 ? keep : 0;
   sel.value = String(v3.look);
-  if (keep < 0) v3.level = v3.looks[v3.look].level;
+  if (keep < 0 || asked >= 0) v3.level = v3.looks[v3.look].level;
+  if (want && asked >= 0 && want.level !== null) {
+    const r = levelRange(v3.looks[asked].kind, v3.isCT);
+    v3.level = Math.max(r.min, Math.min(r.max, want.level));
+  }
   v3SetLevelUi();
 }
 function v3SetLevelUi() {
@@ -1132,7 +1183,7 @@ function v3Paint() {
   if (!w || !h) return;
   const dpr = (window.devicePixelRatio || 1) * ((document.body.style.zoom && parseFloat(document.body.style.zoom) / 100) || 1);
   volFit(v3.vs, w, h, dpr, (navigator.deviceMemory || 4) <= 4 ? 420000 : 900000);
-  if (v3FlyNotes().join() !== v3.flyNote) v3SetInfo();   // the eye moved off the point, or the scan out of the picture
+  if (v3NoteKey() !== v3.flyNote) v3SetInfo();   // the eye moved off the point, or the scan out of the picture
   // the aim: the centre of the picture, what Detail here and Fly down go for (with something drawn to aim at)
   $('vAim').hidden = !(v3.done > 0 && v3.op3 > 0);
   $('vAim').style.top = `${c.offsetTop + h / 2}px`;
@@ -1310,6 +1361,11 @@ function v3FlyStop() {
   v3.flyPaused = false;
   v3FlyButton();
 }
+function v3FlyPause() {
+  if (!v3.fly) return false;
+  v3.fly.abort(); v3.fly = null; v3.flyPaused = true; v3FlyButton();
+  return true;
+}
 function v3FlyButton() {
   const on = !!v3.fly, aside = v3Aside();
   $('vFly').classList.toggle('on', on); $('vFly').setAttribute('aria-pressed', String(on));
@@ -1348,7 +1404,7 @@ async function v3FlyRun(signal, resume, aim) {
 }
 $('vFly').onclick = () => {
   // a second tap pauses where it is, the next goes on from there (Reset starts again from the top)
-  if (v3.fly) { v3.fly.abort(); v3.fly = null; v3.flyPaused = true; v3FlyButton(); return; }
+  if (v3FlyPause()) return;
   // the slice steps aside in a flight: with the 3D layer off there would be nothing to see
   if (!v3.grid || !v3.cam || !v3.done) { toast(T.v3NotBuilt); return; }
   if (!(v3.op3 > 0)) { toast(T.v3FlyNeeds3d); return; }
@@ -1461,7 +1517,9 @@ async function v3Tap(cx, cy) {
 $('b3d').onclick = () => {
   const na = v3Unavailable();
   if (na) { toast(v3Text(na)); return; }
-  v3.on = !v3.on; localStorage.setItem('ce_3d', v3.on ? '1' : '0');
+  // one view at a time, the slice on it: the button brings the 3D; pressed again it switches it off
+  if (v3.on && v3.shown === 'slice' && !$('bViews').hidden) { v3ViewSet('3d'); return; }
+  v3.on = !v3.on; v3.view = '3d'; localStorage.setItem('ce_3d', v3.on ? '1' : '0');
   if (!v3.on) v3Free();
   v3Sync(); render();
 };
@@ -1479,6 +1537,12 @@ $('vLevel').oninput = () => {
 };
 $('vCut').onclick = () => { v3.cut = !v3.cut; $('vCut').classList.toggle('on', v3.cut); $('vCut').setAttribute('aria-pressed', String(v3.cut)); v3Draw(); };
 $('vReset').onclick = () => v3Home();
+$('vShare').onclick = () => { void placeShare(); };
+$('vGoto').onclick = () => placeAsk();
+$('gotoBtn').onclick = () => placeAsk();
+$('plAsk').onclick = () => { placeClose(); placeAsk(); };
+// the toolbar's: always in sight. With a scan open it shares the place, else there is only one to go to
+$('bPlace').onclick = () => { if (cur && frame) void placeShare(); else placeAsk(); };
 // the two layers: a tick puts its opacity to 0 % or back where it was; the slider ticks the box as it leaves 0
 function v3OpUi() {
   for (const { box, rng, txt, v } of [{ box: 'v3On', rng: 'vOp3', txt: 'vOp3Txt', v: v3.op3 }, { box: 'vSlOn', rng: 'vOpS', txt: 'vOpSTxt', v: v3.opS }]) {
@@ -1514,14 +1578,15 @@ for (const [id, which] of [['vOp3', '3d'], ['vOpS', 'slice']]) {
   el.addEventListener('pointerup', () => v3OpKeep(which));
   el.addEventListener('blur', () => v3OpKeep(which));
 }
-$('vSave').onclick = () => {
+function v3SavePng(name) {
   // never an empty picture: nothing built yet, or both layers off
   if (!v3.grid || !v3.done || v3Panel().hidden || !v3.vs || v3.vs.lost || (!(v3.op3 > 0) && !(v3SliceA() > 0 && v3SliceLayer(v3Plane())))) { toast(T.v3NothingYet); return; }
   v3Paint();
   const a = document.createElement('a'); a.href = $('vcv').toDataURL('image/png');
-  a.download = `${defaultPngName().replace(/\.png$/i, '')}_3d.png`; a.click();
+  a.download = `${String(name).replace(/\.png$/i, '').replace(/[^\w.-]+/g, '_') || 'image'}.png`; a.click();
   toast(T.v3Saved);
-};
+}
+$('vSave').onclick = () => v3SavePng(`${defaultPngName()}_3d`);
 $('vCancel').onclick = () => {
   if (!v3.job) return;
   const had = document.activeElement === $('vCancel');
@@ -1565,6 +1630,8 @@ function v3Lang() {
   $('b3d').querySelector('.lbl').textContent = T.v3; $('b3d').title = T.v3Title;
   $('vSrc').replaceChildren(new Option(T.v3This, 'this'), new Option(T.v3All, 'all')); $('vSrc').value = v3.src;
   $('vCut').textContent = T.v3Cut; $('vCut').title = T.v3CutTitle; $('vReset').textContent = T.v3Reset; v3FlyButton(); v3DetailButton(); $('vSave').textContent = T.v3Save;
+  $('vShare').textContent = T.plShare; $('vShare').title = T.plShareTitle; $('vGoto').textContent = T.plGoto; $('vGoto').title = T.plGotoTitle;
+  $('bViews').setAttribute('aria-label', T.vwLabel); $('vw3d').textContent = T.v3; $('vwSlice').textContent = T.v3ShowSlice;
   $('vCancel').textContent = T.v3Cancel; $('vHint').textContent = T.v3Hint;
   $('v3OnTxt').textContent = T.v3Show3d; $('vSlOnTxt').textContent = T.v3ShowSlice;
   $('vOp3').setAttribute('aria-label', T.v3Op3Label); $('vOpS').setAttribute('aria-label', T.v3OpSLabel);
@@ -1589,6 +1656,7 @@ const v3Fit = new ResizeObserver(() => {
   v3Panel().classList.toggle('tight', tight);
   v3Panel().classList.toggle('short', tight && v3Panel().clientHeight - ctlh < V3_INFO_PAD_MIN);
   v3Panel().style.setProperty('--ctlh', `${ctlh}px`);
+  v3InfoFit();
   $('vPad').style.bottom = tight ? '8px' : `${$('vCtl').offsetHeight + 8}px`;   // the pad keeps clear of the controls
   v3HintPlace();
   v3Draw();
@@ -1596,16 +1664,35 @@ const v3Fit = new ResizeObserver(() => {
 v3Fit.observe(v3Panel()); v3Fit.observe($('vCtl')); v3Fit.observe($('vInfo'));
 // the usage hint under the info box (its notes can run to several lines), never over it
 function v3HintPlace() { $('vHint').style.top = `${Math.max(40, $('vInfo').offsetTop + $('vInfo').offsetHeight + 6)}px`; }
-// a phone's main area too short for the slice view (140 px) and the 3D panel (200 px) stacked under the series strip: the two
-// go side by side (the panel would start below the fold and no swipe on either view scrolls the page)
-function v3Squeeze() {
-  const m = $('main'), phone = window.matchMedia('(max-width:700px)').matches;
-  const squeeze = phone && !v3Panel().hidden && m.clientHeight < 84 + 140 + 200;   // stacked: the slice view's and the panel's least heights both fit
-  m.classList.toggle('side', squeeze);
-  m.classList.toggle('wide', squeeze && m.clientWidth >= 520);
-  m.classList.toggle('narrow', squeeze && m.clientWidth < 520);
+// both views side by side where they fit; on a phone or a small tablet one at a time, the 3D first (place-logic.js
+// viewsFor), with a switch in the slice row. A 2D tool, or a series that is no stack, brings the slice view
+function v3Layout() {
+  const m = $('main'), st = cur ? v3.stacks.get(seriesIndex(cur)) : undefined, panel = !v3Panel().hidden;
+  const was = v3.shown;
+  v3.shown = viewsFor({ w: m.clientWidth, h: m.clientHeight, panel, want: v3.view, stack: st === null ? false : st ? true : null });
+  m.classList.toggle('only3d', v3.shown === '3d'); m.classList.toggle('onlyslice', v3.shown === 'slice');
+  // big text or a short screen: the footer goes to one line, the tools lose their words, the series strip its thumbnails
+  const z = (parseFloat(document.body.style.zoom) || 100) / 100, low = window.innerHeight / z < 520;
+  document.body.classList.toggle('lowpage', low); document.body.classList.toggle('iconpage', low && window.innerWidth < 900);   // (a PC window has the room for the words)
+  document.body.classList.toggle('narrowpage', window.innerWidth / z < 320);
+  m.classList.toggle('low', low || m.clientHeight < 330);
+  $('bViews').hidden = !panel || v3.shown === 'both' || st === null;
+  for (const [id, v] of [['vw3d', '3d'], ['vwSlice', 'slice']]) { $(id).classList.toggle('on', v3.shown === v); $(id).setAttribute('aria-pressed', String(v3.shown === v)); }
+  if (v3.shown === 'slice' && was !== 'slice') v3FlyPause();   // a flight nobody sees waits where it is
 }
-new ResizeObserver(v3Squeeze).observe($('main'));
+function v3ViewSet(v) {
+  if (v3.shown === 'both') return;   // nothing to choose, and no choice to remember for a turned tablet
+  v3.view = v;
+  const was = v3.shown;
+  v3Layout();
+  if (v3.shown === was) return;
+  hideGesture();
+  render();
+}
+$('vw3d').onclick = () => v3ViewSet('3d');
+let sliceTaught = false;
+$('vwSlice').onclick = () => { v3ViewSet('slice'); if (!sliceTaught) { sliceTaught = true; showGesture(tool); } };
+new ResizeObserver(v3Layout).observe($('main'));
 // test hook (?test): the 3D state for the browser tests
 if (/[?&]test\b/.test(location.search)) /** @type {any} */ (window).__dicom3d = { v3, get cur() { return cur; }, get idx() { return idx; }, get frame() { return frame; }, series: () => series, plane: () => v3Plane(),
   face(yaw, pitch) { v3.cam = camDefault(v3.grid, { yaw, pitch, zoom: 1 }); v3Draw(); } };
@@ -1639,12 +1726,220 @@ $('demoCtBtn').onclick = () => downloadDemo('ct');
 $('demoMriBtn').onclick = () => downloadDemo('mri');
 // share: native sheet on phones (LINE/WhatsApp etc.), copy-link on desktop. No tracking.
 async function shareTool() {
-  const url = 'https://www.clearevo.com/dicom/';
+  const url = PLACE_URL;
   if (navigator.share) { try { await navigator.share({ title: APP_NAME, url }); } catch {} return; }
   try { await navigator.clipboard.writeText(url); toast(T.shareCopied); } catch { toast(`${T.shareManual} ${url}`, true); }
 }
 $('shareBtn').onclick = () => { void shareTool(); };
 $('aboutShare').onclick = () => { void shareTool(); };
+// ---- a place in the scan, shared as a link ----
+// "Share this place" writes a link with the file's name, the SHA-256 of the image on view, the point and the view (no
+// image, no patient tag). Whoever gets it opens the link and then their own copy of the scan: the viewer looks for that
+// very image and goes there. The part after # never leaves the browser, and index.html takes it off the address before
+// Google's visit counter loads (a file name can be somebody's name).
+let placeWant = null;      // the place a link asked for, until a scan that has it is open
+let placeSpec = null;      // what the bar under the toolbar says ({ t: string key, a: arguments })
+let placeMade = null;      // the place in the share dialog
+let placing = null;        // the AbortController of a search in the open scan
+function placeKeep(link) { try { if (link) sessionStorage.setItem('ce_place', link); else sessionStorage.removeItem('ce_place'); } catch { /* kept for this page only */ } }
+async function sha256(bytes) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return [...h].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+function placeBar(spec) {
+  placeSpec = spec;
+  $('placeBar').hidden = !spec;
+  if (!spec) return;
+  $('placeTxt').textContent = v3Text(spec.t, spec.a);
+  // one of this page's own demo scans: it can be fetched here
+  const demo = placeWant && Object.keys(DEMOS).find((k) => DEMOS[k].url.split('/').pop() === placeWant.f);
+  $('placeDemo').hidden = !demo || spec.t === 'plBadLink'; $('placeDemo').textContent = T.plDemo;
+  $('placeDemo').onclick = () => { if (demo) downloadDemo(demo); };
+  $('placeX').setAttribute('aria-label', T.plClose);
+}
+function placeWanted(pl) {
+  placeWant = pl;
+  placeBar({ t: 'plWant', a: [pl.f, pl.s, pl.i, pointWords(pl.p, pl.plain)] });
+}
+// the open scan's image with the place's SHA-256: hit { s, i }, or null; bad: an image that could be the one was not read
+async function placeFind(pl, signal) {
+  let bad = false;
+  for (const c of placeCandidates(series, pl)) {
+    let sha = null;
+    try { sha = await sha256(await series[c.s].instances[c.i].item.getBytes()); } catch (e) { if (isAbort(e)) throw e; bad = true; }
+    signal.throwIfAborted();
+    if (sha === pl.sha) return { hit: c, bad };
+  }
+  return { hit: null, bad };
+}
+function placeMissed(pl, found) { placeBar({ t: found.bad ? 'plUnread' : 'plNoMatch', a: [pl.f, pl.s, pl.i] }); }
+// go there: the slice first (it is there at once), the 3D as soon as it is built (v3PlaceIn)
+async function placeLand(pl, hit) {
+  const s = series[hit.s], key = v3.key;
+  placeWant = null; placeKeep(null); placeBar(null);
+  v3.on = true; v3.view = '3d';
+  v3.src = pl.all ? 'all' : 'this'; $('vSrc').value = v3.src;   // as it was shared (the person's own choice stays stored)
+  v3.mark = { p: pl.p, s }; v3.placeNext = { pl, s };
+  if (cur === s) await show(hit.i); else await selectSeries(s, hit.i);
+  if (cur !== s) return;
+  if (frame && !frame.bitmap && pl.ww !== null) { wc = pl.wc; ww = pl.ww; presetSel.value = '0'; }
+  render();
+  if (v3Unavailable()) { v3.placeNext = null; return; }
+  if (v3.key === key) v3PlaceNow();   // else its build is on its way and takes the place with it
+}
+// the view of a place onto the volume on screen, or a new build where that is not the one
+function v3PlaceNow() {
+  if (!v3.placeNext) return;
+  const pl = v3.placeNext.pl;
+  if (v3.key === null) { v3Sync(); return; }
+  if (!v3.grid || !v3.done || v3.job || pl.box || v3.detail || !v3.key.startsWith(`${v3.src}:`) || !v3.set.includes(seriesIndex(cur))) { v3.detail = null; v3DetailButton(); v3Free(); v3Sync(); return; }
+  v3.placeNext = null;
+  v3FlyStop();
+  v3PlaceLook(pl); v3SetLooks();
+  v3.cam = v3PlaceCam(pl.yaw ?? DEFAULT_VIEW.yaw, pl.pitch ?? DEFAULT_VIEW.pitch, pl.p, pl.e);
+  v3.aimP = { p: pl.p, cam: v3.cam, press: true };
+  v3SetInfo(); v3Draw();
+}
+// in a build: the place it was started for sets its box (Detail here), its camera and its look
+function v3PlaceIn(set, budget) {
+  const next = v3.placeNext;
+  v3.placeNext = null;
+  if (!next || !v3.set.includes(seriesIndex(next.s))) return;
+  const pl = next.pl;
+  if (pl.box) {
+    const base = v3Base(v3.key);
+    v3.detail = { ...detailRegion(set, budget, pl.box), n: ++v3.detailN, base }; v3.key = `${base}|d${v3.detail.n}`; v3DetailButton();
+  }
+  v3.camNext = { yaw: pl.yaw ?? DEFAULT_VIEW.yaw, pitch: pl.pitch ?? DEFAULT_VIEW.pitch, target: pl.p, eye: pl.e, p: pl.p };
+  v3PlaceLook(pl);
+}
+// the eye of a place exactly where it was: camAim keeps the eye of a Detail box off its point and no further than the
+// whole scan needs; a shared view may be nearer (a paused flight) or further (at most what swimming back allows)
+const EYE_FAR = 3;
+function v3PlaceCam(yaw, pitch, p, eye) {
+  const c = camAim(v3.grid, yaw, pitch, p, eye);
+  if (!eye) return c;
+  const d = Math.max(0.1, Math.min(EYE_FAR * v3.grid.radius, Math.hypot(...eye.map((v, k) => v - p[k]))));
+  return { ...c, dist: d, pos: p.map((v, k) => v + ((c.pos[k] - v) / c.dist) * d) };
+}
+function v3PlaceLook(pl) {
+  if (pl.look) v3.lookNext = { look: pl.look, level: pl.level };
+  if (pl.o3 !== null) { v3OpSet('3d', pl.o3); v3OpSet('slice', pl.oS); v3OpKeep('3d'); v3OpKeep('slice'); }
+  if (pl.cut !== null && pl.cut !== v3.cut) $('vCut').click();
+}
+// is a point in the Detail box on screen (a slice elsewhere may be on view beside it)
+function v3InBox(p) {
+  const r = v3.stacks.get(v3.ref), b = v3.detail;
+  return !!b && !!r && [r.X, r.Y, r.N].every((a) => Math.abs(a.reduce((t, v, n) => t + v * (p[n] - b.center[n]), 0)) <= b.half + v3.grid.voxel);
+}
+// the place on screen. With the 3D in sight: the aimed point (else what the centre mark is on) and the eye. On the slice
+// view alone, or with no 3D of this series: the ringed point, else the middle of that slice (the dialog says so)
+async function placeShare() {
+  const s = cur, i = idx, k = seriesIndex(s), st = v3.stacks.get(k), l = v3.looks[v3.look], has = v3Has(k) && !!l;
+  if (!s || !frame || !frameIsCurrent()) return;
+  if (!has && v3.shown === '3d') { toast(T.v3NotBuilt); return; }
+  v3FlyPause();   // the flight waits while the dialog is up, at the place that is shared
+  let p = null, middle = false;
+  if (v3.shown === 'slice' || !has) {
+    const r = vp.getBoundingClientRect(), ring = v3.mark && !v3.mark.mid ? markOnSlice() : null, q0 = ring && img2scr(ring);
+    // a pressed point counts while its ring is in sight; the middle taken for an earlier share is no choice
+    const at = q0 && q0[0] >= 0 && q0[1] >= 0 && q0[0] <= vp.clientWidth && q0[1] <= vp.clientHeight ? ring : null, q = at || sliceAt(r.left + r.width / 2, r.top + r.height / 2);
+    if (!q) { toast(T.plPressFirst); return; }
+    middle = !at;
+    if (has) { if (!v3AimSlice(q)) return; } else {
+      p = imageAt(frame.ipp, dsNums(frame.iop, 6), frame.spacing, q);
+      if (!p) { placeAsk(T.plNoPos); return; }
+    }
+  }
+  if (has) {
+    const c = $('vcv'), chosen = v3AimLive();
+    p = v3AimPoint(v3Ray(c.clientWidth || 1, c.clientHeight || 1)) || v3.cam.target;
+    // what is shared becomes the chosen point here too: the view turns around it from now on (the same picture: it lies
+    // on the line the eye looks along), as it will for whoever opens the link
+    if (!chosen) {
+      v3.cam = { ...v3.cam, target: p, dist: Math.hypot(...p.map((v, n) => v - v3.cam.pos[n])) };
+      v3.aimP = { p, cam: v3.cam, press: !v3.detail };   // in a Detail box its button stays the way back to the whole scan
+    }
+  }
+  v3.mark = { p, s, mid: middle, early: !has && !middle };
+  const cam = has ? v3.cam : null, it = s.instances[i], gray = !!frame && !frame.bitmap;
+  const named = source === 'remote' || /\.(zip|tar|dcm)$/i.test(curSourceLabel || '');
+  /** @type {any} */
+  const pl = { f: named ? curSourceLabel : '', sha: '', s: s.num === 9999 ? null : s.num ?? null, i: i + 1, n: s.instances.length, k: it.instance ?? null, p, e: cam && cam.pos,
+    yaw: cam && cam.yaw, pitch: cam && cam.pitch, look: has ? l.key : null, level: has ? v3.level : null, o3: has ? v3.op3 : null, oS: has ? v3.opS : null, cut: has ? v3.cut : null, wc: gray ? wc : null, ww: gray ? ww : null,
+    box: has && v3InBox(p) ? v3.detail.center : null, all: has && v3.src === 'all', plain: has && !st.oriented };
+  try { pl.sha = await sha256(await it.item.getBytes()); } catch (e) { toast(T.plNoSha(e.message)); return; }
+  if (cur !== s || document.querySelector('dialog[open]')) return;
+  placeMade = pl;
+  $('plNameRow').hidden = !pl.f; /** @type {HTMLInputElement} */ ($('plNameOn')).checked = true;
+  $('plSend').hidden = !navigator.share;
+  $('plNote').textContent = `${middle ? `${T.plMiddle} ` : ''}${T.plNote}`;
+  placeText(); $('shareDlg').showModal(); $('plCopy').focus(); $('plTxt').scrollTop = 0;
+  v3SetInfo(); render();
+}
+function placeText() {
+  const pl = placeMade; if (!pl) return;
+  const f = /** @type {HTMLInputElement} */ ($('plNameOn')).checked ? pl.f : '';
+  $('plTxt').value = T.plMessage(f, pl.s, pl.i, pl.n, pointWords(pl.p, pl.plain), pl.sha, placeLink({ ...pl, f }));
+}
+async function placeCopy() {
+  const t = $('plTxt').value;
+  try { await navigator.clipboard.writeText(t); placeClose(); toast(T.shareCopied); }
+  catch { if (!$('shareDlg').open) return; $('plTxt').focus(); $('plTxt').select(); $('plNote').textContent = T.plCopyByHand; }
+}
+async function placeSend() {
+  try { await navigator.share({ text: $('plTxt').value }); placeClose(); }
+  catch (e) { if (!isAbort(e)) await placeCopy(); }   // a closed share sheet is a no; one the browser refuses is not
+}
+// (a modal dialog of the browser: Escape closes it, Tab stays in it, the focus goes back to its button)
+function placeClose() { for (const id of ['shareDlg', 'gotoDlg']) if ($(id).open) $(id).close(); }
+function placeAsk(why = '') { $('gtTxt').value = ''; $('gtErr').textContent = why; $('gotoDlg').showModal(); $('gtTxt').focus(); }
+// a pasted link: in the scan that is open, else once one is
+async function placeGo(pl) {
+  if (placing) placing.abort();
+  const ac = new AbortController(); placing = ac;
+  placeWanted(pl);
+  if (!series.length || !cur) { placing = null; return; }
+  try {
+    const found = await placeFind(pl, ac.signal), hit = found.hit;
+    ac.signal.throwIfAborted();
+    if (placeWant !== pl) return;   // an open meanwhile has taken it
+    if (!hit) { placeMissed(pl, found); return; }
+    await placeLand(pl, hit);
+    toast(T.plThere(pointWords(pl.p, pl.plain)));
+  } catch (e) { if (!isAbort(e)) toast(T.cannotDisplay(e.message)); }
+  finally { if (placing === ac) placing = null; }
+}
+function placeTake(text) {
+  const pl = parsePlace(text);
+  if (!pl) { placeKeep(null); placeWant = null; placeBar({ t: 'plBadLink', a: [] }); return; }
+  placeKeep(text);   // a phone may drop the page while its file picker is open
+  void placeGo(pl);
+}
+function placeLang() {
+  $('gotoBtn').textContent = T.plGotoStart; $('plAsk').textContent = T.plGotoStart;
+  $('bPlace').querySelector('.lbl').textContent = T.plTool; $('bPlace').title = T.plToolTitle; $('bPlace').setAttribute('aria-label', T.plToolTitle);
+  $('plTitle').textContent = T.plShare; $('plNameTxt').textContent = T.plNameIn; $('plNote').textContent = T.plNote;
+  $('plClose').textContent = T.plClose; $('plCopy').textContent = T.plCopy; $('plSend').textContent = T.plSend;
+  $('gtLbl').textContent = T.plPaste; $('gtCancel').textContent = T.pngCancel; $('gtGo').textContent = T.plGo;
+  placeText(); placeBar(placeSpec);
+}
+$('plNameOn').onchange = placeText;
+$('plClose').onclick = placeClose; $('gtCancel').onclick = placeClose;
+$('plCopy').onclick = () => { void placeCopy(); };
+$('plSend').onclick = () => { void placeSend(); };
+$('gtGo').onclick = () => {
+  const pl = parsePlace($('gtTxt').value);
+  if (!pl) { $('gtErr').textContent = T.plBadLink; $('gtTxt').focus(); return; }
+  placeClose(); placeTake($('gtTxt').value);
+};
+$('placeX').onclick = () => { if (placing) { placing.abort(); placing = null; } placeWant = null; placeKeep(null); placeBar(null); };
+// beside the dialog closes it - pressed there too: letting go there after marking text is no such tap
+for (const id of ['shareDlg', 'gotoDlg']) {
+  let down = false;
+  $(id).addEventListener('pointerdown', (e) => { down = e.target === $(id); });
+  $(id).onclick = (e) => { if (down && e.target === $(id)) placeClose(); };
+}
 // blink the open buttons until a scan is opened - the one action the start page needs
 function setOpenBlink(on) { for (const id of ['bZip', 'bDir']) $(id).classList.toggle('blinkOpen', on); }
 setOpenBlink(true);
@@ -1662,7 +1957,7 @@ function showGesture(t) {
 }
 function hideGesture() { $('gesture').style.display = 'none'; $('gestIcon').style.animation = ''; }
 for (const [id, t] of TOOLS) {
-  $(id).onclick = () => { tool = t; for (const [id2, t2] of TOOLS) $(id2).classList.toggle('on', t2 === tool); showGesture(t); };
+  $(id).onclick = () => { tool = t; for (const [id2, t2] of TOOLS) $(id2).classList.toggle('on', t2 === tool); v3ViewSet('slice'); showGesture(t); };
 }
 $('bMUndo').onclick = () => { if (measure.length) { measure.pop(); render(); } };
 async function showTags() {
@@ -1684,10 +1979,10 @@ async function showTags() {
   el.textContent = rows.join('\n');
   el.style.display = 'block';
 }
-$('bTags').onclick = () => { void showTags(); };
-$('bReset').onclick = () => { zoom = 1; panX = panY = 0; rot = 0; flipH = false; $('bFlip').classList.remove('on'); if (frame) { wc = frame.wc0; ww = frame.ww0; } presetSel.value = '0'; render(); };
-$('bRotate').onclick = () => { rot = (rot + 1) % 4; render(); };
-$('bFlip').onclick = () => { flipH = !flipH; $('bFlip').classList.toggle('on', flipH); render(); };
+$('bTags').onclick = () => { v3ViewSet('slice'); void showTags(); };
+$('bReset').onclick = () => { zoom = 1; panX = panY = 0; rot = 0; flipH = false; $('bFlip').classList.remove('on'); if (frame) { wc = frame.wc0; ww = frame.ww0; } presetSel.value = '0'; if (v3.shown === '3d') v3Home(); render(); };
+$('bRotate').onclick = () => { rot = (rot + 1) % 4; v3ViewSet('slice'); render(); };
+$('bFlip').onclick = () => { flipH = !flipH; v3ViewSet('slice'); $('bFlip').classList.toggle('on', flipH); render(); };
 // snapshot: save the current windowed slice as a native-resolution PNG.
 // Toast the file name on success (on phones the save is otherwise silent).
 function defaultPngName() {
@@ -1712,14 +2007,15 @@ function capturePng(name) {
     toast(`${fn} ${T.pngSaved}`);
   } catch (e) { toast(T.pngFail + e.message); }
 }
-$('bCapture').onclick = () => { if (frame) capturePng(defaultPngName()); };
+// what is on the screen is what is saved
+$('bCapture').onclick = () => { if (v3.shown === '3d') v3SavePng(`${defaultPngName()}_3d`); else if (frame) capturePng(defaultPngName()); };
 // "PNG as…" asks for the name in a dialog of the page, never the browser prompt box (house rule); Enter saves, Escape cancels
 function closePngDlg() { $('pngDlg').style.display = 'none'; }
 $('bCaptureAs').onclick = () => {
   if (!frame) return;
-  $('pngName').value = defaultPngName(); $('pngDlg').style.display = 'flex'; $('pngName').focus(); $('pngName').select();
+  $('pngName').value = `${defaultPngName()}${v3.shown === '3d' ? '_3d' : ''}`; $('pngDlg').style.display = 'flex'; $('pngName').focus(); $('pngName').select();
 };
-$('pngOk').onclick = () => { const name = $('pngName').value.trim(); closePngDlg(); if (name && frame) capturePng(name); };
+$('pngOk').onclick = () => { const name = $('pngName').value.trim(); closePngDlg(); if (!name) return; if (v3.shown === '3d') v3SavePng(name); else if (frame) capturePng(name); };
 $('pngCancel').onclick = closePngDlg;
 $('pngName').onkeydown = (e) => { if (e.key === 'Enter') $('pngOk').click(); if (e.key === 'Escape') closePngDlg(); };
 $('pngDlg').onclick = (e) => { if (e.target === $('pngDlg')) closePngDlg(); };
@@ -1760,6 +2056,7 @@ $('bPrev').onclick = () => { if (ready) void show(idx - 1); };
 $('bNext').onclick = () => { if (ready) void show(idx + 1); };
 $('slice').oninput = () => { if (ready) void show(+$('slice').value); };
 vp.addEventListener('wheel', (e) => {
+  if (vp.classList.contains('start')) return;   // the start page scrolls
   e.preventDefault();
   const a = wheelAction(e.ctrlKey, e.deltaY, zoom);
   if (a.zoom !== undefined) { if (frame) { zoom = a.zoom; render(); } }
@@ -1767,6 +2064,7 @@ vp.addEventListener('wheel', (e) => {
 }, { passive: false });
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { $('about').style.display = 'none'; $('tags').style.display = 'none'; closePngDlg(); }
+  if (document.querySelector('dialog[open]')) return;   // the keys are the dialog's
   if (e.ctrlKey || e.metaKey) {   // Ctrl +/- zooms the image (not the browser)
     if (e.key === '=' || e.key === '+') { e.preventDefault(); zoom = clampZoom(zoom * 1.2); render(); }
     else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoom = clampZoom(zoom / 1.2); render(); }
@@ -1797,19 +2095,44 @@ async function pressRun(signal, x, y) {
   press = null;
   v3AimAt(x, y);
 }
-function v3AimAt(x, y) {
-  if (v3Panel().hidden || !v3.grid || !v3.done || !frame || !lastTf || !cur) return;
-  const k = seriesIndex(cur), st = v3.stacks.get(k);
-  // a stack without orientation tags is aimed on the same made-up axes its volume was built on
-  if (!st || !v3.set.includes(k)) { toast(T.v3AimOther); return; }
+// the image point of the slice view under (x, y), in image pixels; null beside the image
+function sliceAt(x, y) {
+  if (!frame || !lastTf || !cur) return null;
   const r = vp.getBoundingClientRect(), lp = clickToLocal(x, y, r, vp.clientWidth, vp.clientHeight), q = scr2img(lp.x, lp.y);
-  const cols = frame.cols || st.cols, rows = frame.rows || st.rows;
-  if (!(q.x >= 0 && q.y >= 0 && q.x <= cols && q.y <= rows)) return;
+  return q.x >= 0 && q.y >= 0 && q.x <= frame.cols && q.y <= frame.rows ? q : null;
+}
+// the ringed point when it is on the slice on view
+function markOnSlice() {
+  const m = v3.mark, st = v3.stacks.get(seriesIndex(cur));
+  const same = !!m && (cur === m.s || (!!v3.grid && v3.set.includes(seriesIndex(cur)) && v3.set.includes(seriesIndex(m.s))));   // one patient space
+  const q = same && frameIsCurrent() ? imagePoint(frame.ipp, dsNums(frame.iop, 6), frame.spacing, m.p) : null;
+  return q && q.off <= Math.max(0.5, st ? st.gap / 2 : 0) && q.x >= 0 && q.y >= 0 && q.x <= frame.cols && q.y <= frame.rows ? q : null;
+}
+function v3Has(k) { return !v3Panel().hidden && !!v3.grid && !!v3.done && !!v3.cam && v3.set.includes(k) && !!v3.stacks.get(k); }
+// the 3D turned to an image point of the slice on view, which becomes the chosen point; false when it cannot
+function v3AimSlice(q) {
+  // (a stack without orientation tags is aimed on the same made-up axes its volume was built on)
+  const st = v3.stacks.get(seriesIndex(cur));
   const P = slicePoint((frameIsCurrent() && frame.ipp) || slicePos(st, idx), st.X, st.Y, st.dc, st.dr, q.x, q.y);
-  const cam = camFace(v3.grid, v3.cam || camDefault(v3.grid, DEFAULT_VIEW), P, st.N, st.Y.map((v) => -v));
-  if (!cam) return;
+  const cam = camFace(v3.grid, v3.cam, P, st.N, st.Y.map((v) => -v));
+  if (!cam) return false;
   v3FlyStop();
   v3.cam = cam; v3.aimP = { p: P, cam, press: true };
+  v3.mark = { p: P, s: cur };
+  return true;
+}
+function v3AimAt(x, y) {
+  const q = sliceAt(x, y); if (!q) return;
+  if (!v3Has(seriesIndex(cur))) {
+    // no 3D of this series to aim (with one of another on screen that is said): the point is ringed, for Share place
+    const other = !v3Panel().hidden && v3.grid && v3.done ? `${T.v3AimOther}. ` : '';
+    const p = frameIsCurrent() && imageAt(frame.ipp, dsNums(frame.iop, 6), frame.spacing, q);
+    // (early: a 3D of this series built later starts aimed at it, v3Run)
+    if (p) { v3.mark = { p, s: cur, early: true }; render(); toast(other + T.plMarked); } else if (other) toast(T.v3AimOther);
+    return;
+  }
+  if (!v3AimSlice(q)) return;
+  v3ViewSet('3d'); render();
   $('vHint').hidden = true;
   toast(T.v3Aimed);
   v3SetInfo(); v3Draw();
@@ -1829,6 +2152,7 @@ vp.addEventListener('pointerdown', (e) => {
   // don't capture the pointer for overlay controls (demo buttons etc.) - capture
   // steals the pointerup and the button never gets its click.
   if (/** @type {HTMLElement} */ (e.target).closest('button, select, a, input')) return;
+  if (vp.classList.contains('start')) return;   // nothing open: the finger scrolls the start page
   hideGesture();   // user is doing the gesture - get the demo out of the way
   vp.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY, moved: 0 });
   if (pts.size === 2) {
@@ -1910,5 +2234,18 @@ async function capHook() {
   if (frame) $('srcbadge').style.display = 'none';
 }
 if (location.hash.startsWith('#cap=')) void capHook();
+// a shared place: the link this page was opened with, or one pasted into its address later
+function placeFromPage() {
+  let t = /** @type {any} */ (window).__place || '';
+  /** @type {any} */ (window).__place = '';
+  if (!t && location.hash.startsWith('#at=')) { t = location.hash; history.replaceState(null, '', location.pathname + location.search); }
+  return t;
+}
+{
+  let t = placeFromPage();
+  if (!t) try { t = sessionStorage.getItem('ce_place') || ''; } catch { /* no storage: nothing kept */ }
+  if (t) placeTake(t);
+}
+window.addEventListener('hashchange', () => { const t = placeFromPage(); if (t) placeTake(t); });
 // the page is up: now the 3D engine's file
 if (v3.on) void v3Engine();

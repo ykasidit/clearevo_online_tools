@@ -94,7 +94,7 @@ const ui = await evalJs(`(() => ({ look: ${H}.v3.looks[${H}.v3.look].key, on3: d
 const aim = await evalJs(`(() => { const a = document.getElementById('vAim').getBoundingClientRect(), c = document.getElementById('vcv').getBoundingClientRect();
   return { shown: !document.getElementById('vAim').hidden, dx: a.left + a.width / 2 - (c.left + c.width / 2), dy: a.top + a.height / 2 - (c.top + c.height / 2) }; })()`);
 check('a mark at the centre of the picture shows what Detail here and Fly down aim at', aim.shown && Math.abs(aim.dx) < 1.5 && Math.abs(aim.dy) < 1.5, JSON.stringify(aim));
-check('one view by default: see-through 3D and the slice both ticked at 100 %, the move pad shown', ui.look === 'glass' && ui.on3 && ui.onS && ui.op3 === '100' && ui.opS === '100' && ui.pad, JSON.stringify(ui));
+check('one view by default: see-through 3D and the slice both ticked at 70 % (partly see-through, so the sliders show that they move), the move pad shown', ui.look === 'glass' && ui.on3 && ui.onS && ui.op3 === '70' && ui.opS === '70' && ui.pad, JSON.stringify(ui));
 // the layers: unticking moves the slider to 0, ticking brings it back; the slider ticks the box
 const layers = async (on3, onS) => {
   for (const [box, want] of [['v3On', on3], ['vSlOn', onS]]) await evalJs(`(() => { const b = document.getElementById('${box}'); if (b.checked !== ${want}) b.click(); return 1; })()`);
@@ -104,7 +104,7 @@ const both = await layers(true, true), sliceOnly = await layers(false, true), no
 const off = await evalJs(`[document.getElementById('vOp3').value, document.getElementById('vOpS').value]`);
 const only3 = await layers(true, false);
 const back = await evalJs(`[document.getElementById('vOp3').value, document.getElementById('vOpS').value]`);
-check('unticking a layer puts its slider to 0, ticking it brings it back', off[0] === '0' && off[1] === '0' && back[0] === '100' && back[1] === '0', JSON.stringify({ off, back }));
+check('unticking a layer puts its slider to 0, ticking it brings it back', off[0] === '0' && off[1] === '0' && back[0] === '70' && back[1] === '0', JSON.stringify({ off, back }));
 check('the slice is drawn inside the 3D as its own layer: slice alone paints, nothing ticked paints nothing', sliceOnly > 0.005 && none < 0.002 && only3 > 0.02 && both > 0.02, JSON.stringify({ both, sliceOnly, none, only3 }));
 await evalJs(`(() => { const r = document.getElementById('vOpS'); r.value = '40'; r.dispatchEvent(new Event('input')); return 1; })()`);
 check('moving a slider off 0 ticks its box', await evalJs(`document.getElementById('vSlOn').checked && ${H}.v3.opS === 0.4`));
@@ -293,13 +293,13 @@ await drop(['us_clip.dcm']);
 await until(`${H}.series().length === 1`);
 check('a CD of clips only: the panel steps aside (the slice view keeps its room) and the 3D button says why', await until(`document.getElementById('vol3d').hidden && document.getElementById('b3d').classList.contains('na') && /stack/.test(document.getElementById('b3d').title)`, 15000));
 
-// ---- phone: the panel goes below the slice view ----
+// ---- phone: one view at a time, the 3D first ----
 await load(500, 900, true);
 await drop(AX);
 await until(`${H}.series().length === 1`);
 check('phone: builds too', await until(built, 60000));
-const pl = await evalJs(`(() => { const a = document.getElementById('vol3d').getBoundingClientRect(), b = document.getElementById('viewport').getBoundingClientRect(); return { a: [a.top, a.height, a.width], b: [b.bottom, b.height], doc: document.documentElement.scrollWidth }; })()`);
-check('phone: 3D below the slice view, full width, both at least 180 px tall, no sideways scroll', pl.a[0] >= pl.b[0] - 1 && pl.a[2] >= 490 && pl.a[1] >= 180 && pl.b[1] >= 180 && pl.doc <= 500, JSON.stringify(pl));
+const pl = await evalJs(`(() => { const a = document.getElementById('vol3d').getBoundingClientRect(), b = document.getElementById('viewport').getBoundingClientRect(); return { a: [a.top, a.height, a.width], b: [b.width, b.height], doc: document.documentElement.scrollWidth }; })()`);
+check('phone: the 3D alone in the main area, full width and tall (the slice view behind its switch: dicom_place.mjs), no sideways scroll', pl.a[2] >= 490 && pl.a[1] >= 400 && pl.b[0] === 0 && pl.doc <= 500, JSON.stringify(pl));
 const ctl = await evalJs(`(() => { const c = document.getElementById('vCtl'), r = c.getBoundingClientRect(); const fits = [...c.querySelectorAll(':scope > *')].every((e) => { const b = e.getBoundingClientRect(); return b.right <= r.right + 1 && b.left >= r.left - 1; }); return { fits, scrolls: getComputedStyle(c).overflowX === 'auto' && c.scrollWidth > c.clientWidth, page: document.documentElement.scrollWidth }; })()`);
 check('phone: the 3D controls fit the width, or (a short panel) scroll in their own row - never the page', (ctl.fits || ctl.scrolls) && ctl.page <= 500, JSON.stringify(ctl));
 const pad = await evalJs(`(() => { const p = document.getElementById('vPad').getBoundingClientRect(), v = document.getElementById('vol3d').getBoundingClientRect(), c = document.getElementById('vCtl').getBoundingClientRect(); return { inPanel: p.left >= v.left && p.right <= v.right && p.top >= v.top && p.bottom <= v.bottom + 1, clear: p.bottom <= c.top + 1 || p.top >= c.bottom - 1, shown: p.width > 0 }; })()`);

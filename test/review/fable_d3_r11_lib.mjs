@@ -26,6 +26,8 @@ export async function openPhantom(desc, src = 'this') {
   let ok = await until(`${H}.series().length === 3`);
   await pickSeries(desc);
   ok = ok && await until(`!!${H}.cur && ${H}.cur.desc === ${JSON.stringify(desc)}`) && await until(built, 90000);
+  // both layers start at 70 % since 1.10; these scenarios are about full ones (KEEP_OP=1: as the page starts)
+  if (!process.env.KEEP_OP) await evalJs(`(() => { for (const id of ['vOp3', 'vOpS']) { const s = document.getElementById(id); s.value = '100'; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('blur')); } return 1; })()`);
   await sleep(400);
   check(`setup: "${desc}" opens and its 3D builds`, ok);
   return ok;
@@ -48,8 +50,9 @@ export async function key(k, code, vk) {
 export async function flyTo(z) {
   await evalJs(`(${H}.v3.flyTest = 4, 1)`);
   await click('vFly');
-  const ok = await until(`!${H}.v3.fly || ${H}.v3.cam.pos[2] <= ${z}`, 60000);
-  await evalJs(`(${H}.v3.flyTest = 0.0005, 1)`);
+  // watched in the page: over the wire, on a busy machine, the eye was through the ball before the hold arrived
+  const ok = await evalJs(`new Promise((done) => { const t0 = performance.now(), t = setInterval(() => { const v = ${H}.v3, there = !v.fly || v.cam.pos[2] <= ${z};
+    if (there || performance.now() - t0 > 60000) { clearInterval(t); v.flyTest = 0.0005; done(there); } }, 5); })`, true);
   await settle();
   return ok && await evalJs(`!!${H}.v3.fly`);
 }

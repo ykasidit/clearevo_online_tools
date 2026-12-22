@@ -53,7 +53,6 @@ for (const [w, h] of [[390, 844], [360, 740]]) {
   const seen = new Set();
   const look = async (ms) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(150)) for (const id of await told()) seen.add(id); };
   await look(4500);   // past the slice view's own gesture demo (3.2 s)
-  const tight = await evalJs(`document.getElementById('vol3d').classList.contains('tight')`);
   // the 3D layer off, the mark on nothing: the toasts that say how to aim
   await evalJs(`(document.getElementById('v3On').click(), 1)`);
   await click('vDetail'); await look(600);
@@ -66,12 +65,13 @@ for (const [w, h] of [[390, 844], [360, 740]]) {
   await evalJs(`(${H}.v3.flyTest = 0, 1)`);
   await click('vReset');
   // the gesture itself works on the phone: a finger held on the slice view
+  await click('vwSlice'); await settle();   // one view at a time on a phone since 1.10
   const [x, y] = await evalJs(`(() => { const r = document.getElementById('viewport').getBoundingClientRect(); return [r.left + r.width * 0.55, r.top + r.height * 0.5]; })()`);
   await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
   await sleep(800);
   await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await sleep(300);
-  check(`premise: ${w}x${h} phone: the 3D builds in a tight panel, and a finger held on the slice view aims it`, ok && tight && !!(await aimed()));
+  check(`premise: ${w}x${h} phone: the 3D builds, and a finger held on the slice view aims it`, ok && !!(await aimed()));
   check(`${w}x${h} phone: before the gesture is used, some text on screen names it (opened, Detail here with nothing to aim at, Fly down)`, seen.size > 0, `shown: ${JSON.stringify([...seen])}`);
 }
 await send('Emulation.setTouchEmulationEnabled', { enabled: false });

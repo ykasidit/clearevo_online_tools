@@ -23,11 +23,11 @@ export default {
   typedSkip: [],
   globals: { dicomParser: 'readonly', OpenJPEGWASM: 'readonly' },
   // the viewer's paint functions: a call to one of these after an await needs a re-check first (ui-after-await)
-  uiExtra: ['stat', 'busy', 'show', 'render', 'drawEmpty', 'renderSeriesList', 'seriesLabel', 'setSource', 'setBrowseLock', 'setCineUI', 'showGesture', 'hideGesture', 'patientBanner', 'selectSeries', 'drawBufBar', 'v3SetProg', 'v3SetMsg', 'v3Draw', 'v3Paint', 'v3SetInfo', 'v3SetLooks', 'v3SetLevelUi', 'v3Finish', 'v3Show', 'v3Sync', 'v3Free'],
+  uiExtra: ['stat', 'busy', 'show', 'render', 'drawEmpty', 'renderSeriesList', 'seriesLabel', 'setSource', 'setBrowseLock', 'setCineUI', 'showGesture', 'hideGesture', 'patientBanner', 'selectSeries', 'drawBufBar', 'v3SetProg', 'v3SetMsg', 'v3Draw', 'v3Paint', 'v3SetInfo', 'v3SetLooks', 'v3SetLevelUi', 'v3Finish', 'v3Show', 'v3Sync', 'v3Free', 'v3Layout', 'v3ViewSet', 'placeBar', 'placeText', 'v3PlaceNow'],
   i18n: 'i18n.js',
   typecheck: {
     allow2339: /on type '(HTMLElement|Element|\{\}|Error|Uint8Array<ArrayBuffer>|Int16Array<ArrayBuffer>|Uint16Array<ArrayBuffer>)'/,
-    ceilings: { 'app.js': [0, ''], 'logic.js': [0, ''], 'i18n.js': [0, ''], 'sync.js': [0, ''], 'vol-logic.js': [0, ''], 'vol.js': [0, ''] },
+    ceilings: { 'app.js': [0, ''], 'logic.js': [0, ''], 'i18n.js': [0, ''], 'sync.js': [0, ''], 'vol-logic.js': [0, ''], 'vol.js': [0, ''], 'place-logic.js': [0, ''] },
     mustCover: 'app.js',
   },
   house: {
@@ -37,8 +37,8 @@ export default {
     promise: { 'app.js': [1, 'the JPEG 2000 decoder <script> load: a platform onload/onerror pair'] },
     timers: { 'app.js': [2, 'toast and gesture-hint auto-hide'] },
     innerHtml: {},
-    logic: (f) => f === 'logic.js' || f === 'i18n.js' || f === 'vol-logic.js',
-    logicMin: 3,
+    logic: (f) => f === 'logic.js' || f === 'place-logic.js' || f === 'i18n.js' || f === 'vol-logic.js',
+    logicMin: 4,
     sync: 'sync.js',
     custom(test, h) {
       test('the 3D engine is Rust: vol-logic.js only moves arguments in and answers out (no loops, no maths)', () => {
@@ -57,6 +57,13 @@ export default {
         for (const fn of ['listEntries', 'metasFromDicomdir', 'scanHeaders', 'fillDescriptions', 'decodePreviews']) assert.ok(new RegExp(`async function ${fn}\\([^)]*\\bsignal\\b`).test(src), `${fn} takes the open's signal`);
         assert.ok(!/thumbGen|seriesGen|cineTimer/.test(src), 'the three generation counters and the cine timer are gone');
         assert.ok(/cache\.clear\(\); inflight\.clear\(\)/.test(run), 'the slice cache is emptied at every open (CDs name their files alike)');
+      });
+      test('a shared place (#at=, it can hold a file name) comes off the address before the visit counter loads, in the page and later', () => {
+        const html = h.read('index.html'), strip = html.indexOf("location.hash.indexOf('#at=')===0"), ga = html.indexOf('googletagmanager.com');
+        assert.ok(strip > 0 && ga > 0 && strip < ga, 'index.html takes it off first');
+        assert.ok(/history\.replaceState\(null,'',location\.pathname\+location\.search\)/.test(html));
+        const src = h.strip(h.read('app.js')), fn = src.slice(src.indexOf('function placeFromPage('), src.indexOf('function placeFromPage(') + 500);
+        assert.ok(/history\.replaceState/.test(fn), 'one pasted into the address of an open page too');
       });
       test('cine is a loop over sleep(signal), not a timer; Stop aborts it', () => {
         const src = h.strip(h.read('app.js'));
