@@ -625,6 +625,23 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
   no emoji in the app's screens (Flutter and panels); tabular figures for numbers. BatRay is dark only. The
   archived browser tools keep their Windows XP look ("Design standard" below).
 
+- **The look of the app's web screen (owner, 2026-12-22: "there's no icons ... feels like a terminal cli ... feel standards like
+  common Android google apps and Whatsapp ... text concise"; matrix `bluetooth_gnss/ux_parity/ui_matrix.md`, one check per
+  item in `panels/test/ui_matrix_browser.mjs`, text length in `ui_texts_browser.mjs`):**
+  - Icons are Google Material Symbols (rounded, Apache 2.0) as inline SVG: `icon(name)` / `data-ic` from
+    `panels/icons.js`, the paths in `vendor/material-symbols.js` made by `tool/make_icons.py` (add the name to NAMES and
+    run it; `icons.test.mjs` refuses an unknown or unused one). Never a typed character ("<", "+", a box) as an icon. An
+    icon-only button carries its words as its name.
+  - One bar per page: back arrow, the page's title, the fix badge. One filled button per screen; others are tonal; an
+    on / off setting is a switch (`role=switch`). The menu closes on a tap beside it (`#scrim`), Escape and Back.
+  - The big button on the first screen always does the next thing: the open Setup step (`nextStep()` in
+    main-connect.js), then Connect.
+  - A row has a few words on screen and the rest behind its info button (`brief(short, full)`, `lead()`, `shortText`
+    in ui.js). A warning, a consent or a "not tested" sentence is never only behind a tap (`warn: true`).
+  - Values nobody needs every minute are folded (Position, Trip); something switched off takes one line, never rows of
+    "-". Satellite systems have a colour each (`.sysGP` ...). From 900 px on the connected cards stand in two columns.
+  - Text >= 11 px, glance numbers 24 px, a new page keeps the matrix green in EN and JA.
+
 ### App screens (owner decisions; they hold for the web panels too, not only Flutter)
 
 #### UI (Dec 2026 UX round; new and changed code)
