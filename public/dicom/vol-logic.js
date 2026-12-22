@@ -23,9 +23,27 @@ import { WASM_B64 } from './vol-logic-wasm-bytes.js';
  *  d3_call: (n: number) => number, d3_out: () => number, d3_vol: (h: number) => number,
  *  d3_qual: (h: number) => number }} D3Exports */
 
-const bytes = Uint8Array.from(atob(WASM_B64), (c) => c.charCodeAt(0));
-const { instance } = await WebAssembly.instantiate(bytes);
-const ex = /** @type {D3Exports} */ (/** @type {unknown} */ (instance.exports));
+// Without WebAssembly (switched off, an old browser) there is no 3D view, and nothing else: the page still loads.
+/** @type {WebAssembly.Module | null} */
+let mod = null;
+/** @type {D3Exports | null} */
+let ex = null;
+const exportsOf = (instance) => /** @type {D3Exports} */ (/** @type {unknown} */ (instance.exports));
+try {
+  const r = await WebAssembly.instantiate(Uint8Array.from(atob(WASM_B64), (c) => c.charCodeAt(0)));
+  mod = r.module;
+  ex = exportsOf(r.instance);
+} catch { /* engineReady() says so */ }
+export function engineReady() { return ex !== null; }
+// a call into the module; one that crashed it (out of memory) leaves it unusable: a fresh one takes its place, the
+// volumes of the old one are gone
+function guarded(fn) {
+  if (!ex) throw new Error('the 3D engine could not start');
+  try { return fn(); } catch (e) {
+    try { ex = exportsOf(new WebAssembly.Instance(/** @type {WebAssembly.Module} */ (mod))); } catch { ex = null; }
+    throw new Error(`the 3D engine stopped, probably out of memory (${e instanceof Error ? e.message : e})`, { cause: e });
+  }
+}
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 // typed arrays go as plain arrays; NaN / Infinity go as null (the engine reads null as "not a number")
@@ -33,10 +51,12 @@ const plain = (_k, v) => (ArrayBuffer.isView(v) ? Array.from(/** @type {any} */ 
 
 function call(f, ...a) {
   const req = enc.encode(JSON.stringify({ f, a }, plain));
-  const p = ex.d3_in(req.length);
-  new Uint8Array(ex.memory.buffer, p, req.length).set(req);
-  const n = ex.d3_call(req.length);
-  const r = JSON.parse(dec.decode(new Uint8Array(ex.memory.buffer, ex.d3_out(), n)));
+  const r = JSON.parse(guarded(() => {
+    const p = ex.d3_in(req.length);
+    new Uint8Array(ex.memory.buffer, p, req.length).set(req);
+    const n = ex.d3_call(req.length);
+    return dec.decode(new Uint8Array(ex.memory.buffer, ex.d3_out(), n));
+  }));
   if (r.err)
     throw r.err === 'RangeError' ? new RangeError(r.msg) : new TypeError(r.msg);
   return r.ok;
@@ -53,13 +73,15 @@ function putPixels(px) {
     a = Float64Array.from(px, Number);
     t = TYPES[7];
   }
-  const p = ex.d3_px(a.byteLength);
-  new Uint8Array(ex.memory.buffer, p, a.byteLength).set(new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
+  guarded(() => {
+    const p = ex.d3_px(a.byteLength);
+    new Uint8Array(ex.memory.buffer, p, a.byteLength).set(new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
+  });
   return [t[1], a.length];
 }
 
 const f64 = (m) => Float64Array.from(m);
-const consts = call('consts');
+const consts = ex ? call('consts') : { DEFAULT_VIEW: {} };
 export const CT_LO = consts.CT_LO, CT_HI = consts.CT_HI, CT_PAD = consts.CT_PAD;
 export const DEFAULT_VIEW = Object.freeze({ ...consts.DEFAULT_VIEW });
 
@@ -94,14 +116,15 @@ export function buildPlan(lists) { return call('buildPlan', lists); }
 // a volume inside the module: { h, dims, vol, qual } (vol / qual are views, made again after the memory grows);
 // freed by volumeFree() or when the page lets go of it
 const handleOf = new WeakMap();
-const gone = new FinalizationRegistry((h) => call('volumeFree', h));
+const gone = new FinalizationRegistry(({ h, of }) => { if (of === ex) call('volumeFree', h); });
 export function volumeBuffers(dims) {
   const { h } = call('volumeBuffers', dims);
   const n = dims.nx * dims.ny * dims.nz;
   let at = null, vol = null, qual = null;
-  const o = { h, dims: { nx: dims.nx, ny: dims.ny, nz: dims.nz } };
+  const of = ex;   // the module that holds it
+  const o = { h, of, dims: { nx: dims.nx, ny: dims.ny, nz: dims.nz } };
   const views = () => {
-    if (o.h < 0)
+    if (o.h < 0 || of !== ex)
       return false;
     if (at !== ex.memory.buffer) {
       at = ex.memory.buffer;
@@ -113,20 +136,26 @@ export function volumeBuffers(dims) {
   };
   Object.defineProperty(o, 'vol', { enumerable: true, get: () => (views() ? vol : new Uint8Array(0)) });
   Object.defineProperty(o, 'qual', { enumerable: true, get: () => (views() ? qual : new Uint8Array(0)) });
-  gone.register(o, h, o);
+  gone.register(o, { h, of }, o);
   return o;
 }
+// is the volume still there (it goes with a module that crashed)
+export function volumeLive(buf) { return !!buf && buf.h >= 0 && buf.of === ex; }
 export function volumeFree(buf) {
   if (!buf || !(buf.h >= 0))
     return;
   gone.unregister(buf);
-  call('volumeFree', buf.h);
+  if (buf.of === ex)
+    call('volumeFree', buf.h);
   buf.h = -1;
 }
 // a buffer the module did not make ({ vol, qual } arrays): placed through a copy
 function withHandle(buf, dims, fn) {
-  if (typeof buf.h === 'number' && buf.h >= 0)
+  if (typeof buf.h === 'number' && buf.h >= 0) {
+    if (buf.of !== ex)
+      throw new Error('the 3D volume is gone');
     return fn(buf.h);
+  }
   const t = volumeBuffers(dims);
   try {
     t.vol.set(buf.vol);

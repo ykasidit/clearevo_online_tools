@@ -95,8 +95,11 @@ await evalJs(`(document.getElementById('b3d').click(), 1)`);
 const s2 = await slide(12);
 check('... and with the 3D switched off', at(s2, 12), JSON.stringify(s2));
 // the same scan opened again, the 3D still off: a new open is a new start
+await evalJs(`(document.getElementById('stat').textContent = '', 1)`);
 await drop();
-await until(`!document.getElementById('slice').disabled`, 20000);
+// the new open has landed (its count is said), not only the old slider still being enabled
+await until(`/1 series/.test(document.getElementById('stat').textContent) && !document.getElementById('slice').disabled`, 20000);
+await sleep(500);
 const s3 = await slide(12);
 check('... and after a new open', at(s3, 12), JSON.stringify(s3));
 await evalJs(`(localStorage.removeItem('ce_3d'), 1)`);

@@ -192,10 +192,12 @@ const pressAim = await evalJs(`(() => { const v = ${H}.v3, st = v.stacks.get(v.r
   const e = sub(c.pos, c.target), l = Math.hypot(...e);
   return { set: !!v.aimP && v.aimP.cam === c, onSlice: Math.abs(d(sub(c.target, ipp), N)), along: Math.abs(d(e, N)) / l, off: Math.hypot(...sub(c.target, v.grid.center)) }; })()`);
 check('a long press on the slice view turns the 3D to face that slice, centred on the pressed point', pressAim.set && pressAim.onSlice < 0.01 && pressAim.along > 0.999 && pressAim.off > 2, JSON.stringify(pressAim));
+// the view turned around it: the point is still under the mark, and still the aim
+await evalJs(`(() => { const c = document.getElementById('vcv'); c.focus(); c.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); return 1; })()`);
 await evalJs(`document.getElementById('vDetail').click()`);
 const builtA = await until(`${H}.v3.detail && ${H}.v3.done === ${H}.v3.plan.length && ${H}.v3.plan.length > 0 && !${H}.v3.job`, 60000);
 const atA = await evalJs(`(() => { const a = ${H}.v3.detail.center, t = ${H}.v3.aimP.p; return Math.hypot(a[0] - t[0], a[1] - t[1], a[2] - t[2]); })()`);
-check('...and Detail here builds its box around that point', builtA && atA < 1e-6, `${atA} mm off`);
+check('...and Detail here, after a turn of the view, builds its box around that point', builtA && atA < 1e-6, `${atA} mm off`);
 // Fly down from there says how far below the aimed point is, and pauses at its height
 await evalJs(`(() => { ${H}.v3.flyTest = 4; document.getElementById('vFly').click(); return 1; })()`);
 let below = '';

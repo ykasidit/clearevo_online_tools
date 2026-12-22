@@ -12,11 +12,11 @@
 // more details: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
 // Source: https://github.com/ykasidit/clearevo_online_tools
 
-import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isArchiveName, cineNext, clampZoom, wlDrag, browseSteps, groupSeries, CT_PRESETS, firstNum, makeLut, normKey, seriesFromDicomdirRecords, makeResolver, edgeOrientations, makeLatestGate, rleDecodeFrame, clickToLocal, dblTapZooms, dblTapZoomToggle, wheelAction, strayPinchPoint, localScale, clampLabel, imgToScreen, exportTransform, cacheByteBudget, evictKeysByBytes, prefetchDepth } from './logic.js';
+import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isArchiveName, cineNext, clampZoom, wlDrag, browseSteps, groupSeries, CT_PRESETS, firstNum, makeLut, normKey, seriesFromDicomdirRecords, makeResolver, edgeOrientations, makeLatestGate, rleDecodeFrame, clickToLocal, dblTapZooms, dblTapZoomToggle, wheelAction, strayPinchPoint, localScale, clampLabel, imgToScreen, exportTransform, cacheByteBudget, evictKeysByBytes, prefetchDepth, dsNums } from './logic.js';
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { dsNums, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camAim, camFace, slicePoint, flyReaches, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
+import { engineReady, volumeLive, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camAim, camFace, slicePoint, flyReaches, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree, volSlice } from './vol.js';
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -817,8 +817,8 @@ function v3Free() {
 }
 // a new open: everything about the old scan goes
 function v3Reset() { v3Free(); v3.detail = null; v3.camNext = null; v3.detailAsk = null; v3DetailButton(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3Show(); }
-// why the 3D view cannot be had at all here (no WebGL 2, or a CD without a single stack), else null
-function v3Unavailable() { return v3.noGl ? 'v3NoWebgl' : v3.noStacks ? 'v3NoStackAny' : null; }
+// why the 3D view cannot be had at all here (no WebAssembly, no WebGL 2, or a CD without a single stack), else null
+function v3Unavailable() { return !engineReady() ? 'v3NoEngine' : v3.noGl ? 'v3NoWebgl' : v3.noStacks ? 'v3NoStackAny' : null; }
 function v3Show() {
   const na = v3Unavailable();
   const vis = v3.on && !!cur && !na;
@@ -917,6 +917,8 @@ async function v3Run(k, all, ac) {
     await v3Fill(ac);
   } catch (e) {
     if (isAbort(e)) return;
+    // the engine went down with the volume: what is on view would be a picture without its numbers
+    if (v3.buf && !volumeLive(v3.buf)) { const key = v3.key; v3Free(); v3.key = key; }
     v3SetProg(null); v3SetMsg({ t: 'v3Failed', a: [e.message] });
   } finally { if (v3.job === ac) v3.job = null; }
 }
@@ -1010,7 +1012,7 @@ function v3SetInfo() {
   const ref = v3.stacks.get(v3.ref);
   const notes = [v3.skipped ? T.v3Skipped(v3.skipped) : '', ref && !ref.oriented ? T.v3NoOrient : '', v3.key && v3.key.startsWith('all:') && v3.set.length === 1 ? T.v3OnlyOne : '',
     v3.detail ? T.v3DetailOn(Math.round(2 * v3.detail.half)) : '', v3Aside() ? T.v3FlyAsideNote : '',
-    v3Aside() && v3.flyAt && !v3.flyAt.passed && v3.flyAt.shown !== null ? T.v3FlyBelow(v3.flyAt.shown) : ''].filter(Boolean);
+    v3Aside() && v3.flyAt && !v3.flyAt.passed && v3.flyAt.shown !== null ? (v3.flyAt.shown < 0 ? T.v3FlyAbove(-v3.flyAt.shown) : T.v3FlyBelow(v3.flyAt.shown)) : ''].filter(Boolean);
   // the voxel's coarse side too: across a slice (in-plane) and between slices - the finest alone flatters the volume
   const [vx, vy, vz] = v3.grid.vox;
   // the series lines step aside in a panel too short for them and the move pad; the notes (what the picture lacks) stay
@@ -1166,6 +1168,7 @@ function v3FlyAtStep() {
   else if (off <= Math.max(1, 1.5 * v3.grid.voxel)) {
     // the turning point onto the point (on the line the eye looks along): a drag looks around it
     v3.cam = { ...c, target: e.map((v, k) => v + u[k] * along), dist: along };
+    v3.aimP = { p: P, cam: v3.cam, press: a.press };   // under the mark: still what Detail here goes for
     say = T.v3FlyAtPoint;
   } else say = T.v3FlyBeside(Math.round(off));
   if (v3.fly) { v3.fly.abort(); v3.fly = null; v3.flyPaused = true; v3FlyButton(); } else v3SetInfo();
@@ -1327,12 +1330,12 @@ $('vFly').onclick = () => {
   let aim = v3.cam;
   if (!resume) {
     // a chosen point (a long press, a Detail box around one) is also where the flight pauses on its way down
-    const chosen = !!v3.aimP && v3.aimP.cam === v3.cam;
+    const chosen = v3AimLive();
     const c = $('vcv'), p = v3AimPoint(v3Ray(c.clientWidth, c.clientHeight));
     // a chosen point outside the box on view (a Detail box elsewhere): the flight could not come down over it
     if (chosen && p && !flyReaches(v3.grid, p)) { toast(T.v3FlyOutside); return; }
     if (p) aim = { ...v3.cam, target: p };
-    v3.flyAt = p && chosen ? { p, passed: false, shown: null } : null;
+    v3.flyAt = p && chosen ? { p, passed: false, shown: null, press: v3.aimP.press } : null;
   }
   $('vHint').hidden = true;
   const ac = new AbortController(); v3.fly = ac; v3FlyButton();
@@ -1348,10 +1351,10 @@ $('vDetail').onclick = () => {
   if (v3.detailAsk && v3.msg && v3.msg.detail) { v3.detailAsk = null; v3SetMsg(null); return; }
   v3.detailAsk = null;   // a question no longer on screen is no question
   // in a Detail box: back to the whole scan - unless a long press has just aimed somewhere: a new box there
-  if (v3.detail && !(v3.aimP && v3.aimP.press && v3.aimP.cam === v3.cam)) { v3.camNext = v3.cam && { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: null, eye: null }; v3.detail = null; v3DetailButton(); v3Sync(); return; }
+  if (v3.detail && !(v3AimLive() && v3.aimP.press)) { v3.camNext = v3.cam && { yaw: v3.cam.yaw, pitch: v3.cam.pitch, target: null, eye: null }; v3.detail = null; v3DetailButton(); v3Sync(); return; }
   if (!v3.grid || !v3.buf || !v3.done || !v3.cam) { toast(T.v3NotBuilt); return; }
   const c = $('vcv'), ray = v3Ray(c.clientWidth, c.clientHeight);
-  if (!(v3.op3 > 0) && !(v3.aimP && v3.aimP.cam === v3.cam)) { toast(T.v3DetailNeeds3d); return; }
+  if (!(v3.op3 > 0) && !v3AimLive()) { toast(T.v3DetailNeeds3d); return; }
   const aim = v3AimPoint(ray);
   if (!aim) { toast(T.v3DetailMiss); return; }
   const stacks = v3.set.map((j) => v3.stacks.get(j)).filter(Boolean);
@@ -1782,9 +1785,14 @@ function v3AimAt(x, y) {
   toast(T.v3Aimed);
   v3SetInfo(); v3Draw();
 }
-// what Detail here and Fly down aim at: the pressed point while the eye has not moved since, else the picture's centre
+// is the chosen point still under the centre mark: the eye may have turned around it, not moved off it
+function v3AimLive() {
+  const a = v3.aimP, c = v3.cam;
+  return !!a && !!c && a.cam.target.every((v, k) => v === c.target[k]);
+}
+// what Detail here and Fly down aim at: the chosen point while the view turns around it, else the picture's centre
 function v3AimPoint(ray) {
-  if (v3.aimP && v3.aimP.cam === v3.cam) return v3.aimP.p;
+  if (v3AimLive()) return v3.aimP.p;
   const p = v3PickAt(ray, 0, 0);
   return p ? texToPatient(v3.grid, p) : null;
 }

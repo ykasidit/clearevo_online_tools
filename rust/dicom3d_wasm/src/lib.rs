@@ -237,7 +237,11 @@ fn dispatch(s: &mut State, f: &str, a: &[Value]) -> R {
                 }
                 None => return Err(range_err("too many volumes alive")),
             };
-            s.vols[slot] = Some(d::volume_buffers(dm));
+            let v = d::volume_buffers(dm);
+            if v.is_none() {
+                return Err(range_err("not enough memory for the 3D volume"));
+            }
+            s.vols[slot] = v;
             Ok(json!({ "h": slot }))
         }
         "volumeFree" => {

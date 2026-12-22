@@ -899,13 +899,20 @@ pub struct Volume {
     pub vol: Vec<u8>,
     pub qual: Vec<u8>,
 }
-pub fn volume_buffers(dims: Dims) -> Volume {
-    let n = dims.nx * dims.ny * dims.nz;
-    Volume {
+/// None when the memory for it is refused (a phone short of memory: an answer, not a crash).
+pub fn volume_buffers(dims: Dims) -> Option<Volume> {
+    let n = dims.nx.checked_mul(dims.ny)?.checked_mul(dims.nz)?;
+    let filled = |v: u8| {
+        let mut b = Vec::new();
+        b.try_reserve_exact(n).ok()?;
+        b.resize(n, v);
+        Some(b)
+    };
+    Some(Volume {
         dims,
-        vol: vec![0; n],
-        qual: vec![255; n],
-    }
+        vol: filled(0)?,
+        qual: filled(255)?,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

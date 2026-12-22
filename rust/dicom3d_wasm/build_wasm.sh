@@ -23,6 +23,18 @@ OUT=../../public/dicom/vol-logic-wasm-bytes.js
   echo "// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for"
   echo "// more details: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html"
   echo "// Source: https://github.com/ykasidit/clearevo_online_tools (rust/dicom3d)"
+  echo "//"
+  echo "// Compiled in with it, under the MIT License: serde, serde_core, serde_json (Erick Tryzelaar, David Tolnay), itoa,"
+  echo "// zmij (David Tolnay), memchr (Copyright (c) 2015 Andrew Gallant):"
+  echo "// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated"
+  echo "// documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the"
+  echo "// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit"
+  echo "// persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice"
+  echo "// and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS"
+  echo "// PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF"
+  echo "// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT"
+  echo "// HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,"
+  echo "// ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
   printf "export const WASM_B64 = '%s';\n" "$(base64 -w0 < $W)"
 } > $OUT
 ./sources.sh > wasm.sha256

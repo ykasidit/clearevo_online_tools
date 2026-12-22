@@ -133,7 +133,7 @@ fn one_slice_lands_on_its_layer_and_ties_keep_the_own_slab() {
             nz: 16
         }
     );
-    let mut buf = volume_buffers(g.dims);
+    let mut buf = volume_buffers(g.dims).unwrap();
     let px = vec![100u16; 256];
     let r = Range { lo: 0.0, hi: 255.0 };
     assert_eq!(
@@ -945,4 +945,16 @@ fn a_flight_reaches_only_a_point_in_the_scan_box() {
     assert!(!fly_reaches(&g, [sp[0][1] + 1.0, g.center[1], g.center[2]]));
     assert!(!fly_reaches(&g, [g.center[0], g.center[1], sp[2][0] - 1.0]));
     assert!(!fly_reaches(&g, [f64::NAN, 0.0, 0.0]));
+}
+
+#[test]
+fn a_volume_too_big_for_the_memory_is_an_answer_not_a_crash() {
+    let d = |n| Dims {
+        nx: n,
+        ny: n,
+        nz: n,
+    };
+    assert!(volume_buffers(d(4)).is_some_and(|v| v.vol.len() == 64 && v.qual == vec![255; 64]));
+    assert!(volume_buffers(d(2_000_000)).is_none());
+    assert!(volume_buffers(d(usize::MAX / 2)).is_none());
 }
