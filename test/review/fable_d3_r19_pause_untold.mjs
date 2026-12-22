@@ -50,7 +50,7 @@ const P = await aimed();
 const said = () => evalJs(`(() => { const t = document.getElementById('toast'); return document.getElementById('vol3d').innerText + '\\n' + (t && t.style.display !== 'none' ? t.textContent : ''); })()`);
 await evalJs(`(${H}.v3.flyTest = 4, 1)`);
 await click('vFly');
-const counted = await until(`!!${H}.v3.fly && !!${H}.v3.flyAt && ${H}.v3.flyAt.shown !== null`, 20000) && /the aimed point: \d+ mm below the eye/.test(await said());
+const counted = await until(`!!${H}.v3.fly && !!${H}.v3.flyAt && ${H}.v3.flyAt.shown !== null`, 20000) && /the aimed point: \d+ mm below the viewpoint/.test(await said());
 let atPause = '';
 const paused = await until(`!${H}.v3.fly`, 90000) && await evalJs(`${H}.v3.flyPaused && !!${H}.v3.flyAt && ${H}.v3.flyAt.passed`);
 atPause = await said();

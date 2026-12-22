@@ -43,7 +43,7 @@ await evalJs(`(${H}.v3.flyTest = 0, 1)`);
 await settle();
 const line = () => evalJs(`(document.getElementById('vNotes').textContent.split('\\n').find((l) => /aimed point/.test(l)) || '')`);
 const l0 = await line();
-check('premise: the flight is paused shortly above the pressed point and says how far below the eye it is', ok && !!P && near && /: \d+ mm below the eye/.test(l0), l0);
+check('premise: the flight is paused shortly above the pressed point and says how far below the eye it is', ok && !!P && near && /: \d+ mm below the viewpoint/.test(l0), l0);
 // a real drag up the picture, on the free part above its middle
 const [cx, cy, h] = await evalJs(`(() => { const r = document.getElementById('vcv').getBoundingClientRect(); return [r.left + r.width / 2, r.bottom - 60, r.height]; })()`);
 const px = Math.min(320, h - 120);
@@ -54,6 +54,6 @@ await sleep(500);
 const eye = await evalJs(`${H}.v3.cam.pos[2]`), l1 = await line();
 const waits = await evalJs(`!!${H}.v3.flyAt && !${H}.v3.flyAt.passed`);
 check('premise: the drag brought the eye under the pressed point, the flight still waits above it', eye < P[2] - 1 && waits, JSON.stringify({ eye, P }));
-check('the line does not call a point above the eye "below" it', !/below the eye/.test(l1), `"${l1}" with the point ${(P[2] - eye).toFixed(1)} mm ABOVE the eye`);
+check('the line does not call a point above the eye "below" it', !/below the viewpoint/.test(l1), `"${l1}" with the point ${(P[2] - eye).toFixed(1)} mm ABOVE the eye`);
 await click('vReset');
 done();
