@@ -173,6 +173,17 @@ check('a Detail box is shared as one: the other side builds it around the same p
 check('desktop: both views, the 3D the larger, no switch', await evalJs(`(() => { const a = document.getElementById('vol3d').getBoundingClientRect(), b = document.getElementById('viewport').getBoundingClientRect(); return a.width > b.width * 1.2 && b.width > 300 && document.getElementById('bViews').hidden; })()`));
 await click('vDetail'); check('...and Detail here takes them back to the whole scan', await until(`!${H}.v3.detail && ${built}`));
 
+// ---- somebody who keeps the 3D off: a press rings a point, the pin sends it; the other side gets it in 3D ----
+await load(412, 860, true); await evalJs(`localStorage.setItem('ce_3d', '0')`);
+await send('Page.navigate', { url: `${BASE}/dicom/?test&off=1` }); await until(`!!${H} && !!document.getElementById('b3d')`);
+await drop(AX); await until(`${H}.series().length === 1 && !!${H}.frame && !document.getElementById('slice').disabled`);
+await hold(0.55, 0.5); await click('bPlace'); await until(`document.getElementById('shareDlg').open`, 5000);
+const flat = (await evalJs(`document.getElementById('plTxt').value`)).split('\n').pop(), fp = await evalJs(`${H}.v3.mark.p`), fi = await evalJs(`${H}.idx`);
+check('with the 3D off a pressed point is shared all the same', /&p=/.test(flat) && !/&e=/.test(flat) && !/middle/.test(await txt('plNote')), flat);
+await load(412, 860, true, flat.slice(flat.indexOf('#'))); await drop(AX);
+await until(`${built} && ${H}.v3.aimP`);
+check('...and opened by somebody else in the 3D, at that point', near(await evalJs(`${H}.v3.aimP.p`), fp, 0.02) && await evalJs(`${H}.idx`) === fi && (await shows()) === 'true,false');
+
 // ---- a series that is no stack, on a phone: its picture; a broken link ----
 await load(412, 860, true, '#at=1&f=x.zip&sha=12');
 check('a link cut on the way is said to be so', /not a whole link/.test(await txt('placeTxt')), await txt('placeTxt'));

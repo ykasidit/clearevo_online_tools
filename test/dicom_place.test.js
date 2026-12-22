@@ -13,7 +13,7 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PLACE_URL, cleanName, pointWords, placeLink, parsePlace, placeCandidates, imagePoint, viewsFor } from '../public/dicom/place-logic.js';
+import { PLACE_URL, cleanName, pointWords, placeLink, parsePlace, placeCandidates, imagePoint, imageAt, viewsFor } from '../public/dicom/place-logic.js';
 
 const SHA = 'ab'.repeat(32);
 const PL = { f: 'head scan (1).zip', sha: SHA, s: 7, i: 279, n: 494, k: 281, p: [-45.234, 12.1, 8], e: [100, -20.5, 60], yaw: 0.61231, pitch: -0.2,
@@ -62,6 +62,9 @@ test('the candidates: the same image of the same series number first, then the s
 test('a patient point on an image: pixel and distance from its plane', () => {
   const iop = [1, 0, 0, 0, 0, -1], sp = { c: 0.5, r: 2 };
   assert.deepEqual(imagePoint([10, 20, 30], iop, sp, [15, 23, 10]), { x: 10.5, y: 10.5, off: 3 });
+  const q = { x: 33.25, y: 7 }, back = imagePoint([10, 20, 30], iop, sp, imageAt([10, 20, 30], iop, sp, q));
+  assert.ok(Math.abs(back.x - q.x) < 1e-9 && Math.abs(back.y - q.y) < 1e-9 && back.off < 1e-9);
+  assert.equal(imageAt(null, iop, sp, q), null); assert.equal(imageAt([0, 0, 0], null, sp, q), null);
   for (const bad of [[null, iop, sp], [[0, 0, 0], null, sp], [[0, 0, 0], [1, 0, 0], sp], [[0, 0, 0], iop, null], [[0, 0, 0], iop, { c: 0, r: 1 }]]) assert.equal(imagePoint(bad[0], bad[1], bad[2], [1, 1, 1]), null);
 });
 test('one view at a time where two would be too small, the 3D first; never the 3D of a series that has none', () => {

@@ -112,6 +112,12 @@ export function imagePoint(ipp, iop, spacing, p) {
   return { x: dot(d, X) / spacing.c + 0.5, y: dot(d, Y) / spacing.r + 0.5, off: Math.abs(dot(d, N)) };
 }
 
+// ... and back: the patient point of an image pixel, or null without those tags
+export function imageAt(ipp, iop, spacing, q) {
+  if (!imagePoint(ipp, iop, spacing, [0, 0, 0])) return null;
+  return ipp.map((v, k) => v + iop[k] * (q.x - 0.5) * spacing.c + iop[k + 3] * (q.y - 0.5) * spacing.r);
+}
+
 // what the main area shows: both views where they fit, else one - the 3D first; a series that is no stack (stack ===
 // false) has no 3D, so its picture shows. w, h: the area in CSS pixels
 export const ONE_W = 900, ONE_H = 330;

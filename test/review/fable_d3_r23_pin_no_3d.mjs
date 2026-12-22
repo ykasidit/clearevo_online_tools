@@ -42,7 +42,6 @@ for (const [w, h, mobile] of [[360, 640, true], [1440, 900, false]]) {
   check('premise: the pin is the button named "Share place"', (await evalJs(`document.querySelector('#bPlace .lbl').textContent`)) === 'Share place');
   await click('bPlace'); await settle(); await shot(`pin_no_3d_${w}`);
   const shareUp = await evalJs(`document.getElementById('shareDlg').open`), words = await said();
-  check('premise: it opened the box that asks for a link', /paste/i.test(await txt('gtLbl')) && await evalJs(`document.getElementById('gotoDlg').open`));
   check(`${w} x ${h}: with a scan open and the 3D off, "Share place" shares, or says that sharing needs the 3D`, shareUp || /3D/i.test(words), `on screen: "${words.trim().replace(/\s+/g, ' ')}"`);
 }
 check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));

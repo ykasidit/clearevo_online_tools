@@ -16,7 +16,7 @@ import { zipEntries, zipData, tarEntries, JUNK_RE, looksDicom, sniffArchive, isA
 import * as jpegLossless from './lossless-min.js';
 import { I18N } from './i18n.js';
 import { sleep, isAbort } from './sync.js';
-import { PLACE_URL, pointWords, placeLink, parsePlace, placeCandidates, imagePoint, viewsFor } from './place-logic.js';
+import { PLACE_URL, pointWords, placeLink, parsePlace, placeCandidates, imagePoint, imageAt, viewsFor } from './place-logic.js';
 import { engineLoad, engineState, volumeLive, volumeBudget, stackInfo, withPositions, slicePos, mergeSet, planGrid, planGridIn, detailRegion, chooseSlices, buildPlan, volumeBuffers, volumeFree, storeRange, toNorm, placeSlice, slabOf, readAllPositions, finishVolume, frameHistogram, otsu, looks, CT_PAD, levelRange, levelText, DEFAULT_VIEW, viewHalf, slicePlaneEye, pickPoint, slicePick, axisLabels, isTap, texToPatient, SWIM_PERSP, camDefault, camMatrix, camMove, camTurn, camInside, camTop, camBelow, camSees, camAim, camFace, slicePoint, flyReaches, planeMeetsBox, seeThrough, glassAlpha, sliceMap } from './vol-logic.js';
 import { volCreate, volAlloc, volSync, volFit, volDraw, volFree, volSlice } from './vol.js';
 /** @returns {any} */
@@ -648,10 +648,8 @@ function drawMeasureOverlay(g, t, w, h) {
 // a ring on the slice view around the aimed or shared point, on the slices that pass through it (screen only: a saved
 // image stays the scan's own)
 function drawPlaceMark() {
-  const m = v3.mark;
-  if (!m || !frame || !frameIsCurrent() || !(cur === m.s || (v3.grid && v3.set.includes(seriesIndex(cur)) && v3.set.includes(seriesIndex(m.s))))) return;
-  const st = v3.stacks.get(seriesIndex(cur)), q = imagePoint(frame.ipp, dsNums(frame.iop, 6), frame.spacing, m.p);
-  if (!q || q.off > Math.max(0.5, st ? st.gap / 2 : 0)) return;
+  const q = markOnSlice();
+  if (!q) return;
   const [x, y] = img2scr(q);
   for (const [c, lw] of [['rgba(0,0,0,.65)', 4], ['#ffd24a', 1.6]]) {
     ctx.strokeStyle = /** @type {string} */ (c); ctx.lineWidth = /** @type {number} */ (lw);
@@ -1539,8 +1537,8 @@ $('vShare').onclick = () => { void placeShare(); };
 $('vGoto').onclick = () => placeAsk();
 $('gotoBtn').onclick = () => placeAsk();
 $('plAsk').onclick = () => { placeClose(); placeAsk(); };
-// the toolbar's: always in sight. With a 3D on screen it shares the place, else there is only one to go to
-$('bPlace').onclick = () => { if (cur && v3.grid && v3.done && v3.set.includes(seriesIndex(cur))) void placeShare(); else placeAsk(); };
+// the toolbar's: always in sight. With a scan open it shares the place, else there is only one to go to
+$('bPlace').onclick = () => { if (cur && frame) void placeShare(); else placeAsk(); };
 // the two layers: a tick puts its opacity to 0 % or back where it was; the slider ticks the box as it leaves 0
 function v3OpUi() {
   for (const { box, rng, txt, v } of [{ box: 'v3On', rng: 'vOp3', txt: 'vOp3Txt', v: v3.op3 }, { box: 'vSlOn', rng: 'vOpS', txt: 'vOpSTxt', v: v3.opS }]) {
@@ -1669,7 +1667,10 @@ function v3Layout() {
   const was = v3.shown;
   v3.shown = viewsFor({ w: m.clientWidth, h: m.clientHeight, panel, want: v3.view, stack: st === null ? false : st ? true : null });
   m.classList.toggle('only3d', v3.shown === '3d'); m.classList.toggle('onlyslice', v3.shown === 'slice');
-  m.classList.toggle('low', m.clientHeight < 330);   // big text or a short screen: the series strip gives up its thumbnails
+  // big text or a short screen: the footer goes to one line, the tools lose their words, the series strip its thumbnails
+  const z = (parseFloat(document.body.style.zoom) || 100) / 100, low = window.innerHeight / z < 520;
+  document.body.classList.toggle('lowpage', low); document.body.classList.toggle('narrowpage', window.innerWidth / z < 320);
+  m.classList.toggle('low', low || m.clientHeight < 330);
   $('bViews').hidden = !panel || v3.shown === 'both' || st === null;
   for (const [id, v] of [['vw3d', '3d'], ['vwSlice', 'slice']]) { $(id).classList.toggle('on', v3.shown === v); $(id).setAttribute('aria-pressed', String(v3.shown === v)); }
   if (v3.shown === 'slice' && was !== 'slice') v3FlyPause();   // a flight nobody sees waits where it is
@@ -1790,7 +1791,7 @@ function v3PlaceNow() {
   v3.placeNext = null;
   v3FlyStop();
   v3PlaceLook(pl); v3SetLooks();
-  v3.cam = v3PlaceCam(pl.yaw ?? NaN, pl.pitch ?? NaN, pl.p, pl.e);
+  v3.cam = v3PlaceCam(pl.yaw ?? DEFAULT_VIEW.yaw, pl.pitch ?? DEFAULT_VIEW.pitch, pl.p, pl.e);
   v3.aimP = { p: pl.p, cam: v3.cam, press: true };
   v3SetInfo(); v3Draw();
 }
@@ -1804,7 +1805,7 @@ function v3PlaceIn(set, budget) {
     const base = v3Base(v3.key);
     v3.detail = { ...detailRegion(set, budget, pl.box), n: ++v3.detailN, base }; v3.key = `${base}|d${v3.detail.n}`; v3DetailButton();
   }
-  v3.camNext = { yaw: pl.yaw ?? NaN, pitch: pl.pitch ?? NaN, target: pl.p, eye: pl.e, p: pl.p };
+  v3.camNext = { yaw: pl.yaw ?? DEFAULT_VIEW.yaw, pitch: pl.pitch ?? DEFAULT_VIEW.pitch, target: pl.p, eye: pl.e, p: pl.p };
   v3PlaceLook(pl);
 }
 // the eye of a place exactly where it was: camAim keeps the eye of a Detail box off its point and no further than the
@@ -1821,37 +1822,46 @@ function v3PlaceLook(pl) {
   if (pl.o3 !== null) { v3OpSet('3d', pl.o3); v3OpSet('slice', pl.oS); v3OpKeep('3d'); v3OpKeep('slice'); }
   if (pl.cut !== null && pl.cut !== v3.cut) $('vCut').click();
 }
-// the place on screen: the image on view, the aimed point (else what the centre mark is on), the eye
+// the place on screen. With the 3D in sight: the aimed point (else what the centre mark is on) and the eye. On the slice
+// view alone, or with no 3D of this series: the ringed point, else the middle of that slice (the dialog says so)
 async function placeShare() {
-  const s = cur, i = idx, k = seriesIndex(s), st = v3.stacks.get(k), l = v3.looks[v3.look];
-  if (!s || !v3.grid || !v3.done || !v3.cam || !l) { toast(T.v3NotBuilt); return; }
-  if (!st || !v3.set.includes(k)) { toast(T.plOther); return; }
-  // on the slice view with no point chosen: what is in the middle of it (ringed), never the middle of a 3D nobody sees
-  // (a chosen point that is not on this slice is not what the person looks at)
-  if (v3.shown === 'slice' && !v3AimOnSlice(st)) {
-    const r = vp.getBoundingClientRect();
-    if (!v3AimSlice(r.left + r.width / 2, r.top + r.height / 2)) { toast(T.plPressFirst); return; }
-  }
+  const s = cur, i = idx, k = seriesIndex(s), st = v3.stacks.get(k), l = v3.looks[v3.look], has = v3Has(k) && !!l;
+  if (!s || !frame || !frameIsCurrent()) return;
+  if (!has && v3.shown === '3d') { toast(T.v3NotBuilt); return; }
   v3FlyPause();   // the flight waits while the dialog is up, at the place that is shared
-  const c = $('vcv'), chosen = v3AimLive(), p = v3AimPoint(v3Ray(c.clientWidth || 1, c.clientHeight || 1)) || v3.cam.target;
-  // what is shared becomes the chosen point here too: the view turns around it from now on (the same picture: it lies on
-  // the line the eye looks along), as it will for whoever opens the link
-  if (!chosen) {
-    v3.cam = { ...v3.cam, target: p, dist: Math.hypot(...p.map((v, n) => v - v3.cam.pos[n])) };
-    v3.aimP = { p, cam: v3.cam, press: !v3.detail };   // in a Detail box its button stays the way back to the whole scan
+  let p = null, middle = false;
+  if (v3.shown === 'slice' || !has) {
+    const r = vp.getBoundingClientRect(), at = markOnSlice(), q = at || sliceAt(r.left + r.width / 2, r.top + r.height / 2);
+    if (!q) { toast(T.plPressFirst); return; }
+    middle = !at;
+    if (has) { if (!v3AimSlice(q)) return; } else {
+      p = imageAt(frame.ipp, dsNums(frame.iop, 6), frame.spacing, q);
+      if (!p) { placeAsk(T.plNoPos); return; }
+    }
+  }
+  if (has) {
+    const c = $('vcv'), chosen = v3AimLive();
+    p = v3AimPoint(v3Ray(c.clientWidth || 1, c.clientHeight || 1)) || v3.cam.target;
+    // what is shared becomes the chosen point here too: the view turns around it from now on (the same picture: it lies
+    // on the line the eye looks along), as it will for whoever opens the link
+    if (!chosen) {
+      v3.cam = { ...v3.cam, target: p, dist: Math.hypot(...p.map((v, n) => v - v3.cam.pos[n])) };
+      v3.aimP = { p, cam: v3.cam, press: !v3.detail };   // in a Detail box its button stays the way back to the whole scan
+    }
   }
   v3.mark = { p, s };
-  const cam = v3.cam;
-  const local = source === 'local' && /\.(zip|tar|dcm)$/i.test(curSourceLabel || ''), it = s.instances[i];
+  const cam = has ? v3.cam : null, it = s.instances[i], gray = !!frame && !frame.bitmap;
+  const named = source === 'remote' || /\.(zip|tar|dcm)$/i.test(curSourceLabel || '');
   /** @type {any} */
-  const pl = { f: local || source === 'remote' ? curSourceLabel : '', sha: '', s: s.num === 9999 ? null : s.num ?? null, i: i + 1, n: s.instances.length, k: it.instance ?? null, p, e: cam.pos,
-    yaw: cam.yaw, pitch: cam.pitch, look: l.key, level: v3.level, o3: v3.op3, oS: v3.opS, cut: v3.cut, wc: frame && !frame.bitmap ? wc : null, ww: frame && !frame.bitmap ? ww : null, box: v3.detail ? v3.detail.center : null, all: v3.src === 'all', plain: !st.oriented };
+  const pl = { f: named ? curSourceLabel : '', sha: '', s: s.num === 9999 ? null : s.num ?? null, i: i + 1, n: s.instances.length, k: it.instance ?? null, p, e: cam && cam.pos,
+    yaw: cam && cam.yaw, pitch: cam && cam.pitch, look: has ? l.key : null, level: has ? v3.level : null, o3: has ? v3.op3 : null, oS: has ? v3.opS : null, cut: has ? v3.cut : null, wc: gray ? wc : null, ww: gray ? ww : null,
+    box: has && v3.detail ? v3.detail.center : null, all: has && v3.src === 'all', plain: has && !st.oriented };
   try { pl.sha = await sha256(await it.item.getBytes()); } catch (e) { toast(T.plNoSha(e.message)); return; }
   if (cur !== s || document.querySelector('dialog[open]')) return;
   placeMade = pl;
   $('plNameRow').hidden = !pl.f; /** @type {HTMLInputElement} */ ($('plNameOn')).checked = true;
   $('plSend').hidden = !navigator.share;
-  $('plNote').textContent = T.plNote;
+  $('plNote').textContent = `${middle ? `${T.plMiddle} ` : ''}${T.plNote}`;
   placeText(); $('shareDlg').showModal(); $('plCopy').focus(); $('plTxt').scrollTop = 0;
   v3SetInfo(); render();
 }
@@ -1871,7 +1881,7 @@ async function placeSend() {
 }
 // (a modal dialog of the browser: Escape closes it, Tab stays in it, the focus goes back to its button)
 function placeClose() { for (const id of ['shareDlg', 'gotoDlg']) if ($(id).open) $(id).close(); }
-function placeAsk() { $('gtTxt').value = ''; $('gtErr').textContent = ''; $('gotoDlg').showModal(); $('gtTxt').focus(); }
+function placeAsk(why = '') { $('gtTxt').value = ''; $('gtErr').textContent = why; $('gotoDlg').showModal(); $('gtTxt').focus(); }
 // a pasted link: in the scan that is open, else once one is
 async function placeGo(pl) {
   if (placing) placing.abort();
@@ -2073,30 +2083,42 @@ async function pressRun(signal, x, y) {
   press = null;
   v3AimAt(x, y);
 }
-// the 3D turned to the image point under (x, y) of the slice view, which becomes the chosen point; false when there is none
-function v3AimSlice(x, y) {
-  if (v3Panel().hidden || !v3.grid || !v3.done || !frame || !lastTf || !cur) return false;
-  const k = seriesIndex(cur), st = v3.stacks.get(k);
-  // a stack without orientation tags is aimed on the same made-up axes its volume was built on
-  if (!st || !v3.set.includes(k)) { toast(T.v3AimOther); return false; }
+// the image point of the slice view under (x, y), in image pixels; null beside the image
+function sliceAt(x, y) {
+  if (!frame || !lastTf || !cur) return null;
   const r = vp.getBoundingClientRect(), lp = clickToLocal(x, y, r, vp.clientWidth, vp.clientHeight), q = scr2img(lp.x, lp.y);
-  const cols = frame.cols || st.cols, rows = frame.rows || st.rows;
-  if (!(q.x >= 0 && q.y >= 0 && q.x <= cols && q.y <= rows)) return false;
+  return q.x >= 0 && q.y >= 0 && q.x <= frame.cols && q.y <= frame.rows ? q : null;
+}
+// the ringed point when it is on the slice on view
+function markOnSlice() {
+  const m = v3.mark, st = v3.stacks.get(seriesIndex(cur));
+  const same = !!m && (cur === m.s || (!!v3.grid && v3.set.includes(seriesIndex(cur)) && v3.set.includes(seriesIndex(m.s))));   // one patient space
+  const q = same && frameIsCurrent() ? imagePoint(frame.ipp, dsNums(frame.iop, 6), frame.spacing, m.p) : null;
+  return q && q.off <= Math.max(0.5, st ? st.gap / 2 : 0) && q.x >= 0 && q.y >= 0 && q.x <= frame.cols && q.y <= frame.rows ? q : null;
+}
+function v3Has(k) { return !v3Panel().hidden && !!v3.grid && !!v3.done && !!v3.cam && v3.set.includes(k) && !!v3.stacks.get(k); }
+// the 3D turned to an image point of the slice on view, which becomes the chosen point; false when it cannot
+function v3AimSlice(q) {
+  // (a stack without orientation tags is aimed on the same made-up axes its volume was built on)
+  const st = v3.stacks.get(seriesIndex(cur));
   const P = slicePoint((frameIsCurrent() && frame.ipp) || slicePos(st, idx), st.X, st.Y, st.dc, st.dr, q.x, q.y);
-  const cam = camFace(v3.grid, v3.cam || camDefault(v3.grid, DEFAULT_VIEW), P, st.N, st.Y.map((v) => -v));
+  const cam = camFace(v3.grid, v3.cam, P, st.N, st.Y.map((v) => -v));
   if (!cam) return false;
   v3FlyStop();
   v3.cam = cam; v3.aimP = { p: P, cam, press: true };
   v3.mark = { p: P, s: cur };
   return true;
 }
-// is the chosen point on the slice on view (where the ring is drawn)
-function v3AimOnSlice(st) {
-  const q = v3AimLive() && frameIsCurrent() ? imagePoint(frame.ipp, dsNums(frame.iop, 6), frame.spacing, v3.aimP.p) : null;
-  return !!q && q.off <= Math.max(0.5, st.gap / 2);
-}
 function v3AimAt(x, y) {
-  if (!v3AimSlice(x, y)) return;
+  const q = sliceAt(x, y); if (!q) return;
+  if (!v3Has(seriesIndex(cur))) {
+    // no 3D of this series to aim: with one on screen that is said, else the point is ringed, for Share place
+    if (!v3Panel().hidden && v3.grid && v3.done) { toast(T.v3AimOther); return; }
+    const p = frameIsCurrent() && imageAt(frame.ipp, dsNums(frame.iop, 6), frame.spacing, q);
+    if (p) { v3.mark = { p, s: cur }; render(); toast(T.plMarked); }
+    return;
+  }
+  if (!v3AimSlice(q)) return;
   v3ViewSet('3d'); render();
   $('vHint').hidden = true;
   toast(T.v3Aimed);
