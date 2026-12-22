@@ -616,7 +616,7 @@ function drawEmpty() {
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
   $('emptyTxt').textContent = T.emptyHint;
   $('emptyWhy').textContent = T.why;
-  $('empty').style.display = 'flex'; vp.classList.add('start');   // the start page scrolls under a finger where it is short of room
+  $('empty').style.display = 'flex'; vp.classList.toggle('start', !cur);   // the start page scrolls under a finger where it is short of room
 }
 // measure/angle markers + value label, shared by the screen render and PNG export
 function drawMeasureOverlay(g, t, w, h) {
@@ -846,7 +846,9 @@ function v3Free() {
   v3SetProg(null); v3SetMsg(null); $('vInfo').textContent = ''; $('vInfo').classList.remove('hasnote'); $('vAxes').replaceChildren();
 }
 // a new open: everything about the old scan goes
-function v3Reset() { v3Free(); v3.detail = null; v3.camNext = null; v3.detailAsk = null; v3DetailButton(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3.mark = null; v3.placeNext = null; v3.lookNext = null; v3Show(); }
+function v3Reset() { v3Free(); v3.detail = null; v3.camNext = null; v3.detailAsk = null; v3DetailButton(); v3.stacks = new Map(); v3.cam = null; v3.agreed = new Set(); v3.noStacks = false; v3.mark = null; v3.placeNext = null; v3.lookNext = null;
+  v3.src = localStorage.getItem('ce_3d_src') === 'all' ? 'all' : 'this'; $('vSrc').value = v3.src;   // a link's This / All was for its scan
+  v3Show(); }
 // why the 3D view cannot be had at all here (no WebAssembly, no WebGL 2, or a CD without a single stack), else null
 function v3Unavailable() {
   const e = engineState();
@@ -939,7 +941,7 @@ async function v3Run(k, all, ac) {
     if (v3.detail && !v3.grid) { v3.detail = null; v3.key = v3Base(v3.key); v3DetailButton(); toast(T.v3DetailMiss); }
     if (!v3.grid) v3.grid = planGrid(set, budget);
     // a new volume: the eye starts outside with all of it in sight (Detail here on / off: from where it looked)
-    v3.cam = v3.camNext ? camAim(v3.grid, v3.camNext.yaw, v3.camNext.pitch, v3.camNext.target, v3.camNext.eye) : camDefault(v3.grid, DEFAULT_VIEW);
+    v3.cam = v3.camNext && v3.camNext.p ? v3PlaceCam(v3.camNext.yaw, v3.camNext.pitch, v3.camNext.p, v3.camNext.eye) : v3.camNext ? camAim(v3.grid, v3.camNext.yaw, v3.camNext.pitch, v3.camNext.target, v3.camNext.eye) : camDefault(v3.grid, DEFAULT_VIEW);
     // a Detail box built around a point keeps it as the aim (Fly down goes there) until the eye moves
     v3.aimP = v3.camNext && v3.camNext.target ? { p: v3.camNext.p || v3.camNext.target, cam: v3.cam, press: !!v3.camNext.p && !v3.detail } : null;
     v3.camNext = null;
@@ -1788,7 +1790,7 @@ function v3PlaceNow() {
   v3.placeNext = null;
   v3FlyStop();
   v3PlaceLook(pl); v3SetLooks();
-  v3.cam = camAim(v3.grid, pl.yaw ?? NaN, pl.pitch ?? NaN, pl.p, pl.e);
+  v3.cam = v3PlaceCam(pl.yaw ?? NaN, pl.pitch ?? NaN, pl.p, pl.e);
   v3.aimP = { p: pl.p, cam: v3.cam, press: true };
   v3SetInfo(); v3Draw();
 }
@@ -1805,6 +1807,15 @@ function v3PlaceIn(set, budget) {
   v3.camNext = { yaw: pl.yaw ?? NaN, pitch: pl.pitch ?? NaN, target: pl.p, eye: pl.e, p: pl.p };
   v3PlaceLook(pl);
 }
+// the eye of a place exactly where it was: camAim keeps the eye of a Detail box off its point and no further than the
+// whole scan needs; a shared view may be nearer (a paused flight) or further (at most what swimming back allows)
+const EYE_FAR = 3;
+function v3PlaceCam(yaw, pitch, p, eye) {
+  const c = camAim(v3.grid, yaw, pitch, p, eye);
+  if (!eye) return c;
+  const d = Math.max(0.1, Math.min(EYE_FAR * v3.grid.radius, Math.hypot(...eye.map((v, k) => v - p[k]))));
+  return { ...c, dist: d, pos: p.map((v, k) => v + ((c.pos[k] - v) / c.dist) * d) };
+}
 function v3PlaceLook(pl) {
   if (pl.look) v3.lookNext = { look: pl.look, level: pl.level };
   if (pl.o3 !== null) { v3OpSet('3d', pl.o3); v3OpSet('slice', pl.oS); v3OpKeep('3d'); v3OpKeep('slice'); }
@@ -1816,16 +1827,18 @@ async function placeShare() {
   if (!s || !v3.grid || !v3.done || !v3.cam || !l) { toast(T.v3NotBuilt); return; }
   if (!st || !v3.set.includes(k)) { toast(T.plOther); return; }
   // on the slice view with no point chosen: what is in the middle of it (ringed), never the middle of a 3D nobody sees
-  if (v3.shown === 'slice' && !v3AimLive()) {
+  // (a chosen point that is not on this slice is not what the person looks at)
+  if (v3.shown === 'slice' && !v3AimOnSlice(st)) {
     const r = vp.getBoundingClientRect();
     if (!v3AimSlice(r.left + r.width / 2, r.top + r.height / 2)) { toast(T.plPressFirst); return; }
   }
+  v3FlyPause();   // the flight waits while the dialog is up, at the place that is shared
   const c = $('vcv'), chosen = v3AimLive(), p = v3AimPoint(v3Ray(c.clientWidth || 1, c.clientHeight || 1)) || v3.cam.target;
   // what is shared becomes the chosen point here too: the view turns around it from now on (the same picture: it lies on
   // the line the eye looks along), as it will for whoever opens the link
   if (!chosen) {
     v3.cam = { ...v3.cam, target: p, dist: Math.hypot(...p.map((v, n) => v - v3.cam.pos[n])) };
-    v3.aimP = { p, cam: v3.cam, press: true };
+    v3.aimP = { p, cam: v3.cam, press: !v3.detail };   // in a Detail box its button stays the way back to the whole scan
   }
   v3.mark = { p, s };
   const cam = v3.cam;
@@ -1834,7 +1847,7 @@ async function placeShare() {
   const pl = { f: local || source === 'remote' ? curSourceLabel : '', sha: '', s: s.num === 9999 ? null : s.num ?? null, i: i + 1, n: s.instances.length, k: it.instance ?? null, p, e: cam.pos,
     yaw: cam.yaw, pitch: cam.pitch, look: l.key, level: v3.level, o3: v3.op3, oS: v3.opS, cut: v3.cut, wc: frame && !frame.bitmap ? wc : null, ww: frame && !frame.bitmap ? ww : null, box: v3.detail ? v3.detail.center : null, all: v3.src === 'all', plain: !st.oriented };
   try { pl.sha = await sha256(await it.item.getBytes()); } catch (e) { toast(T.plNoSha(e.message)); return; }
-  if (cur !== s) return;
+  if (cur !== s || document.querySelector('dialog[open]')) return;
   placeMade = pl;
   $('plNameRow').hidden = !pl.f; /** @type {HTMLInputElement} */ ($('plNameOn')).checked = true;
   $('plSend').hidden = !navigator.share;
@@ -1899,7 +1912,12 @@ $('gtGo').onclick = () => {
   placeClose(); placeTake($('gtTxt').value);
 };
 $('placeX').onclick = () => { if (placing) { placing.abort(); placing = null; } placeWant = null; placeKeep(null); placeBar(null); };
-for (const id of ['shareDlg', 'gotoDlg']) $(id).onclick = (e) => { if (e.target === $(id)) placeClose(); };
+// beside the dialog closes it - pressed there too: letting go there after marking text is no such tap
+for (const id of ['shareDlg', 'gotoDlg']) {
+  let down = false;
+  $(id).addEventListener('pointerdown', (e) => { down = e.target === $(id); });
+  $(id).onclick = (e) => { if (down && e.target === $(id)) placeClose(); };
+}
 // blink the open buttons until a scan is opened - the one action the start page needs
 function setOpenBlink(on) { for (const id of ['bZip', 'bDir']) $(id).classList.toggle('blinkOpen', on); }
 setOpenBlink(true);
@@ -2016,6 +2034,7 @@ $('bPrev').onclick = () => { if (ready) void show(idx - 1); };
 $('bNext').onclick = () => { if (ready) void show(idx + 1); };
 $('slice').oninput = () => { if (ready) void show(+$('slice').value); };
 vp.addEventListener('wheel', (e) => {
+  if (vp.classList.contains('start')) return;   // the start page scrolls
   e.preventDefault();
   const a = wheelAction(e.ctrlKey, e.deltaY, zoom);
   if (a.zoom !== undefined) { if (frame) { zoom = a.zoom; render(); } }
@@ -2070,6 +2089,11 @@ function v3AimSlice(x, y) {
   v3.cam = cam; v3.aimP = { p: P, cam, press: true };
   v3.mark = { p: P, s: cur };
   return true;
+}
+// is the chosen point on the slice on view (where the ring is drawn)
+function v3AimOnSlice(st) {
+  const q = v3AimLive() && frameIsCurrent() ? imagePoint(frame.ipp, dsNums(frame.iop, 6), frame.spacing, v3.aimP.p) : null;
+  return !!q && q.off <= Math.max(0.5, st.gap / 2);
 }
 function v3AimAt(x, y) {
   if (!v3AimSlice(x, y)) return;

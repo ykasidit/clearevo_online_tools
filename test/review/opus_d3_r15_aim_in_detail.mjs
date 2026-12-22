@@ -40,7 +40,7 @@ await sleep(800);
 await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
 const said = await evalJs(`document.getElementById('toast').textContent`);
 const aim = await evalJs(`${H}.v3.aimP && ${H}.v3.aimP.cam === ${H}.v3.cam ? ${H}.v3.aimP.p : null`);
-check('setup: the press aims there and says Detail here goes there', !!aim && /Detail here and Fly down go there/.test(said), `toast "${said}", aim ${JSON.stringify(aim)}`);
+check('setup: the press aims there and says Detail here goes there', !!aim && /Detail here, Fly down and Share place go there/.test(said), `toast "${said}", aim ${JSON.stringify(aim)}`);
 await evalJs(`(document.getElementById('vDetail').click(), 1)`);
 await sleep(300);
 await until(`${built}`, 60000);

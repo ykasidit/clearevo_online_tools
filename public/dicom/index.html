@@ -55,8 +55,8 @@ button,select,input{font-family:inherit}
 #sliceRow #bViews button.on{background:#0d3a5c;border-color:#2aa9e0;color:#8fd8ff}
 #placeBar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;background:#2a2410;border-bottom:1px solid #8a6d1f;color:#f1e3b8;font-size:13px;line-height:1.45;padding:8px 12px}#placeBar[hidden]{display:none}
 #placeTxt{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}#placeDemo{color:#ffd98a}#placeX{background:none;border:1px solid #8a6d1f;border-radius:5px;color:#f1e3b8;min-width:44px;min-height:44px;cursor:pointer}
-.dlg{border:none;background:none;padding:0;margin:auto;width:min(520px,calc(100% - 32px));max-width:none;max-height:none}.dlg::backdrop{background:rgba(3,10,18,.72)}
-.dlg>div{background:#0d1f33;border:1px solid #2aa9e0;border-radius:10px;padding:16px 18px;max-width:520px;width:100%;max-height:92vh;overflow:auto;color:#cdd9e5;box-sizing:border-box;font-size:13px;line-height:1.5}
+.dlg{border:none;background:none;padding:0;margin:auto;width:min(520px,calc(100% - 32px));max-width:none;max-height:calc(100% - 16px);overflow:auto;box-sizing:border-box}.dlg::backdrop{background:rgba(3,10,18,.72)}
+.dlg>div{background:#0d1f33;border:1px solid #2aa9e0;border-radius:10px;padding:16px 18px;max-width:520px;width:100%;color:#cdd9e5;box-sizing:border-box;font-size:13px;line-height:1.5}
 .dlg textarea{width:100%;box-sizing:border-box;background:#12283f;color:#e6eef7;border:1px solid #26476a;border-radius:5px;padding:9px;font:12px/1.45 'DejaVu Sans Mono',monospace;resize:vertical}
 .dlg .row button{min-height:44px;min-width:44px}.dlg .row{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:10px;margin-top:12px}
 #serieslist{flex:0 0 182px;overflow-y:auto;background:#0a1626;border-right:1px solid #1c3550;padding:5px}
@@ -67,7 +67,8 @@ button,select,input{font-family:inherit}
 .ser .lbl{font-size:10px;color:#a7bccf;overflow:hidden;line-height:1.35}
 .ser .lbl b{color:#e6eef7}
 #viewport{flex:1;position:relative;background:#000;min-width:0;overflow:hidden;touch-action:none;cursor:crosshair}
-#viewport.start{touch-action:pan-y;cursor:default}
+#viewport.start,#viewport.start #empty{touch-action:pan-y;cursor:default}
+#empty{touch-action:none}
 #cv{position:absolute;inset:0;width:100%;height:100%}
 .ov{position:absolute;color:#8fe3ff;font:11px 'DejaVu Sans Mono',monospace;text-shadow:0 1px 2px #000;pointer-events:none;white-space:pre;line-height:1.4}
 #ovTL{top:6px;left:9px}#ovTR{top:6px;right:9px;text-align:right}#ovBL{bottom:6px;left:9px}#ovBR{bottom:6px;right:9px;text-align:right}
@@ -231,7 +232,7 @@ body.simple .adv{display:none!important}
         <div id="busyTxt">Loading...</div>
         <div style="width:60%;max-width:280px;height:8px;background:#333;border:1px solid #777"><div id="busyBar" style="height:100%;width:0;background:#4aa3ff;transition:width .15s"></div></div>
       </div>
-      <div id="empty" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:safe center;text-align:center;color:#9fb3c8;gap:14px;padding:24px;overflow-y:auto;touch-action:pan-y">
+      <div id="empty" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:safe center;text-align:center;color:#9fb3c8;gap:14px;padding:24px;overflow-y:auto">
         <div style="width:88px;height:88px;filter:drop-shadow(0 2px 6px rgba(0,0,0,.5))"><svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><rect width="64" height="64" rx="13" fill="#0c2035"/><ellipse cx="32" cy="33" rx="18" ry="21" fill="#1c5680" stroke="#5bb6e6" stroke-width="3"/><g fill="none" stroke="#0a2338" stroke-width="2.4" stroke-linecap="round"><path d="M32 14 V27 M32 39 V52"/><path d="M26 19 C21 27, 22 39, 27 47"/><path d="M38 19 C43 27, 42 39, 37 47"/><path d="M22 26 C19 32, 20 40, 24 45"/><path d="M42 26 C45 32, 44 40, 40 45"/></g><g fill="#cdefff"><path d="M30.6 31 C28 33, 27.4 36, 29 39 C30 36, 30 34, 30.6 32Z"/><path d="M33.4 31 C36 33, 36.6 36, 35 39 C34 36, 34 34, 33.4 32Z"/></g></svg></div>
         <div id="emptyTxt" style="font:14px Tahoma,'Segoe UI',sans-serif;max-width:520px;line-height:1.5"></div>
         <div id="emptyWhy" style="font:12px Tahoma,'Segoe UI',sans-serif;max-width:520px;line-height:1.5;color:#7f97ad"></div>
