@@ -16,8 +16,8 @@ import assert from 'node:assert/strict';
 import { PLACE_URL, cleanName, pointWords, placeLink, parsePlace, placeCandidates, imagePoint, viewsFor } from '../public/dicom/place-logic.js';
 
 const SHA = 'ab'.repeat(32);
-const PL = { f: 'head scan (1).zip', sha: SHA, s: 7, i: 279, n: 494, k: 281, p: [-45.234, 12.1, 8], t: [-45.23, 12.1, 8], e: [100, -20.5, 60], yaw: 0.61231, pitch: -0.2,
-  look: 'glass', level: 0.5, o3: 0.7, oS: 0.65, cut: true, wc: 700, ww: 4000, detail: true, plain: false };
+const PL = { f: 'head scan (1).zip', sha: SHA, s: 7, i: 279, n: 494, k: 281, p: [-45.234, 12.1, 8], e: [100, -20.5, 60], yaw: 0.61231, pitch: -0.2,
+  look: 'glass', level: 0.5, o3: 0.7, oS: 0.65, cut: true, wc: 700, ww: 4000, box: [-44, 10, 7.5], all: true, plain: false };
 
 test('a place survives its link, whole and inside a message', () => {
   const link = placeLink(PL);
@@ -27,7 +27,8 @@ test('a place survives its link, whole and inside a message', () => {
   assert.deepEqual(parsePlace(link), want);
   assert.deepEqual(parsePlace(`Look here:\n${link}\nthanks`), want);
   assert.deepEqual(parsePlace(link.slice(link.indexOf('#'))), want);
-  const bare = { ...PL, f: '', s: null, k: 279, t: null, e: null, yaw: null, pitch: null, look: null, level: null, o3: null, oS: null, cut: null, wc: null, ww: null, detail: false, p: [1, 2, 3] };
+  assert.equal(parsePlace(placeLink({ ...PL, s: 2147483647 })).s, 2147483647);   // the most a series number can be
+  const bare = { ...PL, f: '', s: null, k: 279, e: null, yaw: null, pitch: null, look: null, level: null, o3: null, oS: null, cut: null, wc: null, ww: null, box: null, all: false, p: [1, 2, 3] };
   assert.deepEqual(parsePlace(placeLink(bare)), bare);
 });
 test('Thai file names travel; control and direction-changing characters do not', () => {

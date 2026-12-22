@@ -34,7 +34,7 @@ await openVol('VOL axial');
 await until(`!document.getElementById('slice').disabled`);
 await evalJs(`(document.getElementById('vShare').focus(), 1)`);
 await key('Enter', 13, '\r');
-await until(`document.getElementById('shareDlg').style.display === 'flex'`, 5000);
+await until(`document.getElementById('shareDlg').open`, 5000);
 check('setup: Share with the keyboard opens the dialog, the focus in it', await focus() === 'plCopy');
 const i0 = await evalJs(`${H}.idx`);
 await key('ArrowDown', 40);

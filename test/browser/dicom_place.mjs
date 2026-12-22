@@ -67,9 +67,6 @@ async function drop(names) {
 }
 const built = `(${H}.v3.grid && !${H}.v3.job && ${H}.v3.plan.length > 0 && ${H}.v3.done === ${H}.v3.plan.length)`;
 const pickSeries = (desc) => evalJs(`(() => { const s = ${H}.series().find((x) => x.desc === ${JSON.stringify(desc)}); s.el.click(); return 1; })()`);
-// the share of the 3D canvas not painted in the background colour (read from the GL framebuffer)
-const painted = () => evalJs(`(() => { const gl = ${H}.v3.vs.gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
-  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); let n = 0; for (let i = 0; i < px.length; i += 4) if (Math.abs(px[i] - 7) + Math.abs(px[i + 1] - 15) + Math.abs(px[i + 2] - 24) > 12) n++; return n / (w * h); })()`);
 const redraw = () => evalJs(`new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok(1))))`, true);
 
 const files = readdirSync(new URL('./data/', import.meta.url)).filter((f) => f.startsWith('vol_')).sort();
@@ -79,10 +76,10 @@ const D = new URL('./data/', import.meta.url).pathname;
 execFileSync('python3', ['-c', `import zipfile,sys
 z=zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED)
 [z.write(sys.argv[2]+f,'CD/'+f) for f in sys.argv[3:]]`, `${D}place_vol.zip`, D, ...files]);
-const shows = () => evalJs(`(() => { const v = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return r.width > 0 && r.height > 0; }; return [v('vol3d'), v('viewport')].join(); })()`);
-const txt = (id) => evalJs(`document.getElementById('${id}').textContent`);
-const click = (id) => evalJs(`document.getElementById('${id}').click()`);
-const open = (id) => evalJs(`getComputedStyle(document.getElementById('${id}')).display !== 'none'`);
+const shows = () => evalJs(`(() => { const v = (e) => { const r = document.getElementById(e).getBoundingClientRect(); return r.width > 0 && r.height > 0; }; return [v('vol3d'), v('viewport')].join(); })()`);
+const txt = (el) => evalJs(`document.getElementById('${el}').textContent`);
+const click = (el) => evalJs(`document.getElementById('${el}').click()`);
+const open = (el) => evalJs(`getComputedStyle(document.getElementById('${el}')).display !== 'none'`);
 async function hold(fx, fy) {
   const p = await evalJs(`(() => { const r = document.getElementById('viewport').getBoundingClientRect(); return [r.left + r.width * ${fx}, r.top + r.height * ${fy}]; })()`);
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p[0], y: p[1], button: 'left', clickCount: 1 }); await sleep(800);

@@ -25,8 +25,11 @@ import { person, send, evalJs, sleep, check, done } from './opus_d3_r22_lib.mjs'
 
 // can it be tapped: after a finger's swipe up over the start page, the page has the button itself at its middle
 async function tap(id, x, y) {
-  await send('Input.synthesizeScrollGesture', { x, y, yDistance: -200, gestureSourceType: 'touch' });
-  await sleep(200);
+  // a finger's own events: synthesizeScrollGesture moves nothing here, not even a page that a finger scrolls
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  for (let i = 1; i <= 8; i++) { await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - 25 * i }] }); await sleep(16); }
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(500);
   return evalJs(`(() => { const b = document.getElementById('${id}'), r = b.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; })()`);
 }
 for (const [w, h] of [[412, 860], [360, 740], [375, 667]]) {

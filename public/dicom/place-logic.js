@@ -22,11 +22,12 @@ const NAME_MAX = 200, TEXT_MAX = 8000, MM_MAX = 1e5;
 const round = (v, d) => String(+v.toFixed(d));
 
 /**
- * @typedef {{ f: string, sha: string, s: number|null, i: number, n: number, k: number|null, p: number[], t: number[]|null,
+ * @typedef {{ f: string, sha: string, s: number|null, i: number, n: number, k: number|null, p: number[],
  *   e: number[]|null, yaw: number|null, pitch: number|null, look: string|null, level: number|null, o3: number|null, oS: number|null,
- *   cut: boolean|null, wc: number|null, ww: number|null, detail: boolean, plain: boolean }} Place
+ *   cut: boolean|null, wc: number|null, ww: number|null, box: number[]|null, all: boolean, plain: boolean }} Place
  * f: the file's name; sha: the image file's SHA-256; s / i / n: series number, image (from 1), images in the series; k: its
- * instance number; p: the point; t, e, yaw, pitch: what the eye turns around, where it is, how it looks; plain: the file
+ * instance number; p: the point, which the eye looks at and turns around; e, yaw,
+ * pitch: where it is, how it looks; box: the centre of a Detail box; all: All series in one volume; plain: the file
  * gives no orientation, so the point has no left / back / head
  */
 
@@ -51,7 +52,6 @@ export function placeLink(pl) {
   q.set('i', String(pl.i)); q.set('n', String(pl.n));
   if (pl.k !== null && pl.k !== pl.i) q.set('k', String(pl.k));
   q.set('p', vec(pl.p, 2));
-  if (pl.t) q.set('t', vec(pl.t, 2));
   if (pl.e) q.set('e', vec(pl.e, 2));
   if (pl.yaw !== null && pl.pitch !== null) q.set('v', vec([pl.yaw, pl.pitch], 4));
   if (pl.look) q.set('look', pl.look);
@@ -59,7 +59,8 @@ export function placeLink(pl) {
   if (pl.o3 !== null && pl.oS !== null) q.set('o', vec([pl.o3, pl.oS], 2));
   if (pl.cut !== null) q.set('c', pl.cut ? '1' : '0');
   if (pl.wc !== null && pl.ww !== null) q.set('w', vec([pl.wc, pl.ww], 2));
-  if (pl.detail) q.set('d', '1');
+  if (pl.box) q.set('d', vec(pl.box, 2));
+  if (pl.all) q.set('a', '1');
   if (pl.plain) q.set('x', '1');
   return `${PLACE_URL}#${q}`;
 }
@@ -70,10 +71,10 @@ export function parsePlace(text) {
   const m = /#(at=1&[^\s"'<>]+)/.exec(String(text ?? '').slice(0, TEXT_MAX));
   if (!m) return null;
   const q = new URLSearchParams(m[1]);
-  const num = (k) => { const v = q.get(k); return v !== null && /^-?\d{1,9}(\.\d{1,9})?$/.test(v) ? +v : null; };
+  const num = (k) => { const v = q.get(k); return v !== null && /^-?\d{1,10}(\.\d{1,9})?$/.test(v) ? +v : null; };
   const vec = (k, n, max = MM_MAX) => {
     const a = (q.get(k) ?? '').split('_');
-    return a.length === n && a.every((v) => /^-?\d{1,9}(\.\d{1,9})?$/.test(v) && Math.abs(+v) <= max) ? a.map(Number) : null;
+    return a.length === n && a.every((v) => /^-?\d{1,10}(\.\d{1,9})?$/.test(v) && Math.abs(+v) <= max) ? a.map(Number) : null;
   };
   const count = (k) => { const v = num(k); return v !== null && Number.isInteger(v) && v >= 1 && v <= 1e6 ? v : null; };
   const sha = (q.get('sha') ?? '').toLowerCase(), p = vec('p', 3), i = count('i'), n = count('n');
@@ -81,10 +82,10 @@ export function parsePlace(text) {
   const v = vec('v', 2, 100), o = vec('o', 2, 1), w = vec('w', 2, 1e6), look = q.get('look'), c = q.get('c');
   const shown = o && o[0] >= 0 && o[1] >= 0 && o[0] + o[1] > 0 ? o : null;   // both layers off would show nothing
   return {
-    f: cleanName(q.get('f')), sha, s: num('s'), i, n, k: num('k') ?? i, p, t: vec('t', 3), e: vec('e', 3),
+    f: cleanName(q.get('f')), sha, s: num('s'), i, n, k: num('k') ?? i, p, e: vec('e', 3),
     yaw: v && v[0], pitch: v && v[1], look: look && /^[a-z]{1,12}$/.test(look) ? look : null, level: num('lv'),
     o3: shown && shown[0], oS: shown && shown[1], cut: c === '1' ? true : c === '0' ? false : null,
-    wc: w && w[1] > 0 ? w[0] : null, ww: w && w[1] > 0 ? w[1] : null, detail: q.get('d') === '1', plain: q.get('x') === '1',
+    wc: w && w[1] > 0 ? w[0] : null, ww: w && w[1] > 0 ? w[1] : null, box: vec('d', 3), all: q.get('a') === '1', plain: q.get('x') === '1',
   };
 }
 
