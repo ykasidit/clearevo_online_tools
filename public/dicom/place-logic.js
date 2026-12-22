@@ -31,7 +31,7 @@ const round = (v, d) => String(+v.toFixed(d));
  */
 
 // a file name as it may be shown: no control or direction-changing characters, bounded
-export function cleanName(s) { return String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, NAME_MAX); }
+export function cleanName(s) { return String(s ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, NAME_MAX); }
 
 // the point in words: L 45.2 P 12.1 H 8.0 (patient directions), or x y z when the file gives none
 export function pointWords(p, plain = false) {

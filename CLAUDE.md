@@ -602,6 +602,14 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
 - **What the screen says holds for as long as it is on the screen**: the flight's notes come from `v3FlyNotes` (what is
   in the picture, where the aimed point is), never from a toast alone; "the 3D cannot tell whether a very thin bone is
   there" stays in the how-to; no text may claim a finding.
+- **One view at a time where two would be too small** (owner, 2026-12-22: "3d view as main first not fully opaque both so
+  can hint to try naturally. 2 panels too small for phone anyway"): `viewsFor` (place-logic.js, pure) decides, `v3Layout`
+  does it, the 3D first; both layers start at `V3_OP` 0.7. A new control that acts on the slice view calls
+  `v3ViewSet('slice')`. A toast lives in `#main`, never in one of the two views.
+- **A shared place** (`#at=`, 1.10.0) = file name, series / image number, the SHA-256 of that image FILE, the point (patient
+  mm), the view. Never an image, never a patient tag; it is taken off the address before the visit counter loads (gate in
+  test/rules/dicom.mjs). Only an exact hash match is gone to. A new part of the view that a person can set joins
+  `placeLink` / `parsePlace` / `v3PlaceLook` and `test/browser/dicom_place.mjs` together.
 - Review rounds 1-20 (a failing test per finding, `test/review/*_d3_r*`, run by `test/review/run_dicom3d.sh`): run it with
   `PYTHON=python3.13` (pydicom, numpy, Pillow) after any change to the 3D panel. The owner's own CT is private: never in
   the repo, only synthetic phantoms (`test/browser/gen_dicom.py`).

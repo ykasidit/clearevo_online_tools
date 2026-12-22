@@ -43,7 +43,7 @@ for (const [w, h] of [[390, 844], [360, 640]]) {
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
   await settle(); await settle();
   const whole = await lay();
-  check(`premise ${w} x ${h}: a short panel, the mark is shown, and with the whole scan the info lines are clear of it`, ok && whole.tight && !!whole.mark && !whole.over, JSON.stringify(whole));
+  check(`premise ${w} x ${h}: the mark is shown (one view at a time since 1.10: the panel is no longer short), and with the whole scan the info lines are clear of it`, ok && !!whole.mark && !whole.over, JSON.stringify(whole));
   // the owner's step: Detail here (a local file builds at once), then a flight, paused
   await click('vDetail');
   ok = await until(`!!${H}.v3.detail && ${built}`, 30000);

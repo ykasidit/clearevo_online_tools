@@ -16,7 +16,8 @@
 #   batray_histoff.mjs - no location ever (header, zero calls, nothing sent) and the greyed History card when nothing can be kept
 #   batray_tabs.mjs - one store per tab: two tabs store at once, a reopened reader adopts its closed store, Browse lists and deletes every tab's
 #   btgnss_viewer.mjs - the Bluetooth GNSS live viewer over its own fake relay and Chrome: several phones, retained ages, wrong key
-#   dicom_3d.mjs  - the DICOM viewer's 3D panel: layout (left / below), orientation, tap-to-slice, All series,
+#   dicom_place.mjs - a place shared as a link and opened by somebody else; one view at a time on a phone
+#   dicom_3d.mjs  - the DICOM viewer's 3D panel: layout (left / alone on a phone), orientation, tap-to-slice, All series,
 #                   Cancel / Continue, the 3D button, a series switch mid-build, not-a-stack
 #   clinician.mjs - 24-scenario DICOM viewer suite (measure landing under
 #                   zoom/pan/rotate/flip/hi-DPI, wheel/keys/slider, cine,
@@ -60,6 +61,7 @@ rc=0
 node smoke.mjs || rc=1
 node clinician.mjs || rc=1
 node dicom_3d.mjs || rc=1
+node dicom_place.mjs || rc=1
 node batray_freeze.mjs || rc=1
 node batray_history.mjs || rc=1
 node batray_tv.mjs || rc=1

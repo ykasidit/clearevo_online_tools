@@ -26,6 +26,8 @@ export async function openPhantom(desc, src = 'this') {
   let ok = await until(`${H}.series().length === 3`);
   await pickSeries(desc);
   ok = ok && await until(`!!${H}.cur && ${H}.cur.desc === ${JSON.stringify(desc)}`) && await until(built, 90000);
+  // both layers start at 70 % since 1.10; these scenarios are about full ones (KEEP_OP=1: as the page starts)
+  if (!process.env.KEEP_OP) await evalJs(`(() => { for (const id of ['vOp3', 'vOpS']) { const s = document.getElementById(id); s.value = '100'; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('blur')); } return 1; })()`);
   await sleep(400);
   check(`setup: "${desc}" opens and its 3D builds`, ok);
   return ok;

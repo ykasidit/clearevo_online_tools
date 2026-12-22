@@ -58,6 +58,13 @@ export default {
         assert.ok(!/thumbGen|seriesGen|cineTimer/.test(src), 'the three generation counters and the cine timer are gone');
         assert.ok(/cache\.clear\(\); inflight\.clear\(\)/.test(run), 'the slice cache is emptied at every open (CDs name their files alike)');
       });
+      test('a shared place (#at=, it can hold a file name) comes off the address before the visit counter loads, in the page and later', () => {
+        const html = h.read('index.html'), strip = html.indexOf("location.hash.indexOf('#at=')===0"), ga = html.indexOf('googletagmanager.com');
+        assert.ok(strip > 0 && ga > 0 && strip < ga, 'index.html takes it off first');
+        assert.ok(/history\.replaceState\(null,'',location\.pathname\+location\.search\)/.test(html));
+        const src = h.strip(h.read('app.js')), fn = src.slice(src.indexOf('function placeFromPage('), src.indexOf('function placeFromPage(') + 500);
+        assert.ok(/history\.replaceState/.test(fn), 'one pasted into the address of an open page too');
+      });
       test('cine is a loop over sleep(signal), not a timer; Stop aborts it', () => {
         const src = h.strip(h.read('app.js'));
         assert.ok(/async function cineRun\(signal\)/.test(src) && /await sleep\(cur\.frameTimeMs \|\| 110, signal\)/.test(src), 'cineRun sleeps on the signal');
