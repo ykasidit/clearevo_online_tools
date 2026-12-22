@@ -1649,6 +1649,7 @@ function v3Layout() {
   const m = $('main'), st = cur ? v3.stacks.get(seriesIndex(cur)) : undefined, panel = !v3Panel().hidden;
   v3.shown = viewsFor({ w: m.clientWidth, h: m.clientHeight, panel, want: v3.view, stack: st === null ? false : st ? true : null });
   m.classList.toggle('only3d', v3.shown === '3d'); m.classList.toggle('onlyslice', v3.shown === 'slice');
+  m.classList.toggle('low', m.clientHeight < 330);   // big text or a short screen: the series strip gives up its thumbnails
   $('bViews').hidden = !panel || v3.shown === 'both' || st === null;
   for (const [id, v] of [['vw3d', '3d'], ['vwSlice', 'slice']]) { $(id).classList.toggle('on', v3.shown === v); $(id).setAttribute('aria-pressed', String(v3.shown === v)); }
 }
