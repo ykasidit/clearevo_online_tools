@@ -1009,7 +1009,7 @@ function v3Finish() {
 function v3FlyNotes() {
   const a = v3.flyAt;
   const c = $('vcv'), w = c.clientWidth, h = c.clientHeight;
-  const lost = v3.cam && v3.grid && v3.done && w && h && !camSees(v3.grid, v3.cam, viewHalf(w / h, 1)) ? T.v3OutOfSight : '';
+  const lost = v3.cam && v3.grid && v3.done && volumeLive(v3.buf) && w && h && !camSees(v3.grid, v3.cam, viewHalf(w / h, 1)) ? T.v3OutOfSight : '';
   if (!v3Aside()) return [lost];
   const at = a && a.passed && v3.flyPaused && v3AimLive() ? T.v3FlyHere(Math.round(v3.cam.dist))
     : a && !a.passed && a.shown !== null ? (a.shown < 0 ? T.v3FlyAbove(-a.shown) : T.v3FlyBelow(a.shown)) : '';

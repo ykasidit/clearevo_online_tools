@@ -60,3 +60,16 @@ test('a volume the memory cannot hold is refused; an engine that crashes is repl
   const next = v.volumeBuffers({ nx: 4, ny: 4, nz: 4 });
   assert.ok(v.volumeLive(next) && next.qual.every((q) => q === 255), 'the fresh engine works');
 });
+
+test('a page that may not make an instance at once (an older Chrome) gets its fresh engine a moment later', async () => {
+  const v = await engineWith((real) => (src) => real.call(WebAssembly, capped(src, 40)), 'late');
+  const Real = WebAssembly.Instance;
+  // @ts-ignore - a stand-in that refuses
+  WebAssembly.Instance = function () { throw new RangeError('disallowed on the main thread'); };
+  try {
+    assert.throws(() => v.histogram(new Uint8Array(16 << 20)), /engine stopped/);
+    assert.equal(v.engineReady(), false);
+    for (let k = 0; k < 100 && !v.engineReady(); k++) await new Promise((r) => { setTimeout(r, 10); });
+  } finally { WebAssembly.Instance = Real; }
+  assert.ok(v.engineReady() && v.volumeLive(v.volumeBuffers({ nx: 2, ny: 2, nz: 2 })));
+});

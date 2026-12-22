@@ -35,12 +35,19 @@ try {
   ex = exportsOf(r.instance);
 } catch { /* engineReady() says so */ }
 export function engineReady() { return ex !== null; }
+// an older Chrome makes a module this size only asynchronously on a page: until then there is no engine
+async function restart() {
+  try {
+    const instance = await WebAssembly.instantiate(/** @type {WebAssembly.Module} */ (mod));
+    if (!ex) ex = exportsOf(instance);
+  } catch { /* none */ }
+}
 // a call into the module; one that crashed it (out of memory) leaves it unusable: a fresh one takes its place, the
 // volumes of the old one are gone
 function guarded(fn) {
   if (!ex) throw new Error('the 3D engine could not start');
   try { return fn(); } catch (e) {
-    try { ex = exportsOf(new WebAssembly.Instance(/** @type {WebAssembly.Module} */ (mod))); } catch { ex = null; }
+    try { ex = exportsOf(new WebAssembly.Instance(/** @type {WebAssembly.Module} */ (mod))); } catch { ex = null; void restart(); }
     throw new Error(`the 3D engine stopped, probably out of memory (${e instanceof Error ? e.message : e})`, { cause: e });
   }
 }
