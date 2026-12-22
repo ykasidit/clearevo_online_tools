@@ -23,11 +23,11 @@ export default {
   typedSkip: [],
   globals: { dicomParser: 'readonly', OpenJPEGWASM: 'readonly' },
   // the viewer's paint functions: a call to one of these after an await needs a re-check first (ui-after-await)
-  uiExtra: ['stat', 'busy', 'show', 'render', 'drawEmpty', 'renderSeriesList', 'seriesLabel', 'setSource', 'setBrowseLock', 'setCineUI', 'showGesture', 'hideGesture', 'patientBanner', 'selectSeries', 'drawBufBar', 'v3SetProg', 'v3SetMsg', 'v3Draw', 'v3Paint', 'v3SetInfo', 'v3SetLooks', 'v3SetLevelUi', 'v3Finish', 'v3Show', 'v3Sync', 'v3Free'],
+  uiExtra: ['stat', 'busy', 'show', 'render', 'drawEmpty', 'renderSeriesList', 'seriesLabel', 'setSource', 'setBrowseLock', 'setCineUI', 'showGesture', 'hideGesture', 'patientBanner', 'selectSeries', 'drawBufBar', 'v3SetProg', 'v3SetMsg', 'v3Draw', 'v3Paint', 'v3SetInfo', 'v3SetLooks', 'v3SetLevelUi', 'v3Finish', 'v3Show', 'v3Sync', 'v3Free', 'v3Layout', 'v3ViewSet', 'placeBar', 'placeText', 'v3PlaceNow'],
   i18n: 'i18n.js',
   typecheck: {
     allow2339: /on type '(HTMLElement|Element|\{\}|Error|Uint8Array<ArrayBuffer>|Int16Array<ArrayBuffer>|Uint16Array<ArrayBuffer>)'/,
-    ceilings: { 'app.js': [0, ''], 'logic.js': [0, ''], 'i18n.js': [0, ''], 'sync.js': [0, ''], 'vol-logic.js': [0, ''], 'vol.js': [0, ''] },
+    ceilings: { 'app.js': [0, ''], 'logic.js': [0, ''], 'i18n.js': [0, ''], 'sync.js': [0, ''], 'vol-logic.js': [0, ''], 'vol.js': [0, ''], 'place-logic.js': [0, ''] },
     mustCover: 'app.js',
   },
   house: {
@@ -37,8 +37,8 @@ export default {
     promise: { 'app.js': [1, 'the JPEG 2000 decoder <script> load: a platform onload/onerror pair'] },
     timers: { 'app.js': [2, 'toast and gesture-hint auto-hide'] },
     innerHtml: {},
-    logic: (f) => f === 'logic.js' || f === 'i18n.js' || f === 'vol-logic.js',
-    logicMin: 3,
+    logic: (f) => f === 'logic.js' || f === 'place-logic.js' || f === 'i18n.js' || f === 'vol-logic.js',
+    logicMin: 4,
     sync: 'sync.js',
     custom(test, h) {
       test('the 3D engine is Rust: vol-logic.js only moves arguments in and answers out (no loops, no maths)', () => {

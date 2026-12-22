@@ -23,6 +23,8 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#3a6ea5">
+<!-- a shared place (#at=...) comes off the address before the visit counter loads: a file name can be somebody's name -->
+<script>if(location.hash.indexOf('#at=')===0){window.__place=location.hash;history.replaceState(null,'',location.pathname+location.search);}</script>
 <!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-H457QK43L6"></script>
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-H457QK43L6');</script>
@@ -45,7 +47,18 @@ button,select,input{font-family:inherit}
 .toolbar select{background:#12283f;color:#cdd9e5;border:1px solid #26476a;border-radius:5px;padding:4px 7px;font-size:11px}
 #wlz{margin-left:auto;font:11px 'DejaVu Sans Mono',monospace;color:#7fb0d8;padding:0 6px;align-self:center}
 #stat{align-self:center;color:#7fb0d8;font-size:11px}
-#main{flex:1;display:flex;min-height:0}
+#main{flex:1;display:flex;min-height:0;position:relative}
+/* one view at a time (app.js v3Layout) */
+#main.only3d #viewport,#main.onlyslice #vol3d{display:none}
+#bViews{display:flex;flex:0 0 auto}#bViews[hidden]{display:none}
+#sliceRow #bViews button{padding:7px 11px;font-size:12px;border-radius:0}#sliceRow #bViews button:first-child{border-radius:6px 0 0 6px}#sliceRow #bViews button:last-child{border-radius:0 6px 6px 0;border-left:none}
+#sliceRow #bViews button.on{background:#0d3a5c;border-color:#2aa9e0;color:#8fd8ff}
+#placeBar{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;background:#2a2410;border-bottom:1px solid #8a6d1f;color:#f1e3b8;font-size:13px;line-height:1.45;padding:8px 12px}#placeBar[hidden]{display:none}
+#placeTxt{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}#placeDemo{color:#ffd98a}#placeX{background:none;border:1px solid #8a6d1f;border-radius:5px;color:#f1e3b8;min-width:32px;min-height:32px;cursor:pointer}
+.dlg{position:fixed;inset:0;z-index:2000;display:none;align-items:center;justify-content:center;background:rgba(3,10,18,.72);padding:16px}
+.dlg>div{background:#0d1f33;border:1px solid #2aa9e0;border-radius:10px;padding:16px 18px;max-width:520px;width:100%;max-height:92vh;overflow:auto;color:#cdd9e5;box-sizing:border-box;font-size:13px;line-height:1.5}
+.dlg textarea{width:100%;box-sizing:border-box;background:#12283f;color:#e6eef7;border:1px solid #26476a;border-radius:5px;padding:9px;font:12px/1.45 'DejaVu Sans Mono',monospace;resize:vertical}
+.dlg .row{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:10px;margin-top:12px}
 #serieslist{flex:0 0 182px;overflow-y:auto;background:#0a1626;border-right:1px solid #1c3550;padding:5px}
 .ser{display:flex;gap:7px;align-items:center;padding:5px;cursor:pointer;border-radius:5px;margin-bottom:3px}
 .ser:hover{background:#12283f}
@@ -83,7 +96,7 @@ button,select,input{font-family:inherit}
 body.simple .adv{display:none!important}
 .title-bar-controls{position:fixed;top:8px;right:12px;display:flex;align-items:center;z-index:999}
 .title-bar .fontbtn{width:24px;height:18px;font:bold 10px Tahoma,sans-serif;color:#cdd9e5;background:#183350;border:1px solid #2aa9e0;border-radius:4px;cursor:pointer;padding:0;margin-left:3px}
-#vol3d{flex:1 1 0;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column;background:#070f18;border-right:1px solid #1c3550;overflow:hidden}
+#vol3d{flex:1.6 1 0;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column;background:#070f18;border-right:1px solid #1c3550;overflow:hidden}
 #vol3d.tight #vCtl{flex-wrap:nowrap;overflow-x:auto;position:absolute;left:0;right:0;top:0;bottom:auto;background:rgba(13,31,51,.86);border-top:none;border-bottom:1px solid #1c3550;z-index:3}
 #vol3d.tight #vInfo{top:calc(var(--ctlh,0px) + 6px);max-height:max(0px,calc(var(--aimtop,100%) - var(--ctlh,0px) - 12px))}
 #vol3d.tight #vInfo.hasnote .ih{display:none}
@@ -93,7 +106,6 @@ body.simple .adv{display:none!important}
 #vol3d.short #vInfo:not(.hasnote){display:none}
 #vol3d.short #vInfo .ih{display:none}
 #vol3d.tight #vLevelLbl{flex:0 0 auto}
-#main.side.narrow #serieslist{min-height:64px}
 #vol3d.tight #vWhere{top:auto;bottom:8px;left:8px;right:auto}
 #vol3d.tight.talk #vInfo{display:none}
 #vol3d.tight #vPad{grid-template-columns:repeat(3,30px);gap:3px}
@@ -113,7 +125,7 @@ body.simple .adv{display:none!important}
 #vInfo{background:rgba(7,15,24,.78);padding:1px 5px;border-radius:6px;top:6px;left:9px;max-width:calc(100% - 18px);white-space:pre-wrap;overflow-wrap:anywhere;overflow:hidden;max-height:max(0px,calc(var(--aimtop,100%) - 12px))}
 #vHint{position:absolute;left:50%;transform:translateX(-50%);top:40px;font:11px Tahoma,sans-serif;color:#7fb0d8;background:rgba(7,15,24,.7);padding:2px 8px;border-radius:8px;pointer-events:none;white-space:normal;text-align:center;width:max-content;max-width:94%;box-sizing:border-box}
 #vProg,#vMsg{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);background:rgba(9,22,36,.94);border:1px solid #2f6a8f;border-radius:10px;padding:12px 16px;color:#cfe8fb;font:13px Tahoma,sans-serif;text-align:center;width:min(320px,86%);box-sizing:border-box;display:flex;flex-direction:column;gap:9px;align-items:center}
-#vProg[hidden],#vMsg[hidden],#vGo[hidden]{display:none!important}
+#vProg[hidden],#vMsg[hidden],#vGo[hidden],#plNameRow[hidden]{display:none!important}
 .vbar{width:100%;height:8px;background:#12283f;border:1px solid #26476a;border-radius:4px;overflow:hidden}
 #vProgBar{height:100%;width:0;background:#2aa9e0}
 #vCtl .vop{display:inline-flex;flex-direction:column;gap:1px;flex:0 0 auto;font-size:11px;color:#cdd9e5}
@@ -141,20 +153,7 @@ body.simple .adv{display:none!important}
 .vbtn{background:#12283f;color:#cdd9e5;border:1px solid #26476a;border-radius:5px;padding:4px 9px;cursor:pointer;font-size:11px;white-space:nowrap;flex:0 0 auto}
 .vbtn:hover{background:#183350}
 .vbtn.on{background:#0d3a5c;border-color:#2aa9e0;color:#8fd8ff}
-@media (max-width:700px){#main{flex-direction:column}#serieslist{flex:0 0 84px;display:flex;overflow-x:auto;overflow-y:hidden;border-right:none;border-bottom:1px solid #1c3550}.ser{flex:0 0 150px}.tbtn .lbl{display:none}.tbtn{min-width:38px;padding:5px 7px}#main{overflow-y:auto}#vol3d{order:3;border-right:none;border-top:1px solid #1c3550;flex:1 1 0;min-height:200px}#viewport{flex:1 1 0;min-height:140px}#vHint{top:40px;font-size:10px;white-space:normal;text-align:center}#vCtl{padding:5px 6px;gap:5px}#vCtl select{max-width:120px}.vbtn{padding:6px 8px}#vLevelName{display:none}}
-/* a phone whose main area is too short to stack the slice view and the 3D (sideways, A+): the two side by side - with the
-   series list on the left where the width allows (app.js v3Squeeze sets the classes) */
-@media (max-width:700px){
-#main.side{flex-direction:row}
-#main.side.wide #serieslist{flex:0 0 132px;display:block;overflow-x:hidden;overflow-y:auto;border-bottom:none;border-right:1px solid #1c3550}
-#main.side.wide .ser{flex:none}
-#main.side #vol3d{order:0;flex:1 1 0;min-height:0;min-width:0;border-top:none;border-right:1px solid #1c3550}
-#main.side #viewport{order:1;flex:1 1 0;min-height:0;min-width:0}
-#main.side.narrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(170px,1fr)}
-#main.side.narrow #serieslist{grid-column:1 / -1;grid-row:1}
-#main.side.narrow #vol3d{grid-column:1;grid-row:2}
-#main.side.narrow #viewport{grid-column:2;grid-row:2}
-}
+@media (max-width:700px){#main{flex-direction:column}#serieslist{flex:0 0 84px;display:flex;overflow-x:auto;overflow-y:hidden;border-right:none;border-bottom:1px solid #1c3550}.ser{flex:0 0 150px}.tbtn .lbl{display:none}.tbtn{min-width:38px;padding:5px 7px}#vol3d{border-right:none}#vHint{top:40px;font-size:10px;white-space:normal;text-align:center}#vCtl{padding:5px 6px;gap:5px}#vCtl select{max-width:120px}.vbtn{padding:6px 8px}#vLevelName{display:none}}
 </style>
 </head>
 <body>
@@ -190,6 +189,7 @@ body.simple .adv{display:none!important}
     <span title="language" style="align-self:center;font-size:14px">🌐</span><select id="lang" title="language"></select>
     <span id="stat"></span>
   </div>
+  <div id="placeBar" role="status" aria-live="polite" hidden><span id="placeTxt"></span><button id="placeDemo" class="linkbtn" type="button" hidden></button><button id="placeX" type="button">&times;</button></div>
   <div id="main">
     <div id="serieslist"></div>
     <div id="vol3d" hidden>
@@ -213,6 +213,8 @@ body.simple .adv{display:none!important}
         <button id="vCut" class="vbtn on" type="button" aria-pressed="true" aria-describedby="vNotes"></button>
         <button id="vReset" class="vbtn" type="button"></button>
         <button id="vSave" class="vbtn" type="button"></button>
+        <button id="vShare" class="vbtn" type="button"></button>
+        <button id="vGoto" class="vbtn" type="button"></button>
       </div>
     </div>
     <div id="viewport">
@@ -235,15 +237,17 @@ body.simple .adv{display:none!important}
             <button id="demoCtBtn" class="linkbtn"></button>
             <button id="demoMriBtn" class="linkbtn"></button>
             <button id="shareBtn" class="linkbtn"></button>
+            <button id="gotoBtn" class="linkbtn" type="button"></button>
           </div>
         </div>
       </div>
       <div id="gesture"><div id="gestIcon">👆</div><div id="gestTxt"></div></div>
-      <div id="toast" style="position:absolute;left:50%;bottom:44px;transform:translateX(-50%);background:rgba(9,22,36,.94);border:1px solid #2f6a8f;color:#cfe8fb;font:13px Tahoma,sans-serif;padding:7px 14px;border-radius:8px;display:none;pointer-events:none;max-width:88%;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.55)"></div>
       <pre id="tags" style="position:absolute;inset:8px;background:rgba(255,255,255,.95);color:#000;overflow:auto;font:11px 'DejaVu Sans Mono',monospace;padding:8px;display:none;margin:0"></pre>
     </div>
+    <div id="toast" style="position:absolute;z-index:5;left:50%;bottom:44px;transform:translateX(-50%);background:rgba(9,22,36,.94);border:1px solid #2f6a8f;color:#cfe8fb;font:13px Tahoma,sans-serif;padding:7px 14px;border-radius:8px;display:none;pointer-events:none;max-width:88%;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.55)"></div>
   </div>
   <div id="sliceRow">
+    <div id="bViews" role="group" hidden><button id="vw3d" type="button"></button><button id="vwSlice" type="button"></button></div>
     <button id="bPrev" title="previous slice">◀</button>
     <div style="flex:1;display:flex;flex-direction:column;gap:1px">
       <input type="range" id="slice" min="0" max="0" value="0" style="width:100%;margin:0">
@@ -278,6 +282,23 @@ body.simple .adv{display:none!important}
     </ul>
     <p style="margin-top:12px;font-size:12px;color:#8fb3cf">The MIT-licensed components above are used unmodified; the MIT license permits their use within this GPL-v2 program.</p>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:18px"><button id="aboutShare" class="linkbtn"></button><button id="aboutClose" class="demobtn" style="padding:8px 18px">Close</button></div>
+  </div>
+</div>
+<div id="shareDlg" class="dlg" role="dialog" aria-modal="true" aria-labelledby="plTitle">
+  <div>
+    <h4 id="plTitle" style="margin:0 0 8px;color:#eaf4ff;font-size:15px"></h4>
+    <textarea id="plTxt" rows="9" readonly aria-labelledby="plTitle"></textarea>
+    <label id="plNameRow" style="display:flex;align-items:center;gap:7px;min-height:32px;cursor:pointer"><input type="checkbox" id="plNameOn" checked> <span id="plNameTxt"></span></label>
+    <p id="plNote" style="margin:6px 0 0;color:#8fb3cf"></p>
+    <div class="row"><button id="plClose" class="linkbtn" type="button"></button><button id="plCopy" class="demobtn" type="button"></button><button id="plSend" class="demobtn" type="button"></button></div>
+  </div>
+</div>
+<div id="gotoDlg" class="dlg" role="dialog" aria-modal="true" aria-labelledby="gtLbl">
+  <div>
+    <label id="gtLbl" for="gtTxt" style="display:block;margin-bottom:8px"></label>
+    <textarea id="gtTxt" rows="5" autocomplete="off" spellcheck="false"></textarea>
+    <p id="gtErr" role="alert" style="margin:6px 0 0;color:#ffb3a7"></p>
+    <div class="row"><button id="gtCancel" class="linkbtn" type="button"></button><button id="gtGo" class="demobtn" type="button"></button></div>
   </div>
 </div>
 <div id="pngDlg" style="position:fixed;inset:0;z-index:2000;display:none;align-items:center;justify-content:center;background:rgba(3,10,18,.72);padding:16px">
