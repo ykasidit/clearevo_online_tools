@@ -123,6 +123,12 @@ await click('plNameOn');
 check('unticked, the file name is in neither the message nor the link', !(await evalJs(`document.getElementById('plTxt').value`)).includes('place_vol'));
 await click('plClose'); check('Close closes', !(await open('shareDlg')));
 
+await click('vwSlice'); await click('bNext'); await sleep(300); await evalJs(`(${H}.v3.aimP = null, 1)`);
+await click('bPlace'); await until(`document.getElementById('shareDlg').open`, 5000);
+const mid = await evalJs(`(() => { const v = ${H}.v3, st = v.stacks.get(v.ref), f = ${H}.frame, p = v.aimP.p; return [0, 1, 2].every((k) => Math.abs(p[k] - (f.ipp[k] + st.X[k] * st.dc * (f.cols - 1) / 2 + st.Y[k] * st.dr * (f.rows - 1) / 2)) < 0.6); })()`);
+check('shared from the slice view with no point chosen: the middle of that slice, not of a 3D out of sight', mid && (await shows()) === 'false,true');
+await click('plAsk'); check('the dialog leads to Go to as well', await evalJs(`document.getElementById('gotoDlg').open && !document.getElementById('shareDlg').open`));
+
 // ---- the other person ----
 const hash = link.slice(link.indexOf('#'));
 await load(412, 860, true, hash);

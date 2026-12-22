@@ -1061,6 +1061,12 @@ function v3FlyNotes() {
   return [lost, at, v3.flyPaused ? T.v3FlyPausedNote : T.v3FlyAsideNote];
 }
 // what the info box says that a move of the eye can change
+// the box ends above the centre mark; when not all of it fits, the series lines go, not half a line of what matters
+function v3InfoFit() {
+  const e = $('vInfo');
+  e.classList.remove('full');
+  if (e.scrollHeight > e.clientHeight + 1) e.classList.add('full');
+}
 function v3NoteKey() { return `${v3AimLive() ? v3.aimP.p.join() : ''};${v3FlyNotes().join()}`; }
 function v3SetInfo() {
   // (also while a new open has emptied the series list and the old volume is not freed yet)
@@ -1077,10 +1083,12 @@ function v3SetInfo() {
   const [vx, vy, vz] = v3.grid.vox;
   // the series lines step aside in a panel too short for them and the move pad; the notes (what the picture lacks) stay
   const ih = document.createElement('span'); ih.className = 'ih';
-  ih.textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${T.v3Voxel(Math.max(vx, vy).toFixed(2), guess ? null : vz.toFixed(2))}${v3AimLive() ? `\n${T.plPoint(pointWords(v3.aimP.p, !(ref && ref.oriented)))}` : ''}${notes.length ? '\n' : ''}`;
+  ih.textContent = `${head}\n${d.nx}x${d.ny}x${d.nz} · ${T.v3Voxel(Math.max(vx, vy).toFixed(2), guess ? null : vz.toFixed(2))}${notes.length ? '\n' : ''}`;
+  const pt = document.createElement('span'); pt.textContent = v3AimLive() ? `${T.plPoint(pointWords(v3.aimP.p, !(ref && ref.oriented)))}\n` : '';
   const nt = document.createElement('span'); nt.id = 'vNotes'; nt.textContent = notes.join('\n');
-  $('vInfo').replaceChildren(ih, nt);
+  $('vInfo').replaceChildren(pt, ih, nt);
   $('vInfo').classList.toggle('hasnote', notes.length > 0);
+  v3InfoFit();
   v3HintPlace();
 }
 function v3SetLooks() {
@@ -1528,6 +1536,9 @@ $('vReset').onclick = () => v3Home();
 $('vShare').onclick = () => { void placeShare(); };
 $('vGoto').onclick = () => placeAsk();
 $('gotoBtn').onclick = () => placeAsk();
+$('plAsk').onclick = () => { placeClose(); placeAsk(); };
+// the toolbar's: always in sight. With a 3D on screen it shares the place, else there is only one to go to
+$('bPlace').onclick = () => { if (cur && v3.grid && v3.done && v3.set.includes(seriesIndex(cur))) void placeShare(); else placeAsk(); };
 // the two layers: a tick puts its opacity to 0 % or back where it was; the slider ticks the box as it leaves 0
 function v3OpUi() {
   for (const { box, rng, txt, v } of [{ box: 'v3On', rng: 'vOp3', txt: 'vOp3Txt', v: v3.op3 }, { box: 'vSlOn', rng: 'vOpS', txt: 'vOpSTxt', v: v3.opS }]) {
@@ -1641,6 +1652,7 @@ const v3Fit = new ResizeObserver(() => {
   v3Panel().classList.toggle('tight', tight);
   v3Panel().classList.toggle('short', tight && v3Panel().clientHeight - ctlh < V3_INFO_PAD_MIN);
   v3Panel().style.setProperty('--ctlh', `${ctlh}px`);
+  v3InfoFit();
   $('vPad').style.bottom = tight ? '8px' : `${$('vCtl').offsetHeight + 8}px`;   // the pad keeps clear of the controls
   v3HintPlace();
   v3Draw();
@@ -1803,6 +1815,11 @@ async function placeShare() {
   const s = cur, i = idx, k = seriesIndex(s), st = v3.stacks.get(k), l = v3.looks[v3.look];
   if (!s || !v3.grid || !v3.done || !v3.cam || !l) { toast(T.v3NotBuilt); return; }
   if (!st || !v3.set.includes(k)) { toast(T.plOther); return; }
+  // on the slice view with no point chosen: what is in the middle of it (ringed), never the middle of a 3D nobody sees
+  if (v3.shown === 'slice' && !v3AimLive()) {
+    const r = vp.getBoundingClientRect();
+    if (!v3AimSlice(r.left + r.width / 2, r.top + r.height / 2)) { toast(T.plPressFirst); return; }
+  }
   const c = $('vcv'), chosen = v3AimLive(), p = v3AimPoint(v3Ray(c.clientWidth || 1, c.clientHeight || 1)) || v3.cam.target;
   // what is shared becomes the chosen point here too: the view turns around it from now on (the same picture: it lies on
   // the line the eye looks along), as it will for whoever opens the link
@@ -1865,7 +1882,8 @@ function placeTake(text) {
   void placeGo(pl);
 }
 function placeLang() {
-  $('gotoBtn').textContent = T.plGotoStart;
+  $('gotoBtn').textContent = T.plGotoStart; $('plAsk').textContent = T.plGotoStart;
+  $('bPlace').querySelector('.lbl').textContent = T.plTool; $('bPlace').title = T.plToolTitle; $('bPlace').setAttribute('aria-label', T.plToolTitle);
   $('plTitle').textContent = T.plShare; $('plNameTxt').textContent = T.plNameIn; $('plNote').textContent = T.plNote;
   $('plClose').textContent = T.plClose; $('plCopy').textContent = T.plCopy; $('plSend').textContent = T.plSend;
   $('gtLbl').textContent = T.plPaste; $('gtCancel').textContent = T.pngCancel; $('gtGo').textContent = T.plGo;
@@ -2036,20 +2054,25 @@ async function pressRun(signal, x, y) {
   press = null;
   v3AimAt(x, y);
 }
-function v3AimAt(x, y) {
-  if (v3Panel().hidden || !v3.grid || !v3.done || !frame || !lastTf || !cur) return;
+// the 3D turned to the image point under (x, y) of the slice view, which becomes the chosen point; false when there is none
+function v3AimSlice(x, y) {
+  if (v3Panel().hidden || !v3.grid || !v3.done || !frame || !lastTf || !cur) return false;
   const k = seriesIndex(cur), st = v3.stacks.get(k);
   // a stack without orientation tags is aimed on the same made-up axes its volume was built on
-  if (!st || !v3.set.includes(k)) { toast(T.v3AimOther); return; }
+  if (!st || !v3.set.includes(k)) { toast(T.v3AimOther); return false; }
   const r = vp.getBoundingClientRect(), lp = clickToLocal(x, y, r, vp.clientWidth, vp.clientHeight), q = scr2img(lp.x, lp.y);
   const cols = frame.cols || st.cols, rows = frame.rows || st.rows;
-  if (!(q.x >= 0 && q.y >= 0 && q.x <= cols && q.y <= rows)) return;
+  if (!(q.x >= 0 && q.y >= 0 && q.x <= cols && q.y <= rows)) return false;
   const P = slicePoint((frameIsCurrent() && frame.ipp) || slicePos(st, idx), st.X, st.Y, st.dc, st.dr, q.x, q.y);
   const cam = camFace(v3.grid, v3.cam || camDefault(v3.grid, DEFAULT_VIEW), P, st.N, st.Y.map((v) => -v));
-  if (!cam) return;
+  if (!cam) return false;
   v3FlyStop();
   v3.cam = cam; v3.aimP = { p: P, cam, press: true };
   v3.mark = { p: P, s: cur };
+  return true;
+}
+function v3AimAt(x, y) {
+  if (!v3AimSlice(x, y)) return;
   v3ViewSet('3d'); render();
   $('vHint').hidden = true;
   toast(T.v3Aimed);

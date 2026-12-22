@@ -35,8 +35,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { placeLink, parsePlace } from '../../public/dicom/place-logic.js';
 
-const PL = { f: 'my scan.zip', sha: 'f0'.repeat(32), s: 3, i: 20, n: 40, k: 20, p: [16.46, -6.4, -25.5], t: [16.46, -6.4, -25.5], e: [16.46, -6.4, 204.82],
-  yaw: 3.1416, pitch: 1.5708, look: 'bone', level: 0.3233, o3: 0.55, oS: 0.7, cut: true, wc: 40, ww: 400, detail: false, plain: false };
+const PL = { f: 'my scan.zip', sha: 'f0'.repeat(32), s: 3, i: 20, n: 40, k: 20, p: [16.46, -6.4, -25.5], e: [16.46, -6.4, 204.82],
+  yaw: 3.1416, pitch: 1.5708, look: 'bone', level: 0.3233, o3: 0.55, oS: 0.7, cut: true, wc: 40, ww: 400, box: null, all: false, plain: false };
 
 test('premise: the whole link gives the place back', () => {
   assert.deepEqual(parsePlace(placeLink(PL)), PL);

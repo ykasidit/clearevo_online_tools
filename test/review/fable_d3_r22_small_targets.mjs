@@ -43,7 +43,7 @@ for (const lang of ['en', 'th']) {
   const c = await size('plClose'), copy = await size('plCopy');
   check(`premise (${lang}): the dialog is up, its Copy button is ${MIN} px wide`, copy[0] >= MIN, `${copy.join(' x ')} px`);
   check(`${lang}: the share dialog's Close is a target of ${MIN} px`, big(c), `${c.join(' x ')} px`);
-  await click('plClose'); await click('vGoto'); await settle();
+  await click('plAsk'); await settle();
   const g = await size('gtCancel');
   check(`${lang}: the Go to dialog's Cancel is a target of ${MIN} px`, big(g), `${g.join(' x ')} px`);
 }

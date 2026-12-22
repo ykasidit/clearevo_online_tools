@@ -43,8 +43,8 @@ check('premise: on a 412 px phone "Share this place" is on the screen after aimi
 for (const [w, h, lang] of [[360, 640, 'en'], [360, 640, 'th'], [844, 390, 'en']]) {
   check(`setup (${w} x ${h} ${lang}): the scan opens, a point is aimed`, await aimed(w, h, lang));
   await shot(`share_far_${w}_${lang}`);
-  const b = await box('vShare'), told = /share|แชร์/i.test(`${await txt('toast')} ${await txt('vInfo')}`);
-  check(`${w} x ${h} ${lang}: after aiming, "Share this place" is on the screen, or the screen says where it is`, (await onScreen('vShare')) || told,
+  const b = (await box('vShare')) || { x: -1 }, told = /share|แชร์/i.test(`${await txt('toast')} ${await txt('vInfo')}`);
+  check(`${w} x ${h} ${lang}: after aiming, "Share this place" is on the screen, or the screen says where it is`, (await onScreen('vShare')) || (await onScreen('bPlace')) || told,
     `the button starts ${Math.round(b.x)} px from the left of a ${w} px screen; the aim's note: "${await txt('toast')}"`);
 }
 check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));

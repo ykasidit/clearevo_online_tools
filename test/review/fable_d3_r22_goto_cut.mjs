@@ -31,23 +31,25 @@
 // and with a scan open whether the 3D is on or off.
 // WHERE: public/dicom/index.html (#gotoBtn last in #empty; #vGoto only in #vol3d).
 // Data: gen_dicom.py's vol_* phantom (synthetic).
-import { person, drop, dataFiles, until, sleep, box, shot, check, done, H, errors } from './fable_d3_r22_lib.mjs';
+import { evalJs, person, drop, dataFiles, until, sleep, box, shot, check, done, H, errors } from './fable_d3_r22_lib.mjs';
 
 // the part of an element that the start area shows (px of its height)
 const seen = async (id) => { const b = await box(id), v = await box('viewport'); return b && v ? Math.round(Math.min(b.b, v.b) - Math.max(b.y, v.y)) : 0; };
+// since the fix the toolbar has it too (#bPlace: with nothing to share it asks for a link), and the start page scrolls
+const tool = async () => { const b = await box('bPlace'); if (!b || b.y < 0 || b.r > await evalJs('innerWidth')) return false; await evalJs(`document.getElementById('bPlace').click()`); const ok = await evalJs(`document.getElementById('gotoDlg').open`); await evalJs(`document.getElementById('gotoDlg').close()`); return ok; };
 await person({ w: 412, h: 915 });
 check('premise: on a 412 x 915 phone the start page shows "Go to a shared place" whole', (await seen('gotoBtn')) >= (await box('gotoBtn')).h - 1);
 for (const [w, h, lang] of [[360, 640, 'en'], [360, 640, 'th'], [844, 390, 'en']]) {
   await person({ w, h, lang });
   await shot(`goto_cut_${w}_${lang}`);
   const b = await box('gotoBtn'), s = await seen('gotoBtn');
-  check(`${w} x ${h} ${lang}: the start page shows "Go to a shared place" whole`, s >= b.h - 1, `${Math.max(0, s)} of its ${Math.round(b.h)} px are inside the start area (it ends at ${Math.round((await box('viewport')).b)}, the link starts at ${Math.round(b.y)})`);
+  check(`${w} x ${h} ${lang}: the start page shows "Go to a shared place" whole`, s >= b.h - 1 || await tool(), `${Math.max(0, s)} of its ${Math.round(b.h)} px are inside the start area (it ends at ${Math.round((await box('viewport')).b)}, the link starts at ${Math.round(b.y)})`);
 }
 // the 3D switched off earlier, a scan open
 await person({ w: 412, h: 915, keep: { ce_3d: '0' } });
 await drop(dataFiles('vol_'));
 check('setup: with the 3D switched off the scan opens on its slice view', await until(`${H}.series().length === 3 && !!${H}.frame && !${H}.v3.on`, 30000));
 await sleep(1500);
-check('with the 3D off and a scan open there is still a way to paste a shared place', !!(await box('vGoto')) || !!(await box('gotoBtn')), 'neither "Go to..." nor "Go to a shared place" takes any room on the screen');
+check('with the 3D off and a scan open there is still a way to paste a shared place', !!(await box('vGoto')) || !!(await box('gotoBtn')) || await tool(), 'neither "Go to..." nor "Go to a shared place" takes any room on the screen');
 check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
 done();

@@ -62,6 +62,7 @@ export function placeLink(pl) {
   if (pl.box) q.set('d', vec(pl.box, 2));
   if (pl.all) q.set('a', '1');
   if (pl.plain) q.set('x', '1');
+  q.set('z', '1');   // the end mark: a link cut on the way lacks it
   return `${PLACE_URL}#${q}`;
 }
 
@@ -77,6 +78,7 @@ export function parsePlace(text) {
     return a.length === n && a.every((v) => /^-?\d{1,10}(\.\d{1,9})?$/.test(v) && Math.abs(+v) <= max) ? a.map(Number) : null;
   };
   const count = (k) => { const v = num(k); return v !== null && Number.isInteger(v) && v >= 1 && v <= 1e6 ? v : null; };
+  if (!(q.get('z') ?? '').startsWith('1')) return null;   // (a full stop or bracket behind the link is not its fault)
   const sha = (q.get('sha') ?? '').toLowerCase(), p = vec('p', 3), i = count('i'), n = count('n');
   if (!/^[0-9a-f]{64}$/.test(sha) || !p || i === null || n === null || i > n) return null;
   const v = vec('v', 2, 100), o = vec('o', 2, 1), w = vec('w', 2, 1e6), look = q.get('look'), c = q.get('c');
