@@ -83,6 +83,17 @@ test('freshness: live under FRESH_MS, then "last seen", in minutes and hours', (
   assert.ok(V.statusText('nokey').includes('key'));
 });
 
+test('a shared DEMO replay is named DEMO on the card and the map', () => {
+  const vs = V.viewerState();
+  V.addDevice(vs, link(A, K));
+  const d = vs.devices[0];
+  V.takeEnvelope(d, env({ ...view(13.7, 100.5), demo: true }), 1000);
+  assert.equal(V.phoneName(d), 'DEMO: Van');
+  assert.equal(V.mapPoints(vs, 1000)[0].name, 'DEMO: Van');
+  V.takeEnvelope(d, env({ ...view(13.7, 100.5), demo: 'yes' }), 1000);
+  assert.equal(V.phoneName(d), 'Van', 'only the app\'s own mark counts');
+});
+
 test('map points from each phone\'s marker; bad or missing markers are none', () => {
   const vs = V.viewerState();
   V.addDevice(vs, link(A, K)); V.addDevice(vs, link(B, K));

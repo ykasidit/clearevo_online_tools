@@ -115,11 +115,17 @@ export function statusText(kind, ageS) {
   return t.replace('{s}', String(ageS));
 }
 
+/** The name on the card and the map; a replayed file (view.demo, share_logic.view_for_share) is never shown as a real one. */
+export function phoneName(dev) {
+  const n = dev.name || 'Phone';
+  return dev.view && dev.view.demo === true ? `DEMO: ${n}` : n;
+}
+
 /** A phone's map point from its view state (pos.marker = [lat, lon], the marker the phone's map shows). */
 export function pointOf(dev, now) {
   const m = dev.view && dev.view.pos && Array.isArray(dev.view.pos.marker) ? dev.view.pos.marker : null;
   if (!m || !Number.isFinite(m[0]) || !Number.isFinite(m[1]) || Math.abs(m[0]) > 90 || Math.abs(m[1]) > 180) return null;
-  return { id: dev.id, name: dev.name || 'Phone', lat: m[0], lon: m[1], live: deviceFresh(dev, now) && dev.view.position_live === true };
+  return { id: dev.id, name: phoneName(dev), lat: m[0], lon: m[1], live: deviceFresh(dev, now) && dev.view.position_live === true };
 }
 export function mapPoints(vs, now) { return vs.devices.map((d) => pointOf(d, now)).filter(Boolean); }
 

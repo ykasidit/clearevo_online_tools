@@ -18,7 +18,7 @@
 // app's own modules (view-text.js, sky-logic.js copies). The relay is BatRay's (the same API path and protocol).
 import { importKey, sigDecision } from './live-logic.js';
 import { Flag, Channel, sleep, select, isAbort, every } from './sync.js';
-import { viewerState, devicesFromHref, hrefFor, addDevice, removeDevice, selectDevice, deviceOf, takeEnvelope, deviceStatus, statusText, mapPoints, boundsOf, tabModel, openB64 } from './viewer-logic.js';
+import { viewerState, devicesFromHref, hrefFor, addDevice, removeDevice, selectDevice, deviceOf, takeEnvelope, deviceStatus, statusText, phoneName, mapPoints, boundsOf, tabModel, openB64 } from './viewer-logic.js';
 import { fixed, glance, hemi, mockLineText, sendTitle } from './view-text.js';
 import { bars, skyPoint, sysName, mapStyle, DEFAULT_MAP } from './sky-logic.js';
 
@@ -192,13 +192,13 @@ function renderPhone(now) {
   $('empty').hidden = !!dev;
   if (!dev) return;
   const [kind, age] = deviceStatus(dev, now);
-  setText($('pname'), dev.name || 'Phone');
+  setText($('pname'), phoneName(dev));
   setText($('pstatus'), statusText(kind, age) + (dev.sig === false ? ' - relay not reached, trying again' : ''));
   $('phone').classList.toggle('old', kind !== 'live');
   const v = dev.view;
   $('pview').hidden = !v;
   if (!v) return;
-  setText($('headline'), sendTitle(v.send && v.send.state));
+  setText($('headline'), (v.demo === true ? 'DEMO - positions from a recorded file. ' : '') + sendTitle(v.send && v.send.state));
   setText($('mockline'), mockLineText(v.mock_line));
   renderGlance(v);
   const p = v.params && typeof v.params === 'object' ? v.params : {};
