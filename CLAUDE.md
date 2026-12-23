@@ -627,7 +627,7 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
   bundler; explicit `render...()` calls after each decision (a 10-line notify() would be the most ever needed).
   Libraries are vendored files with their licence (MapLibre GL JS, uPlot), never loaded from a server.
 - Theme of the app screens (Flutter and the web panels): the navy palette of BatRay / the DICOM viewer
-  (`lib/app_theme.dart` `navy*` constants = `public/batray/index.html`; "light" = the old teal, an option);
+  (`lib/app_theme.dart` `navy*` constants = `public/batray/index.html`; "light" was the old teal until 2026-12-23, see "Polish" below);
   `panels/index.html` `:root` is a near navy and must be brought to the same values (TODO.md). State colours from
   one table (`StatusColors` / CSS variables), never ad-hoc greens and oranges; 4.5:1 contrast; 48 px touch targets;
   no emoji in the app's screens (Flutter and panels); tabular figures for numbers. BatRay is dark only. The
@@ -649,6 +649,23 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
   - Values nobody needs every minute are folded (Position, Trip); something switched off takes one line, never rows of
     "-". Satellite systems have a colour each (`.sysGP` ...). From 900 px on the connected cards stand in two columns.
   - Text >= 11 px, glance numbers 24 px, a new page keeps the matrix green in EN and JA.
+- **Polish (owner, 2026-12-23: "feels like from the manufacturer, not a custom app ... not overly done, just with taste";
+  `bluetooth_gnss/ux_parity/polish_matrix.md`, one check per touch in `panels/test/polish*_browser.mjs`):**
+  - Nothing pops: what opens, closes, arrives or leaves moves for 150-300 ms with `--ease` / `--land` (`index.html :root`),
+    transform and opacity only (a fold also its height), and can be interrupted. A new show / hide uses `<details>`,
+    `.moretext` or `.unfold`; a new overlay gets `@starting-style`. All of it is off with "remove animations".
+  - A press starts under the finger (`motion.js`; it never writes on the control: a changed node is drawn again and the
+    tap is lost). Rows are pressed from edge to edge of their card.
+  - Depth: in the dark a higher surface is lighter (`--bg`, `--card`, `--bar`, `--dlg`), no shadows; in the light a soft
+    shadow of two layers (`--sh1` .. `--sh3`). The bar is flat at the top and lifts over a scrolled page.
+  - Movement means something: the tap, or a real event (the link came up, a new position). Never per number, never a
+    share done that is not known, no loop but the Connecting screen's rings.
+  - Type 13 / 16 / 18 / 20 / 24 px, corners 4 / 8 / 12 / 16 / 28 or a pill; a new size or corner is one of these.
+  - Light look: white cards on `#eef3f5`, quiet blue `#2e6f8e` (after the owner's "Old Phone Monitor Ideas" page). Fonts:
+    B612 (default), IBM Plex Sans, the phone's own font (stored id `roboto`).
+  - "Change receiver" stands on the main screen in every state (idle, connecting, connected), never only in Settings.
+  - A map opens where it was left; on a new install at McCormick Hospital, Chiang Mai (`map-logic.js` `DEFAULT_VIEW`;
+    a view only, never a marker). The map page is called "Map".
 
 ### App screens (owner decisions; they hold for the web panels too, not only Flutter)
 
