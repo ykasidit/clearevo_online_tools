@@ -227,16 +227,25 @@ try {
   const view = await ctx.newPage(); watch(view, 'viewer');
   await view.addInitScript(() => {
     /** @type {any} */ (window).__got = [];
+    /** The path the screen would draw now, asked as the page asks for it. */
+    /** @type {any} */ (window).__path = () => {
+      const b = /** @type {any} */ (window).btgnss, was = b.onmessage;
+      let rows = [];
+      b.onmessage = (/** @type {any} */ m) => { rows = JSON.parse(m.data).value.rows; };
+      b.postMessage(JSON.stringify({ k: 'call', id: -1, method: 'view_track', args: null }));
+      b.onmessage = was;
+      return rows;
+    };
     window.addEventListener('message', (e) => { if (e.data && e.data.k === 'shared') { /** @type {any} */ (window).__v = e.data.v; /** @type {any} */ (window).__got.push(Date.now()); } if (e.data && e.data.k === 'shared_track') /** @type {any} */ (window).__track = e.data.rows.length; });
   });
   await view.goto(LIVE ? link : link.replace(SITE, `http://127.0.0.1:${PORT}`));
   await view.waitForFunction(() => { const f = document.querySelector('iframe'); return f && f.getClientRects().length > 0 && /** @type {any} */ (f.contentWindow).__v; }, null, { timeout: 30000 });
   const fr = () => view.frames().find((f) => /\/btgnss\/app\//.test(f.url()));
-  const okBy = {}, badBy = {}, lag = [];
+  const okBy = {}, badBy = {}, lag = [], paths = [];
   const steps = [];
   /** One look at both screens; true when they show the same. */
   async function compare(tries) {
-    const got = await fr().evaluate(`(() => ({ at: Date.now(), v: window.__v, s: (${standing})() }))()`);
+    const got = await fr().evaluate(`(() => ({ at: Date.now(), v: window.__v, s: (${standing})(), track: window.__path() }))()`);
     tail();
     const l = lineOf(got.v);
     if (!l) return false;
@@ -245,6 +254,11 @@ try {
     await phone.evaluate((x) => { const w = /** @type {any} */ (window); w.__a = x.answers; w.btgnss.onmessage({ data: JSON.stringify(x.msg) }); }, { answers: { ...l.answers, get_bd_map: {} }, msg: l.msg });
     await phone.waitForTimeout(2300);                           // the page asks Java every 2 s
     const p = await phone.evaluate(`(${standing})()`);
+    const path1 = (l.answers.view_track || {}).rows || [], path2 = got.track;
+    // the same path: the viewer may lack the newest second (its state is a second old), never a stretch
+    const end1 = path1.length ? path1[path1.length - 1][2] : 0;
+    const miss = path1.filter((r) => r[2] < end1 - 2500 && !path2.some((q) => q[2] === r[2] && Math.abs(q[0] - r[0]) < 1e-5 && Math.abs(q[1] - r[1]) < 1e-5 && q[3] === r[3]));
+    paths.push([l.step, path1.length, path2.length, miss.length]);
     const diff = Object.keys(p).filter((k) => p[k] !== got.s[k]);
     if (!diff.length) { okBy[l.step] = (okBy[l.step] || 0) + 1; return true; }
     badBy[l.step] = diff.map((k) => `\n    ${k}\n      phone : ${p[k]}\n      viewer: ${got.s[k]}`).join('');
@@ -254,7 +268,9 @@ try {
     await compare(0); tail();
     if (!steps.includes(last().step)) {
       steps.push(last().step);
-      if (shots) { await view.screenshot({ path: path.join(shots, `viewer_${last().step}.png`) }); await phone.screenshot({ path: path.join(shots, `phone_${last().step}.png`) }); }
+      if (shots) { await view.screenshot({ path: path.join(shots, `viewer_${last().step}.png`) }); await phone.screenshot({ path: path.join(shots, `phone_${last().step}.png`) });
+        for (const [who, p] of [['viewer', fr()], ['phone', phone]]) await p.locator('#map').screenshot({ path: path.join(shots, `${who}_${last().step}_map.png`), timeout: 4000 }).catch(() => undefined);
+      }
     }
   }
   for (const s of ['fix', 'tunnel', 'offset', 'lost', 'back', 'off', 'silent']) {
@@ -269,6 +285,8 @@ try {
   console.log(`  updates while driving: ${inFix.length}, median gap ${med} ms, longest ${gaps[gaps.length - 1]} ms; path points sent ${await fr().evaluate(() => /** @type {any} */ (window).__track)}`);
   if (!(med <= 1600)) fail(`an update about every second expected, median gap ${med} ms`);
   if (!((await fr().evaluate(() => /** @type {any} */ (window).__track)) > 0)) fail('the path driven before the viewer opened did not arrive');
+  console.log(`  path (step phone/viewer/missing): ${paths.map((x) => `${x[0]} ${x[1]}/${x[2]}/${x[3]}`).join(', ')}`);
+  if (paths.length < 7 || paths.some((x) => x[3] > 0)) fail('points of the path are missing on the viewer');
   // Stop: the last state is gone
   await view.waitForFunction(() => document.querySelector('iframe').hidden && !document.getElementById('panel').hidden, null, { timeout: 8000 }).catch(() => fail('after Stop the viewer still shows the phone\'s screen'));
   console.log(`  after Stop: ${await view.locator('#pstatus').innerText()}`);
