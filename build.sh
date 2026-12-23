@@ -60,8 +60,11 @@ for src in sorted(Path('public').iterdir()):
             texts = [t if t.name != p.name else newp for t in texts]
             for t in texts:
                 s = t.read_text(errors='ignore')
+                def named(m, s=s):      # app/x.js is the nested page's own file, not this one (btgnss: two viewer-logic.js)
+                    path = re.search(r'[\w./-]*$', s[:m.start()]).group(0).lstrip('./')
+                    return m.group(0) if path and (dst / path / m.group(0)).is_file() else newname
                 if rx.search(s):
-                    t.write_text(rx.sub(newname, s))
+                    t.write_text(rx.sub(named, s))
             todo.remove(p)
             progressed = True
         if not progressed:
@@ -92,7 +95,15 @@ for tool in sorted(Path('dist').iterdir()):
         for orig in renamed:
             if f.parent != tool and (tool / f.relative_to(tool).parts[0] / orig).exists(): continue   # a nested page's own file of that name (btgnss/app/)
             for m in re.finditer(r'(?<=["\'`/(])' + re.escape(orig) + r'(?![\w\-]|\.[A-Za-z_$])', t):
+                path = re.search(r'[\w./-]*$', t[:m.start()]).group(0)
+                if (f.parent / path / orig).is_file(): continue   # a file of that name is there (btgnss/app/viewer-logic.js)
                 bad += 1; print(f'build: {f} still references {orig} (renamed to {renamed[orig]}): ...{t[max(0, m.start() - 40):m.end() + 10]!r}')
+# ... and every file a module of ours imports is there (btgnss/app.js once named a hashed app/viewer-logic.js that never was)
+for f in Path('dist').rglob('*.js'):
+    if 'vendor' in f.parts or f.name.endswith('.min.js'): continue
+    for m in re.finditer(r'''(?:^|\n)\s*(?:import|export)\b[^;'"]*?['"](\.\.?/[^'"]+)['"]''', f.read_text(errors='ignore')):
+        if not (f.parent / m.group(1)).resolve().is_file():
+            bad += 1; print(f'build: {f} imports {m.group(1)}, which is not there')
 if bad: sys.exit(1)
 print('build: no stale reference to a renamed file')
 PY
