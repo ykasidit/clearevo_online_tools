@@ -26,7 +26,7 @@ export const VIEW_PATH = '/btgnss/';
 
 /** One phone on the page. */
 export function deviceState(room, key) {
-  return { id: room, room, key, name: '', view: null, at: null, stopped: false, sig: null, serverLive: null, error: null, received: 0 };
+  return { id: room, room, key, name: '', view: null, at: null, stopped: false, sig: null, serverLive: null, error: null, received: 0, track: null };
 }
 export function viewerState() { return { devices: [], selected: null }; }
 
@@ -67,16 +67,18 @@ export function removeDevice(vs, id) {
   const i = vs.devices.findIndex((d) => d.id === id);
   if (i < 0) return false;
   vs.devices.splice(i, 1);
-  if (vs.selected === id) vs.selected = vs.devices.length ? vs.devices[0].id : null;
+  if (vs.selected === id || (vs.selected === ALL && vs.devices.length < 2)) vs.selected = vs.devices.length ? vs.devices[0].id : null;
   return true;
 }
-export function selectDevice(vs, id) { if (vs.devices.some((d) => d.id === id)) vs.selected = id; return vs.selected; }
+/** ALL: the map of every phone (only with more than one). */
+export const ALL = '*';
+export function selectDevice(vs, id) { if ((id === ALL && vs.devices.length > 1) || vs.devices.some((d) => d.id === id)) vs.selected = id; return vs.selected; }
 export const deviceOf = (vs, id) => vs.devices.find((d) => d.id === id) || null;
 
 const cleanName = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX) : '');
 
 /** One opened envelope from the phone's room. agoMs: the relay's age of a retained message, null for a live one.
- *  Returns what it was: 'view' | 'stopped' | 'hello' | 'ignored'. */
+ *  Returns what it was: 'view' | 'track' | 'stopped' | 'hello' | 'ignored'. */
 export function takeEnvelope(dev, env, now, agoMs = null) {
   if (!env || typeof env !== 'object' || typeof env.k !== 'string') return 'ignored';
   const at = now - (typeof agoMs === 'number' && agoMs > 0 ? agoMs : 0);
@@ -85,11 +87,12 @@ export function takeEnvelope(dev, env, now, agoMs = null) {
     if (n) dev.name = n;
     return 'hello';
   }
+  if (env.k === 'track') { if (!Array.isArray(env.v)) return 'ignored'; dev.track = env.v; return 'track'; }   // the path driven so far
   if (env.k !== 'gnss') return 'ignored';                       // a BatRay room's kinds (data, packs...) are not a phone's
   if (dev.at !== null && at < dev.at) return 'ignored';         // an older retained copy after a newer live one
   const n = cleanName(env.p && env.p.name);
   if (n) dev.name = n;
-  if (env.v === null) { dev.stopped = true; dev.view = null; dev.at = at; dev.received++; return 'stopped'; }
+  if (env.v === null) { dev.stopped = true; dev.view = null; dev.track = null; dev.at = at; dev.received++; return 'stopped'; }
   if (!env.v || typeof env.v !== 'object' || env.v.view_v !== 1) return 'ignored';
   dev.view = env.v; dev.stopped = false; dev.at = at; dev.received++;
   return 'view';
@@ -106,26 +109,44 @@ export function deviceStatus(dev, now) {
   const age = Math.max(0, Math.round((now - dev.at) / 1000));
   return [deviceFresh(dev, now) ? 'live' : 'old', age];
 }
-const STATUS_TEXT = { waiting: 'Waiting for the phone', live: 'Live', old: 'Last seen {s} s ago', stopped: 'Sharing stopped', nokey: 'Cannot read: the link\'s key does not match' };
-/** English status words (the page shows English; the app's words are in view-text.js). */
-export function statusText(kind, ageS) {
-  const t = STATUS_TEXT[kind] || STATUS_TEXT.waiting;
-  if (kind === 'old' && typeof ageS === 'number' && ageS >= 3600) return `Last seen ${Math.floor(ageS / 3600)} h ${Math.floor((ageS % 3600) / 60)} min ago`;
-  if (kind === 'old' && typeof ageS === 'number' && ageS >= 120) return `Last seen ${Math.floor(ageS / 60)} min ago`;
-  return t.replace('{s}', String(ageS));
+const STATUS_TEXT = { waiting: 'Waiting for the phone', live: 'Live', stopped: 'Sharing stopped', nokey: 'Cannot read: wrong key' };
+/** The status as [English, args] for viewer-text-logic.js vt(). */
+export function statusWords(kind, ageS) {
+  if (kind !== 'old') return [STATUS_TEXT[kind] || STATUS_TEXT.waiting, {}];
+  const s = typeof ageS === 'number' ? ageS : 0;
+  if (s >= 3600) return ['Last seen {h} h {m} min ago', { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) }];
+  return s >= 120 ? ['Last seen {m} min ago', { m: Math.floor(s / 60) }] : ['Last seen {s} s ago', { s }];
 }
 
-/** The name on the card and the map; a replayed file (view.demo, share_logic.view_for_share) is never shown as a real one. */
-export function phoneName(dev) {
-  const n = dev.name || 'Phone';
-  return dev.view && dev.view.demo === true ? `DEMO: ${n}` : n;
+/** What stands in the page for this phone: 'screen' (the app's screen in the frame) or the English of a note. */
+export function panelOf(dev, now) {
+  if (!dev) return 'No phone yet: open a share link from the Bluetooth GNSS app, or paste one below.';
+  const [kind] = deviceStatus(dev, now);
+  if (kind === 'nokey') return 'The key in this link does not match what the phone sends. Ask for the full link, with the part after the #.';
+  if (kind === 'stopped') return 'The phone stopped sharing. If it starts again with the same link, it appears here.';
+  if (kind === 'waiting') return 'Nothing has arrived from this phone yet. It appears here as soon as it shares.';
+  return dev.view.x && dev.view.x.link === 'idle' ? 'The phone is sharing, but it is not connected to a receiver now.' : 'screen';
 }
+
+/** The view state for the app's screen. Once nothing new arrives (the phone lost its network) no value is this moment's:
+ *  the screen then draws them as last known, as it does over a silent receiver, and claims nothing about "sending". */
+export function shownView(dev, now) {
+  const v = dev.view;
+  if (!v || deviceFresh(dev, now)) return v;
+  const age = Math.max(0, (now - dev.at) / 1000);
+  const sats = v.sats && typeof v.sats === 'object' ? { ...v.sats, stale: true } : v.sats;
+  return { ...v, position_live: false, held_kmh: 0, mock_line: { kind: 'none' }, sats, send: { state: 'waiting', age_s: age, live: false, values_live: false, fix_word_live: false, pvt_off: '' } };
+}
+
+const isDemo = (dev) => !!(dev.view && dev.view.x && dev.view.x.demo);
+/** The name on the strip and the map ('' = none yet); a replayed file (x.demo) is never shown as a real phone. */
+export function phoneName(dev) { return isDemo(dev) ? `DEMO: ${dev.name || 'Bluetooth GNSS'}` : dev.name; }
 
 /** A phone's map point from its view state (pos.marker = [lat, lon], the marker the phone's map shows). */
 export function pointOf(dev, now) {
   const m = dev.view && dev.view.pos && Array.isArray(dev.view.pos.marker) ? dev.view.pos.marker : null;
   if (!m || !Number.isFinite(m[0]) || !Number.isFinite(m[1]) || Math.abs(m[0]) > 90 || Math.abs(m[1]) > 180) return null;
-  return { id: dev.id, name: phoneName(dev), lat: m[0], lon: m[1], live: deviceFresh(dev, now) && dev.view.position_live === true };
+  return { id: dev.id, name: phoneName(dev) || 'Phone', lat: m[0], lon: m[1], live: deviceFresh(dev, now) && dev.view.position_live === true };
 }
 export function mapPoints(vs, now) { return vs.devices.map((d) => pointOf(d, now)).filter(Boolean); }
 
@@ -138,9 +159,9 @@ export function boundsOf(points) {
   return [[w - pad, s - pad], [e + pad, n + pad]];
 }
 
-/** The tabs: one per phone with its name (or a numbered default), the selected one marked. */
+/** The tabs: one per phone with its name ('' = the page numbers it, n), the selected one marked. */
 export function tabModel(vs, now) {
-  return vs.devices.map((d, i) => ({ id: d.id, label: d.name || `Phone ${i + 1}`, selected: d.id === vs.selected, kind: deviceStatus(d, now)[0] }));
+  return vs.devices.map((d, i) => ({ id: d.id, label: phoneName(d), n: i + 1, selected: d.id === vs.selected, kind: deviceStatus(d, now)[0] }));
 }
 
 // ---- the socket's base64 (btoa / atob) around live-logic.js's encrypt / decrypt ----

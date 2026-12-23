@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<!--
+Bluetooth GNSS - the app's screen (batray_merge phases 4 and 8). A web page over the service's view state.
+Copyright (C) 2026 Kasidit Yusuf. GPL v2 or later.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Bluetooth GNSS</title>
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<style>
+/* the two looks of lib/app_theme.dart (Settings > Look, look.js): navy = the BatRay / DICOM viewer palette (default),
+   light = white cards on a pale blue grey, quiet blue (owner, 2026-12-23); the fonts are the unmodified OFL files in fonts/ (Roboto = the platform font) */
+@font-face { font-family: "B612"; src: url("fonts/B612-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "B612"; src: url("fonts/B612-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "IBM Plex Sans"; src: url("fonts/IBMPlexSans-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "IBM Plex Sans"; src: url("fonts/IBMPlexSans-Medium.ttf"); font-weight: 500 600; }
+@font-face { font-family: "IBM Plex Sans"; src: url("fonts/IBMPlexSans-Bold.ttf"); font-weight: 700; }
+:root { color-scheme: dark; --bg: #070f18; --card: #0f1d30; --fg: #cdd9e5; --dim: #a7bccf; --used: #2aa9e0; --free: #3b5470; --ok: #5fd39a; --warn: #ffb74d;
+	--err: #ff8a80; --line: #234260; --sel: #284a6a; --alert: #4a2130; --bar: #12233a; --dlg: #172c47; --tonal: #1f3b59; --press: #335679; --onused: #04121d; --btn: #1b75a6; --onbtn: #ffffff; --btnpress: #1f7cb0; --btnedge: rgba(255,255,255,.2); --link: #5cc0ea; --font: system-ui, Roboto, sans-serif;
+	/* depth: in the dark a higher surface is lighter (ground, card, lifted bar and menu, dialog); in the light it casts a soft shadow of two layers */
+	--okbg: #19333d; --heldbg: #2c2f33; --sh1: none; --sh2: none; --sh3: none;
+		/* the one button that floats above the rest (Connect, the map's round ones): Material's level 3, also in the dark (owner: "like the compose button in Gmail") */
+		--float: 0 1px 3px rgba(0,0,0,.6), 0 4px 8px 3px rgba(0,0,0,.4); --floatdown: 0 1px 2px rgba(0,0,0,.6), 0 1px 3px 1px rgba(0,0,0,.3); }
+html[data-theme=light] { color-scheme: light; --bg: #eef3f5; --card: #ffffff; --fg: #121212; --dim: #4b555a; --used: #2e6f8e; --free: #6b7a82; --ok: #2b7536;
+	--warn: #974507; --err: #b80c05; --line: #d6dde0; --sel: #cfe1ea; --alert: #fde3e1; --bar: #ffffff; --dlg: #ffffff; --tonal: #dce8ee; --press: #c2d6df; --onused: #ffffff; --btn: #2e6f8e; --onbtn: #ffffff; --btnpress: #42809e; --btnedge: transparent; --link: #205e7b;
+	--okbg: #e2efe5; --heldbg: #f7ebe1; --sh1: 0 1px 2px rgba(20,40,50,.12), 0 1px 3px 1px rgba(20,40,50,.07); --sh2: 0 1px 2px rgba(20,40,50,.2), 0 2px 6px 2px rgba(20,40,50,.1); --sh3: 0 1px 3px rgba(20,40,50,.28), 0 4px 10px 3px rgba(20,40,50,.14);
+		--float: 0 1px 3px rgba(20,40,50,.3), 0 4px 8px 3px rgba(20,40,50,.16); --floatdown: 0 1px 2px rgba(20,40,50,.3), 0 1px 3px 1px rgba(20,40,50,.15); }
+/* one colour per satellite system (sky, bars, table): the same everywhere; shape and words say it too */
+.sysGP { --sc: #7ccf5a; } .sysGL { --sc: #4fb8f0; } .sysGA { --sc: #b39dff; } .sysGB, .sysBD { --sc: #ff8fc0; } .sysGQ { --sc: #ffd54f; } .sysGI { --sc: #ffb27d; }
+html[data-theme=light] .sysGP { --sc: #2e7d32; } html[data-theme=light] .sysGL { --sc: #01579b; } html[data-theme=light] .sysGA { --sc: #5e35b1; } html[data-theme=light] :is(.sysGB, .sysBD) { --sc: #ad1457; }
+html[data-theme=light] .sysGQ { --sc: #7a5900; } html[data-theme=light] .sysGI { --sc: #a13f00; }
+html[data-font=plex] { --font: "IBM Plex Sans", system-ui, sans-serif; }
+html[data-font=b612] { --font: "B612", system-ui, sans-serif; } /* the default is the phone's own font (id "roboto") */
+/* motion: one length and one curve for what moves on the screen (fast start, soft landing), a shorter fade */
+:root { --move: .25s; --fade: .15s; --ease: cubic-bezier(.2, 0, 0, 1); --land: cubic-bezier(.05, .7, .1, 1); interpolate-size: allow-keywords; }
+@media (prefers-reduced-motion: reduce) { :root { --move: 0s; --fade: 0s; } *, ::before, ::after, ::backdrop { transition-duration: 0s !important; animation: none !important; } }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.4 var(--font); }
+html { scroll-padding-top: 64px; -webkit-tap-highlight-color: transparent; }
+button, input, select, textarea { font-family: inherit; }
+body { padding: 0 env(safe-area-inset-right) calc(16px + env(safe-area-inset-bottom)) env(safe-area-inset-left); }
+.ic { width: 24px; height: 24px; flex: none; fill: currentColor; display: block; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* one bar at the top: the main screen's header; a page's own bar takes its place and the header keeps only the fix badge */
+header, .pagebar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 4px; min-height: 56px; box-sizing: border-box;
+	padding: calc(4px + env(safe-area-inset-top)) 8px 4px 4px; background: var(--bg); transition: background-color var(--fade) var(--ease), box-shadow var(--fade) var(--ease); }
+html.lifted :is(header, .pagebar) { background: var(--bar); box-shadow: var(--sh2); }
+#topmark { position: absolute; top: 0; height: 1px; width: 1px; }
+header .htitle { flex: 1 1 0; min-width: 0; padding-left: 4px; container-type: inline-size; }
+header h1, .pagebar h1 { font-size: 20px; line-height: 1.2; margin: 0; font-weight: 600; }
+header .htitle h1 { font-size: clamp(16px, 12cqi, 20px); } /* one line beside the badge and Disconnect in any phone's own font (before Chromium 105: 20 px, may wrap) */
+.pagebar h1 { flex: 1 1 0; min-width: 0; padding-left: 4px; overflow-wrap: anywhere; }
+#link { color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }
+html.onpage header { position: fixed; right: 0; top: 0; z-index: 11; background: none !important; box-shadow: none !important; pointer-events: none; }
+html.onpage header > :not(#fixbadge) { display: none; }
+html.onpage.linked #page > .pagebar { padding-right: 106px; }
+/* buttons: tonal; .main = filled (the one thing to do); .iconbtn = an icon in a round 48 px target; .text = words only */
+button { min-height: 48px; min-width: 48px; background: var(--tonal); color: var(--fg); border: 0; border-radius: 24px; padding: 6px 18px; font: inherit; font-weight: 600;
+	display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-align: center; transition: background-color var(--fade) var(--ease), color var(--fade) var(--ease); }
+/* the press starts under the finger and spreads (motion.js) */
+button, summary, #menu nav a { position: relative; overflow: clip; }
+button::after, summary::after, #menu nav a::after { content: ""; position: absolute; left: -50px; top: -50px; width: 100px; height: 100px;
+	border-radius: 50%; background: currentColor; opacity: 0; pointer-events: none; }
+button .ic { width: 20px; height: 20px; }
+button:has(> .ic) { padding-left: 14px; }
+button.main { background: var(--btn); color: var(--onbtn); }
+button.text { background: none; color: var(--link); padding: 6px 12px; }
+button.iconbtn { background: none; padding: 0; width: 48px; border-radius: 50%; position: relative; color: var(--fg); }
+button.iconbtn .ic { width: 24px; height: 24px; }
+button.iconbtn .bl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+button.danger { color: var(--err); }
+button:disabled { opacity: .45; }
+button:active:enabled, summary:active, a:active { background-color: var(--press); }
+button.main:active:enabled { background-color: var(--btnpress); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+section, .card { background: var(--card); margin: 8px 12px; border-radius: 16px; padding: 12px 16px; box-shadow: var(--sh1); }
+#page > main > section section { box-shadow: none; }
+h2 { font-size: 18px; line-height: 1.3; margin: 0 0 8px; color: var(--fg); font-weight: 600; }
+.hic { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.hic h2 { margin: 0; }
+.bar1 { display: flex; align-items: center; margin: 4px 8px 4px 16px; }
+.bar1 .find { flex: 1 1 0; min-width: 0; position: relative; }
+.bar1 .find .ic { position: absolute; left: 12px; top: 12px; color: var(--dim); }
+.bar1 .find input { width: 100%; box-sizing: border-box; padding-left: 44px !important; border-radius: 24px !important; }
+button.iconbtn[aria-pressed=true] { background: var(--sel); color: var(--link); }
+.hic > .ic, .sechead > .ic { color: var(--link); }
+.sthead { display: flex; gap: 14px; align-items: flex-start; }
+.sthead .grow { flex: 1 1 0; min-width: 0; }
+#sticon { width: 48px; height: 48px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--warn) 22%, var(--card)); color: var(--warn); }
+#sticon { position: relative; }
+#sticon::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid currentColor; opacity: 0; pointer-events: none; }
+#sticon .ic { width: 28px; height: 28px; }
+/* the state card leads: its ground carries the state */
+#status { background: var(--heldbg); }
+#status.ok { background: var(--okbg); }
+#sticon .yes, #status.ok #sticon .no { display: none; }
+#status.ok #sticon .yes { display: block; }
+#status.ok #sticon { background: color-mix(in srgb, var(--ok) 22%, var(--card)); color: var(--ok); }
+#headline { font-size: 20px; line-height: 1.25; font-weight: 600; }
+#mockline { color: var(--dim); font-variant-numeric: tabular-nums; }
+#note { color: var(--warn); }
+#glance { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 14px 8px; }
+.tile .tl { color: var(--dim); font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.tile .tl .ic { width: 18px; height: 18px; color: var(--link); }
+.tile .tv { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.old { opacity: 0.5; }
+.sechead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sechead h2 { flex: 1 1 0; margin: 0; min-width: min-content; }
+#posrows .prow .pv { font-size: 16px; }
+#sky { width: 100%; max-width: 256px; display: block; margin: 0 auto; }
+#sky .ring { fill: none; stroke: var(--free); stroke-width: 1; }
+#sky text { fill: var(--fg); font-size: 9.5px; font-weight: 700; }
+#sky text.cl { fill: var(--dim); font-size: 11px; }
+#sky .sat circle { stroke: var(--sc, var(--used)); stroke-width: 1.5; fill: var(--bg); }
+#sky .sat.used circle { fill: var(--sc, var(--used)); }
+#sky .sat.used text { fill: var(--bg); }
+#sats.old #sky, #sats.old #sigbox { opacity: 0.45; }
+#sats.old { opacity: 1; }
+#sumrow { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0; font-variant-numeric: tabular-nums; }
+.sw { display: inline-block; width: 10px; height: 10px; margin-right: 4px; background: var(--sc, var(--used)); vertical-align: middle; border-radius: 3px; }
+#bars { display: flex; align-items: flex-end; gap: 4px; overflow-x: auto; padding: 8px 0 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
+#bars .bar { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; min-width: 22px; }
+#bars .bs { display: flex; gap: 2px; height: 120px; align-items: flex-end; border-bottom: 1px solid var(--line); }
+#bars .b { display: flex; align-items: flex-end; width: 18px; height: 100%; }
+#bars .f { display: block; width: 100%; border: 1.5px solid var(--sc, var(--used)); box-sizing: border-box; border-radius: 3px 3px 0 0; }
+#bars .bar.used .f { background: var(--sc, var(--used)); }
+#bars .bb, #bars .bv { display: flex; gap: 2px; }
+#bars .bb span, #bars .bv span { width: 18px; text-align: center; }
+#bars .bv { color: var(--fg); }
+#sattab { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+#sattab th, #sattab td { text-align: right; padding: 2px 0 2px 3px; }
+#sattab th:first-child, #sattab td:first-child { text-align: left; padding-left: 0; }
+.usedrow { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.usedrow .chip { border: 1px solid var(--sc, var(--used)); border-radius: 4px; padding: 1px 6px; font-size: 13px; }
+#map { height: 224px; border-radius: 12px; cursor: pointer; }
+#mapwait { min-height: 120px; display: flex; align-items: center; justify-content: center; }
+.banner.demo { background: var(--card); border: 2px solid var(--warn); font-weight: 700; }
+#mapmsg { color: var(--dim); }
+.offpanel label { display: block; color: var(--dim); font-size: 13px; margin-top: 6px; }
+.offpanel input, .offpanel select { width: 100%; box-sizing: border-box; min-height: 48px; background: var(--bg); color: var(--fg);
+	border: 1px solid var(--free); border-radius: 12px; padding: 0 12px; font: inherit; }
+.offpanel .row { margin: 8px 0; display: flex; gap: 8px; flex-wrap: wrap; }
+.offpanel progress { width: 100%; }
+.offpanel ul { padding-left: 18px; }
+.offpanel li { margin: 4px 0; }
+.dim { color: var(--dim); font-size: 13px; }
+#menu { position: fixed; inset: 0 auto 0 0; width: min(320px, 85vw); background: var(--bar); z-index: 20; overflow-y: auto;
+	box-shadow: var(--sh3); border-radius: 0 16px 16px 0; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+	transition: transform var(--move) var(--ease), display var(--move) allow-discrete; }
+/* the menu slides in from its edge and the shade fades with it; closing, they take no tap from the page below */
+html:not(.wide) #menu[hidden] { transform: translateX(-100%); pointer-events: none; transition-timing-function: cubic-bezier(.3, 0, 1, 1); transition-duration: calc(var(--move) * .8); }
+@starting-style { html:not(.wide) #menu:not([hidden]) { transform: translateX(-100%); } }
+#menu nav { padding: 8px 12px; }
+#menu nav a, #menu nav .sec { display: flex; align-items: center; justify-content: flex-start; gap: 16px; min-height: 48px; padding: 4px 16px; color: var(--fg); text-decoration: none; border-radius: 24px; font-weight: 600; box-sizing: border-box; }
+#menu nav .ic { width: 24px; height: 24px; color: var(--dim); }
+#menu nav [aria-current] { background: var(--sel); }
+#menu nav [aria-current] .ic { color: var(--link); }
+#menu nav .sec { width: 100%; background: none; text-align: left; }
+#menu nav a:focus, #menu nav a:hover, #menu nav .sec:focus, #menu nav .sec:hover:enabled { background: var(--sel); }
+#menu .mh { height: 4px; margin: 4px 16px 0; border-top: 1px solid var(--line); }
+#scrim { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 19; transition: opacity var(--move) linear, display var(--move) allow-discrete; }
+#scrim[hidden] { opacity: 0; pointer-events: none; transition-duration: calc(var(--move) * .8); }
+@starting-style { #scrim:not([hidden]) { opacity: 0; } }
+/* the live viewer's copy of this screen (viewer-bridge.js): it shows the phone and has nothing that acts on it */
+html.viewer :is(#menubtn, #menu, #disconnect, #sdisconnect, #schange, #ccancel, #cchange, #idle, #checklist, #posshare, #skycompass, #tripreset, #silence,
+	#reccard, #corrections, #corrline, #ubloxcard, #offline, #autooffer, #follow, #fmoffbtn, #fmoff, #banners button, .fmbanner button) { display: none !important; }
+html.viewer.wide body { padding-left: 0; }
+/* a wide screen: the menu stands beside the page (nav.js menuPlace) */
+html.wide body { padding-left: calc(280px + env(safe-area-inset-left)); }
+html.wide #menu { width: calc(280px + env(safe-area-inset-left)); box-sizing: border-box; box-shadow: none; border-radius: 0; transition: none; border-right: 1px solid var(--line); padding-left: env(safe-area-inset-left); }
+html.wide #menubtn { display: none; }
+.page { padding-bottom: 24px; }
+/* a page comes in from the side it lies on, Back from the other (Android's own settings do) */
+@keyframes pagein { from { opacity: 0; transform: translateX(28px); } }
+@keyframes pageback { from { opacity: 0; transform: translateX(-28px); } }
+@keyframes fadein { from { opacity: 0; } }
+#page { overflow-x: clip; }
+html.moved #page > main { animation: pagein .22s var(--land); }
+html.moved.back #page > main, html.moved #page-main { animation: pageback .22s var(--land); } /* the main screen lies on the left of every page */
+html.moved #page > main[data-page=fullmap] { animation-name: fadein; }
+/* a tablet: the connected sections stand in two columns, a value near its label */
+html.wide #page-main { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+html.wide #page-main > * { grid-column: 1 / -1; min-width: 0; }
+html.wide #page-main > :is(#position, #sats, #tripsec, #mapsec, #corrections, #ubloxcard, #details, #sent) { grid-column: auto; }
+#ubloxcard:empty { display: none; }
+html.wide #page-main > #sats { grid-row: span 3; }
+.page p, .page .rs, .page .rt { overflow-wrap: anywhere; } /* a long name (an intent, a host, a file) wraps, never widens the page */
+.row { display: flex; align-items: center; gap: 4px 14px; min-height: 56px; padding: 6px 0; box-sizing: border-box; }
+.row > .ic, .link > .ic { color: var(--dim); }
+.row.col { flex-direction: column; align-items: stretch; }
+.row .grow { flex: 1 1 auto; }
+.rt { font-size: 16px; line-height: 1.3; }
+.rs { color: var(--dim); font-size: 13px; white-space: pre-line; margin-top: 2px; }
+/* always wrapping, its words from no width: opening the text below moves nothing in the row's first line */
+.row:has(> .moretext) { flex-wrap: wrap; row-gap: 0; }
+.moretext { flex: 1 1 100%; color: var(--dim); font-size: 13px; white-space: pre-line; padding-bottom: 6px; }
+.fhead { display: flex; align-items: center; gap: 4px; }
+.fhead label { flex: 1 1 0; min-width: 0; }
+button.info { color: var(--dim); margin: 0 -10px; transition: color var(--fade) linear; }
+button.info[aria-expanded=true] { color: var(--link); }
+.lead { display: flex; align-items: center; flex-wrap: wrap; gap: 0 8px; margin: 4px 16px; color: var(--dim); font-size: 13px; }
+.lead > .grow { flex: 1 1 0; min-width: 0; }
+.card .lead, section .lead { margin: 4px 0; }
+.hic > .grow, .sechead > .grow { flex: 1 1 0; min-width: 0; }
+.tick { display: flex; align-items: center; justify-content: center; min-width: 48px; min-height: 48px; margin-left: -8px; } /* a tick box's 48 px target */
+input[type=checkbox], input[type=radio] { width: 24px; height: 24px; flex: 0 0 auto; accent-color: var(--used); margin: 0; }
+input[role=switch] { appearance: none; width: 52px; height: 32px; margin: 8px 0; border-radius: 16px; border: 2px solid var(--dim); background: var(--bg); box-sizing: border-box; position: relative; transition: background-color var(--fade) var(--ease); }
+input[role=switch]::before { content: ""; position: absolute; top: 6px; left: 6px; width: 16px; height: 16px; border-radius: 50%; background: var(--dim); transition: transform var(--fade) var(--ease); }
+input[role=switch]:enabled:active::before { transform: scale(1.75); } /* the handle swells under the finger */
+input[role=switch]:checked { background: var(--used); border-color: var(--used); }
+input[role=switch]:checked::before { background: var(--onused); transform: translateX(20px) scale(1.4); }
+input[role=switch]:enabled:checked:active::before { transform: translateX(20px) scale(1.75); }
+input[role=switch]:disabled { opacity: .45; }
+.row select, .row input[type=text], .row input[type=password], .row input[type=url], .row input[type=number], .row textarea {
+	min-height: 48px; background: var(--bg); color: var(--fg); border: 1px solid var(--free); border-radius: 12px; padding: 0 12px; font: inherit; width: 100%; box-sizing: border-box; }
+.err { color: var(--warn); font-size: 13px; }
+#share_name { width: 100%; box-sizing: border-box; min-height: 48px; background: var(--bg); color: var(--fg);
+	border: 1px solid var(--free); border-radius: 12px; padding: 0 12px; font: inherit; }
+.linktext { overflow-wrap: anywhere; font-size: 13px; user-select: all; }
+canvas.qr { display: block; width: min(260px, 70vw); height: auto; margin: 10px auto; image-rendering: pixelated; }
+.tickrow { display: flex; gap: 10px; align-items: flex-start; min-height: 48px; }
+.tickrow input { width: 24px; height: 24px; flex: none; }
+.brow { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.brow:empty { display: none; }
+dialog { background: var(--dlg); color: var(--fg); box-shadow: var(--sh3); border: 0; border-radius: 28px; padding: 20px; max-width: min(520px, 92vw); max-height: 85vh; overflow-y: auto; }
+dialog::backdrop { background: rgba(0,0,0,.4); animation: fadein var(--fade) linear; }
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+dialog[open] { animation: rise .2s var(--land); }
+dialog[open]:not(.full) { display: flex; flex-direction: column; } /* the title and the buttons stay in sight, the text between them scrolls */
+dialog:not(.full) > .dbody { overflow-y: auto; min-height: 96px; flex: 0 1 auto; }
+dialog:not(.full) > .dbody:empty { display: none; }
+dialog:not(.full) > :not(.dbody) { flex: 0 0 auto; }
+dialog h2 { font-size: 20px; line-height: 1.25; margin: 0 0 12px; }
+#notice { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom)); background: var(--fg);
+	color: var(--bg); padding: 12px 18px; min-height: 48px; box-sizing: border-box; border-radius: 12px; max-width: 90vw; z-index: 30; box-shadow: var(--sh3);
+	transition: opacity var(--fade) var(--ease), transform var(--fade) var(--ease), display var(--fade) allow-discrete; }
+#notice[hidden] { opacity: 0; pointer-events: none; }
+@starting-style { #notice:not([hidden]) { opacity: 0; transform: translate(-50%, 12px); } }
+/* WP-P3: Log, Help */
+.logview { font: 12px/1.35 ui-monospace, monospace; background: var(--bg); border: 1px solid var(--free); border-radius: 12px; margin: 8px;
+	padding: 6px; height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.logview mark { background: var(--warn); color: var(--bg); }
+.page .brow { justify-content: flex-start; margin: 8px; }
+.page > p { margin: 8px 16px; }
+.bar1 input { min-height: 48px; background: var(--bg); color: var(--fg); border: 1px solid var(--free); border-radius: 12px; padding: 0 12px; font: inherit; width: 100%; box-sizing: border-box; }
+button.choice { width: 100%; justify-content: flex-start; text-align: left; padding: 10px 16px; margin: 6px 0; border-radius: 16px; font-weight: 400; }
+button[aria-pressed=true] { background: var(--btn); color: var(--onbtn); }
+.help p { margin: 0 0 6px; }
+h2.helph { margin-top: 14px; }
+/* settings pages (WP-P1a) */
+.ph { display: inline-block; }
+.sh { font-size: 13px; color: var(--link); font-weight: 700; margin: 16px 16px 2px; }
+.link { display: flex; align-items: center; justify-content: flex-start; gap: 14px; min-height: 56px; width: 100%; text-align: left; background: none; border-radius: 12px; padding: 6px 0; color: var(--fg); font-weight: 400; }
+button.link .ic { width: 24px; height: 24px; }
+button.link:has(> .ic) { padding-left: 0; }
+.row.off { opacity: .55; }
+.row.sub { padding-left: 24px; }
+.warnline, .rs.warnline { color: var(--warn); }
+.row .grow, .link .grow, details.fold > summary > .grow { flex: 1 1 auto; min-width: 0; }
+.row:has(> .moretext) > .grow { flex-basis: 0; }
+.row > button { flex: 0 0 auto; max-width: 100%; } /* a long label wraps, never widens the page */
+.card > .link:first-child, .sect:first-child > .link:first-child { border-top: 0; }
+summary { list-style: none; display: flex; align-items: center; gap: 14px; min-height: 48px; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+button > .chev { transition: transform var(--move) var(--ease); }
+summary > .chev { margin-left: auto; color: var(--dim); transition: transform var(--move) var(--ease); }
+details[open] > summary > .chev, button[aria-expanded=true] > .chev { transform: rotate(180deg); }
+/* every expander opens and closes by moving: height and fade together, the page below slides. A WebView without
+   ::details-content or interpolate-size opens at once, as before. */
+details::details-content { height: 0; overflow: clip; overflow-clip-margin: 6px; transition: height var(--move) var(--ease), content-visibility var(--move) allow-discrete; }
+details[open]::details-content { height: auto; }
+details > :not(summary) { opacity: 0; transition: opacity var(--fade) linear; }
+details[open] > :not(summary) { opacity: 1; }
+@starting-style { details[open] > :not(summary) { opacity: 0; } }
+details.row { display: block; }
+.moretext, .unfold { overflow: clip; overflow-clip-margin: 6px; transition: height var(--move) var(--ease), opacity var(--fade) linear, padding var(--move) var(--ease), display var(--move) allow-discrete; }
+.moretext[hidden], .unfold[hidden] { height: 0; opacity: 0; padding-bottom: 0; }
+@starting-style { :is(.moretext, .unfold):not([hidden]) { height: 0; opacity: 0; padding-bottom: 0; } }
+/* WP-P1b corrections: full-screen dialogs (stream chooser, share), stream list and map, QR code */
+dialog.full { background: var(--bg); width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; box-sizing: border-box; }
+dialog.full .fbody { padding: 0 12px 16px; }
+.brow.left { justify-content: flex-start; }
+.streams { display: flex; flex-direction: column; gap: 4px; }
+button.stream { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 6px 12px; overflow-wrap: anywhere; }
+.streammap { height: calc(100vh - 230px); min-height: 240px; border-radius: 12px; }
+#stream_map_picked { position: sticky; bottom: 0; z-index: 3; background: var(--bg); padding: 4px 0; } /* on screen under a map taller than it */
+.picked { display: flex; align-items: center; gap: 10px; padding: 8px 0; overflow-wrap: anywhere; }
+.search input { width: 100%; box-sizing: border-box; min-height: 48px; background: var(--bg); color: var(--fg); border: 1px solid var(--free); border-radius: 12px; padding: 0 12px; font: inherit; }
+dialog input[type=text], dialog input[type=url] { width: 100%; box-sizing: border-box; min-height: 48px; background: var(--bg); color: var(--fg); border: 1px solid var(--free); border-radius: 12px; padding: 0 12px; font: inherit; }
+.share { display: flex; flex-wrap: wrap; gap: 12px; }
+.qrbox { flex: 0 0 auto; width: min(320px, 100%); }
+svg.qr { width: 100%; height: auto; display: block; }
+.link { overflow-wrap: anywhere; user-select: text; font-variant-numeric: tabular-nums; }
+.corr .rd { display: flex; justify-content: space-between; gap: 10px; min-height: 28px; }
+.corr .rd .v { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.corr .warn, .corrline { color: var(--warn); }
+.corr .line { white-space: pre-wrap; font-variant-numeric: tabular-nums; }
+.corr .sub { margin-top: 6px; }
+.corr .hint { margin-top: 4px; }
+/* WP-P2 main screen: connect flow, checklist, banners, details */
+.headline { font-size: 18px; font-weight: 600; margin-bottom: 10px; }
+button.wide { border: 1px solid var(--btnedge); width: 100%; min-height: 56px; border-radius: 28px; font-size: 18px; box-shadow: var(--float);
+	transition: background-color var(--fade) var(--ease), color var(--fade) var(--ease), box-shadow var(--fade) var(--ease); }
+button.wide:active:enabled { box-shadow: var(--floatdown); } /* pressed down onto its card */
+button.wide:disabled { box-shadow: none; }
+#iended:not([hidden]) { margin: -4px 0 12px; }
+button.wide + button { margin-top: 16px; } /* clear of the shadow above; never against the big button */
+.checks { list-style: none; padding: 0; margin: 0; }
+.check { padding: 6px 0; display: grid; grid-template-columns: 24px 1fr; gap: 0 14px; }
+.check > * { grid-column: 2; min-width: 0; }
+.check > .ic { grid-column: 1; color: var(--dim); }
+.check.done > .ic { color: var(--ok); }
+.check.todo > .ic { color: var(--warn); }
+.check .ct { font-size: 16px; }
+.check.notYet .ct { color: var(--dim); }
+.brow.left { justify-content: flex-start; }
+.pre { white-space: pre-line; }
+.banner, .alarms { background: var(--alert); border-radius: 16px; margin: 8px 12px; padding: 12px 16px; }
+.alarm { margin-bottom: 6px; }
+.why { color: var(--used); font-size: 13px; }
+.warn { color: var(--warn); }
+/* connecting: the receiver, called: two soft rings go out from it, one after the other */
+.call { width: 72px; height: 72px; margin: 36px auto 32px; border-radius: 50%; background: color-mix(in srgb, var(--link) 20%, var(--card)); color: var(--link); display: flex; align-items: center; justify-content: center; position: relative; }
+.call .ic { width: 36px; height: 36px; }
+.call::before, .call::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--link); opacity: 0; animation: call 2.4s cubic-bezier(0, 0, .2, 1) infinite; }
+.call::after { animation-delay: 1.2s; }
+@keyframes call { from { transform: scale(1); opacity: .3; } to { transform: scale(1.9); opacity: 0; } }
+#connecting { text-align: center; }
+#connecting .brow { justify-content: center; }
+.prow { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 4px 0; font-variant-numeric: tabular-nums; }
+.prow > :first-child { color: var(--dim); }
+.prow .pv { text-align: right; overflow-wrap: anywhere; }
+.pv.old { opacity: 0.5; }
+details.card { padding: 4px 16px; }
+/* a row is pressed from edge to edge of its card */
+.card > .link, .sect > .link { width: calc(100% + 32px); margin: 0 -16px; padding: 6px 16px !important; border-radius: 0; }
+.card > .link:first-child { margin-top: -12px; border-radius: 16px 16px 0 0; }
+.card > .link:last-child { margin-bottom: -12px; border-radius: 0 0 16px 16px; }
+details.card > summary { margin: -4px -16px; padding: 4px 16px; border-radius: 16px; }
+.fix { box-sizing: border-box; min-width: 82px; text-align: center; /* one width for every word: the bar never moves with the fix */
+	font-size: 13px; font-weight: 700; padding: 3px 8px; border-radius: 14px; border: 1.2px solid var(--dim); color: var(--dim); }
+.fix.best { border-color: var(--ok); color: var(--ok); }
+.fix.good { border-color: var(--used); color: var(--used); }
+.fix.bad { border-color: var(--warn); color: var(--warn); }
+#loading { padding: 16px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+button.chip { border-radius: 12px; }
+.betatag { font-size: 11px; font-weight: 700; margin-left: 4px; color: var(--warn); }
+button.tile.pick { width: 100%; justify-content: flex-start; gap: 14px; text-align: left; padding: 8px 12px; margin: 2px -12px; width: calc(100% + 24px); background: none; border-radius: 12px; font-weight: 400; min-height: 60px; }
+button.tile.pick .ic { width: 24px; height: 24px; color: var(--link); }
+button.tile.pick:disabled { opacity: 0.5; }
+button.tile.pick[aria-current] .rs { color: var(--ok); font-weight: 600; }
+.step .mark.ok { border-color: var(--ok); color: var(--ok); }
+.okline { color: var(--ok); }
+[hidden] { display: none !important; }
+/* recordings (WP-P4): the recording card and Recorded files */
+.recdot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--dim); vertical-align: middle; }
+.recdot.on { background: var(--warn); border-color: var(--warn); }
+.recname { overflow-wrap: anywhere; }
+.recname > span { display: inline-block; max-width: 100%; } /* a line breaks before a _, not in the date */
+.recbar { justify-content: flex-start; margin: 8px; }
+.recn { align-self: center; flex: 1 1 100%; }
+.recprog { width: 100%; }
+.recfmt dt { margin-top: 6px; } .recfmt dd { margin: 0; }
+	pre.lic{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.8em}
+</style>
+</head>
+<body>
+<div id="topmark" aria-hidden="true"></div>
+<header>
+	<button id="menubtn" class="iconbtn" type="button" aria-label="Menu" aria-controls="menu" aria-expanded="false" data-ic="menu"></button>
+	<div class="htitle"><h1>Bluetooth GNSS</h1><div id="link">Not connected</div></div>
+	<span id="fixbadge" class="fix none" role="img" hidden></span>
+	<button id="disconnect" class="iconbtn" type="button" data-ic="link_off" hidden><span class="bl">Disconnect</span></button>
+</header>
+<section id="prefsfail" role="alert" hidden></section>
+<div id="page-main">
+<div id="loading" class="dim" role="status">Loading status...</div>
+<section id="alarms" class="alarms" role="alert" aria-atomic="false" hidden></section>
+<section id="lastend" class="banner" hidden></section>
+<div id="banners"></div>
+<section id="idle" hidden>
+	<div id="istatus" class="headline" role="status"></div>
+	<div id="iended" class="dim" role="status" hidden></div>
+	<button id="connect" class="main wide" type="button" data-ic="bluetooth_connected"><span class="bl">Connect</span></button>
+	<button id="ichange" type="button" data-ic="satellite_alt" hidden><span class="bl"></span></button>
+	<div id="idlesend"></div>
+</section>
+<section id="checklist" hidden><h2 id="hsetup">Setup</h2><ol id="checkrows" class="checks"></ol></section>
+<section id="glo" hidden></section>
+<section id="connecting" hidden>
+	<div class="call" aria-hidden="true" data-ic="satellite_alt"></div>
+	<div id="cname" class="headline" role="status"></div>
+	<div id="clines"></div>
+	<div class="brow left"><button id="ccancel" type="button">Cancel</button><button id="cchange" type="button" data-ic="satellite_alt"><span class="bl"></span></button></div>
+</section>
+<section id="status" class="conn" aria-labelledby="headline" hidden>
+	<div id="demobanner" class="banner demo" hidden></div>
+	<div class="sthead"><div id="sticon" aria-hidden="true"><span class="yes" data-ic="check_circle"></span><span class="no" data-ic="hourglass_top"></span></div><div class="grow">
+		<div id="headline">Waiting for data from the receiver</div>
+		<div id="mockline">No data</div>
+		<div id="connto" class="dim"></div>
+	</div></div>
+	<div id="note" hidden></div>
+	<div id="sdetail"></div>
+	<div id="held" class="warn" hidden></div>
+	<div id="corrline" hidden></div>
+	<div class="brow left"><button id="sdisconnect" type="button" data-ic="link_off"><span class="bl">Disconnect</span></button><button id="schange" type="button" data-ic="satellite_alt"><span class="bl"></span></button></div>
+</section>
+<section id="glancesec" aria-label="At a glance" class="conn" hidden><div id="glance"></div></section>
+<section id="reccard" class="conn" hidden></section>
+<section id="position" class="conn" aria-labelledby="hpos" hidden>
+	<div class="sechead" data-ic="pin_drop"><h2 id="hpos">Position</h2><button id="poscopy" class="iconbtn" type="button" data-ic="content_copy"><span class="bl"></span></button><button id="posshare" class="iconbtn" type="button" data-ic="share"><span class="bl"></span></button></div>
+	<div id="poslast" class="dim" hidden></div>
+	<div id="posrows"></div>
+	<details id="posmore" class="fold"><summary><span id="hposmore">All position values</span></summary><div id="posrows2"></div></details>
+	<p id="posnote" class="dim" hidden></p>
+</section>
+<section id="sats" class="conn" aria-labelledby="hsky" hidden>
+	<div class="sechead" data-ic="radar"><h2 id="hsky">Sky view</h2><button id="skycompass" class="chip" type="button" aria-pressed="false" data-ic="explore"><span class="bl"></span></button></div>
+	<div id="skymsg" class="dim"></div>
+	<svg id="sky" viewBox="-120 -120 240 240" role="img" hidden>
+		<circle class="ring" r="100"></circle><circle class="ring" r="66.7"></circle><circle class="ring" r="33.3"></circle>
+		<line class="ring" x1="-100" y1="0" x2="100" y2="0"></line><line class="ring" x1="0" y1="-100" x2="0" y2="100"></line>
+		<g id="skylbl"></g><g id="satg"></g>
+	</svg>
+	<div id="skynote" class="dim" hidden></div>
+	<div class="sechead" data-ic="signal_cellular_alt"><h2 id="hbars">Signal levels</h2><span class="dim">C/N0, dB-Hz</span></div>
+	<div id="sigmsg" class="dim"></div>
+	<div id="sigbox" hidden>
+		<div id="sumrow"></div>
+		<div id="bars" role="img"></div>
+		<p id="barnote" class="dim"></p>
+		<details id="sattable"><summary><span id="hsattable">Satellite table</span></summary><table id="sattab"></table></details>
+	</div>
+	<div id="usedprns" hidden></div>
+</section>
+<section id="tripsec" class="conn" aria-labelledby="htrip" hidden><div class="sechead" data-ic="route"><h2 id="htrip">Trip</h2><button id="tripreset" type="button" data-ic="replay"><span class="bl"></span></button></div><div id="triprows"></div><details id="tripmore" class="fold"><summary><span id="htripmore">All trip values</span></summary><div id="triprows2"></div><p id="tripnote" class="dim"></p></details></section>
+<section id="mapsec" class="conn" aria-labelledby="hmap" hidden><div class="sechead" data-ic="map"><h2 id="hmap">Map</h2><button id="style" type="button" data-ic="layers"><span class="bl"></span></button><button id="mapopen" class="iconbtn" type="button" data-ic="open_in_full"><span class="bl">Open map</span></button></div>
+	<div id="mapdemo" class="banner demo" hidden></div>
+	<div id="mapwait" class="dim" role="status">Waiting for the receiver's position</div>
+	<div id="map" hidden></div><div id="mapmsg" hidden></div></section>
+<section id="offline" class="offpanel" aria-labelledby="hoff"><div class="sechead" data-ic="download"><div class="grow"><h2 id="hoff">Offline maps</h2><div id="offsum" class="rs"></div></div><button id="offopen" type="button">Choose area</button></div>
+	<progress id="offmainprog" max="1" hidden></progress>
+	<div id="offmainjob" role="status"></div>
+</section>
+<section id="autooffer" class="conn" hidden><h2 id="hauto"></h2>
+	<div class="row"><label for="ar" id="autoreconnect" class="grow"></label><input type="checkbox" id="ar" role="switch"></div>
+	<div class="row"><label for="as" id="autostartl" class="grow"></label><input type="checkbox" id="as" role="switch"></div>
+	<div class="brow"><button id="autodone" type="button">Done</button></div>
+</section>
+<div id="corrections" class="card conn" hidden></div>
+<div id="ubloxcard" class="conn" hidden></div>
+<details id="details" class="card conn" hidden><summary data-ic="info"><span id="hdetails">Receiver details</span></summary><div id="drows"></div></details>
+<details id="sent" class="card conn" hidden><summary data-ic="mobile_share"><span id="hsent">Sent to Android (advanced)</span></summary><div id="srows"></div></details>
+<details id="follow" class="card conn" hidden><summary data-ic="visibility"><span id="hfollow"></span></summary><p id="pfollow"></p></details>
+</div>
+<div id="page" hidden></div>
+<div id="scrim" hidden></div>
+<div id="menu" hidden></div>
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script>
+// The WebView check (final review 2 F3): a classic script that runs on any WebView. The page's modules need Chromium
+// 100 or later (AbortSignal.throwIfAborted, Chromium 100, is the newest API they call; replaceChildren 86,
+// replaceAll 85, CompressionStream 80, module scripts 61). On an older WebView they are not loaded at all and the
+// screen says what to update, instead of hanging on "Loading status..." (docs/web_pages.md).
+(function () {
+	var missing = [];
+	if (!('noModule' in HTMLScriptElement.prototype))
+		missing.push('module scripts');
+	if (typeof AbortController !== 'function' || typeof AbortSignal !== 'function' || typeof AbortSignal.prototype.throwIfAborted !== 'function')
+		missing.push('AbortSignal.throwIfAborted');
+	if (typeof Element.prototype.replaceChildren !== 'function')
+		missing.push('replaceChildren');
+	if (typeof String.prototype.replaceAll !== 'function')
+		missing.push('replaceAll');
+	if (typeof window.CompressionStream !== 'function')
+		missing.push('CompressionStream');
+	if (typeof window.HTMLDialogElement !== 'function')
+		missing.push('dialog');
+	if (missing.length === 0) {
+		// in this order, as the parser would run them (async = false keeps the order)
+		// in a frame this is the live viewer's copy of the screen (clearevo.com/btgnss/): viewer-bridge.js answers for Java
+		(window.parent === window ? [] : ['viewer-bridge.js']).concat(['app-log.js', 'app.js', 'main-connect.js', 'main-view.js']).forEach(function (src) {
+			var s = document.createElement('script');
+			s.type = 'module';
+			s.src = src;
+			s.async = false;
+			document.body.appendChild(s);
+		});
+		return;
+	}
+	var ja = /^ja\b/i.test(navigator.language || '');
+	var p = document.createElement('p');
+	p.id = 'oldwebview';
+	p.setAttribute('role', 'alert');
+	p.style.padding = '16px';
+	p.textContent = ja
+		? 'この画面には新しい Android System WebView が必要です。Play ストアから Android System WebView (または Chrome) を更新してから、もう一度アプリを開いてください。'
+		: 'This screen needs a newer Android System WebView. Update it from the Play Store (Android System WebView or Chrome), then open the app again.';
+	document.body.textContent = '';
+	document.body.appendChild(p);
+	try { // the trace says why the screen is empty (names of missing features only)
+		var m = JSON.stringify({ k: 'loop_error', loop: 'webview', error: 'too old, missing: ' + missing.join(', ') });
+		if (window.btgnss && typeof window.btgnss.postMessage === 'function')
+			window.btgnss.postMessage(m);
+	} catch (e) {
+		// no bridge: nothing more to say
+	}
+})();
+</script>
+</body>
+</html>

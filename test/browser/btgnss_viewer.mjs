@@ -36,7 +36,8 @@ const b64 = (u) => Buffer.from(u).toString('base64');
 const view = (lat, lon, n) => ({ view_v: 1, position_live: true, send: { state: 'sending', live: true, values_live: true, fix_word_live: true },
   mock_line: { kind: 'sent', ago_s: 0.4 }, pos: { marker: [lat, lon] }, trip: { distance_m: 120 },
   sats: { list: [{ sys: 'GP', prn: 5, el: 40, az: 120, cn0: 42, used: true, sigs: [] }, { sys: 'GA', prn: 11, el: 10, az: 300, cn0: 25, used: false, sigs: [] }], stale: false },
-  params: { lat, lon, n_sats: n, ANY_fix_quality: 4, mock_location_set_accuracy: 0.02, speed_kmh: 12.3, ANY_alt: 5.2, hdop: 0.9 } });
+  x: { link: 'connected', source: 'bt', name: 'Bad Receiver <b>', reconnect_secs: 15, alarms: [], mock: { mock_send: true }, look: { app_theme: 'light', len_unit: 'metric', speed_unit: 'kmh', coord_format: 'dd' } },
+  track: { n: 0, last: null }, params: { lat, lon, n_sats: n, ANY_fix_quality: 4, mock_location_set_accuracy: 0.02, speed_kmh: 12.3, ANY_alt: 5.2, hdop: 0.9 } });
 const seal = async (key, k, v, name = 'x') => b64(await encrypt(await importKey(key), { k, p: { id: k === 'hello' ? '*' : 'gnss', name }, v, t: Date.now() }));
 
 // ---- the fake relay ----
@@ -106,6 +107,8 @@ try {
   await send('Runtime.enable'); await send('Page.enable');
   const js = async (expr) => (await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })).result.value;
   const until = async (expr, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await js(expr)) return true; await sleep(100); } return false; };
+  const F = `document.getElementById('screen').contentDocument`;   // the app's own page in the frame
+  const ftext = (sel) => js(`(${F}.querySelector(${JSON.stringify(sel)}) || {}).textContent || ''`);
   const text = (sel) => js(`(document.querySelector(${JSON.stringify(sel)}) || {}).textContent || ''`);
 
   // phone A shares live (hello + a fresh view state), phone B shared a minute ago (retained, 60 s old by the relay)
@@ -116,27 +119,39 @@ try {
   retain(D, 'data0', await seal(KB, 'gnss', view(1, 1, 1), 'Other'), 1000);   // sealed under another key
 
   for (const vp of [{ width: 1280, height: 900, mobile: false }, { width: 500, height: 900, mobile: true }]) {
+    retain(A, 'data0', await seal(KA, 'gnss', view(13.75, 100.5, 9), 'Field van'), 1000);
     retain(B, 'data0', await seal(KB, 'gnss', view(13.80, 100.6, 7), 'Truck'), 60000);   // again for this pass: the last one published a new one
     await send('Emulation.setDeviceMetricsOverride', { width: vp.width, height: vp.height, deviceScaleFactor: 1, mobile: vp.mobile });
     await send('Page.navigate', { url: `${BASE}/btgnss/?view=${A}&w=${vp.width}#k=${KA}&d=${B}.${KB}` });   // a new query: a hash-only change would not load the page again
-    if (!(await until(`document.querySelectorAll('#tabs .tab').length === 2 && document.querySelector('#tabs .tab').textContent === 'Field van'`))) fail(`two tabs, the first named by its hello: ${await text('#tabs')}`);
+    if (!(await until(`document.querySelectorAll('#tabs .tab').length === 3 && document.querySelector('#tabs .tab').textContent === 'Field van'`))) fail(`two phones and the map of all, the first named by its hello: ${await text('#tabs')}`);
     if (!(await until(`document.getElementById('pstatus').textContent === 'Live'`))) fail(`phone A live: ${await text('#pstatus')}`);
-    const glance = await text('#glance');
-    if (!glance.includes('RTK fixed') || !glance.includes('0.020 m') || !glance.includes('12.3 km/h')) fail(`glance tiles from the view state: ${glance}`);
-    if (!(await text('#lat')).startsWith('13.7500000 N')) fail(`latitude: ${await text('#lat')}`);
-    if ((await text('#satline')) !== '1 of 2 satellites used.') fail(`satellites: ${await text('#satline')}`);
-    if ((await js(`document.querySelectorAll('#skysats circle').length`)) !== 2) fail('two satellites drawn in the sky view');
+    if (!(await until(`${F} && /RTK fixed/.test((${F}.getElementById('glance') || {}).textContent)`, 15000))) fail(`the app's screen from the view state: ${await ftext('#glance')}`);
+    const glance = await ftext('#glance');
+    if (!glance.includes('12.3') || !glance.includes('km/h')) fail(`glance tiles from the view state: ${glance}`);
+    if (!(await ftext('#position')).includes('13.7500000')) fail(`latitude: ${await ftext('#position')}`);
+    if ((await js(`${F}.querySelectorAll('#satg > g').length`)) !== 2) fail('two satellites drawn in the sky view');
+    if (!(await ftext('#connto')).includes('Bad Receiver <b>')) fail('the receiver\'s name is text, never markup');
+    if ((await js(`document.documentElement.dataset.theme`)) !== 'light' || (await js(`${F}.documentElement.dataset.theme`)) !== 'light') fail('the phone\'s own look, in the strip and the screen');
+    // nothing here acts on the phone
+    const acts = await js(`[...${F}.querySelectorAll('#menubtn, #disconnect, #sdisconnect, #schange, #ccancel, #tripreset, #silence, #posshare, #offline')].filter((e) => e.getClientRects().length).map((e) => e.id).join()`);
+    if (acts) fail(`the phone's own buttons are shown: ${acts}`);
+    if ((await js(`${F}.documentElement.scrollWidth <= document.getElementById('screen').clientWidth`)) !== true) fail(`the screen scrolls sideways at ${vp.width} px`);
     // B: retained a minute ago -> old, never "Live"
     await js(`document.querySelectorAll('#tabs .tab')[1].click()`);
     if (!(await until(`document.getElementById('pstatus').textContent.startsWith('Last seen')`))) fail(`phone B old: ${await text('#pstatus')}`);
-    if (!(await js(`document.querySelectorAll('#tabs .tab')[1].classList.contains('old')`))) fail('the old phone\'s tab is drawn as old');
+    if ((await js(`document.querySelectorAll('#tabs .tab')[1].classList.contains('live')`)) || !(await until(`document.getElementById('screen').classList.contains('old')`))) fail('the old phone is drawn as old');
+    if (!(await until(`/Waiting for data/.test((${F}.getElementById('status') || {}).textContent)`))) fail(`an old state never says it is being sent: ${await ftext('#status')}`);
+    if (!(await until(`${F}.getElementById('position').textContent.includes('13.8000000')`))) fail(`phone B's last position on its own screen: ${await ftext('#position')} ${await ftext('#status')}`);
     // B sends now -> live
     publish(B, 'data0', await seal(KB, 'gnss', view(13.81, 100.61, 8), 'Truck'));
     if (!(await until(`document.getElementById('pstatus').textContent === 'Live'`))) fail(`phone B live after a new message: ${await text('#pstatus')}`);
+    if (!(await until(`${F}.getElementById('position').textContent.includes('13.8100000')`))) fail('the new position on the screen');
     // add C (the engine-sealed "stopped") and D (wrong key) by pasting their links
+    await js(`document.getElementById('morebtn').click()`);
     await js(`document.getElementById('addlink').value = ${JSON.stringify(`https://www.clearevo.com/btgnss/?view=${C}#k=${KC}`)}; document.getElementById('add').click()`);
-    if (!(await until(`document.querySelectorAll('#tabs .tab').length === 3`))) fail('a third tab after Add');
+    if (!(await until(`document.querySelectorAll('#tabs .tab').length === 4`))) fail('a third phone after Add');
     if (!(await until(`document.getElementById('pstatus').textContent === 'Sharing stopped'`))) fail(`the engine's sealed stop reads as stopped: ${await text('#pstatus')}`);
+    if (!(await js(`document.getElementById('screen').hidden`)) || !(await text('#panel')).startsWith('The phone stopped')) fail(`after a stop no old screen: ${await text('#panel')}`);
     await js(`document.getElementById('addlink').value = ${JSON.stringify(`https://www.clearevo.com/btgnss/?view=${D}#k=${KA}`)}; document.getElementById('add').click()`);
     if (!(await until(`document.getElementById('pstatus').textContent.startsWith('Cannot read')`))) fail(`a wrong key says so: ${await text('#pstatus')}`);
     await js(`document.getElementById('addlink').value = 'not a link'; document.getElementById('add').click()`);
@@ -145,14 +160,16 @@ try {
     if (!href.includes(`#k=${KA}&d=${B}.${KB}~${C}.${KC}~${D}.${KA}`) || !href.includes(`?view=${A}#`)) fail(`the address keeps every phone in its # part: ${href}`);
     // Remove D
     await js(`document.getElementById('remove').click()`);
-    if ((await js(`document.querySelectorAll('#tabs .tab').length`)) !== 3) fail('Remove takes the selected phone away');
+    if ((await js(`document.querySelectorAll('#tabs .tab').length`)) !== 4) fail('Remove takes the selected phone away');
     // a socket the relay drops is opened again
     const before = room(A).opens;
     for (const s of room(A).viewers) s.destroy();
     if (!(await until(`true`, 100)) || !(await (async () => { const end = Date.now() + 9000; while (Date.now() < end) { if (room(A).opens > before) return true; await sleep(100); } return false; })())) fail('phone A\'s socket is not opened again after a drop');
     const wide = await js('document.documentElement.scrollWidth <= window.innerWidth');
     if (!wide) fail(`horizontal scroll at ${vp.width} px`);
-    // the map: pins with names, or a plain note where this Chrome has no WebGL
+    // the map of all phones: pins with names, or a plain note where this Chrome has no WebGL
+    await js(`[...document.querySelectorAll('#tabs .tab')].at(-1).click()`);
+    await until(`document.querySelectorAll('.pin span').length > 0 || !document.getElementById('mapnote').hidden`, 10000);
     const pins = await js(`[...document.querySelectorAll('.pin span')].map((e) => e.textContent).join(',')`);
     const note = await text('#mapnote');
     if (!pins.includes('Field van') && !note) fail(`neither pins nor a map note: ${pins} / ${note}`);
@@ -165,7 +182,7 @@ try {
   chrome.kill();
   await Promise.race([gone, sleep(5000)]);
   srv.close();
-  fs.rmSync(profile, { recursive: true, force: true });
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 if (!fails) console.log('ok: viewer - several phones, retained ages, live, stopped (engine bytes), wrong key, Add / Remove, reconnect, phone and desktop');
 process.exit(fails ? 1 : 0);

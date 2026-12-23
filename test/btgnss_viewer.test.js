@@ -14,7 +14,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import * as V from '../public/btgnss/viewer-logic.js';
+import { vt, WORDS } from '../public/btgnss/viewer-text-logic.js';
 import { FRESH_MS } from '../public/batray/live-logic.js';
 
 const A = 'aAaAaAaAaAaAaAaAaAaAa1', B = 'bBbBbBbBbBbBbBbBbBbBb2', K = 'AAECAwQFBgcICQoLDA0ODw', K2 = 'AAAAAAAAAAAAAAAAAAAAAA';
@@ -74,24 +76,26 @@ test('freshness: live under FRESH_MS, then "last seen", in minutes and hours', (
   V.takeEnvelope(d, env(view()), 1000);
   assert.equal(V.deviceStatus(d, 1000 + FRESH_MS - 1)[0], 'live');
   assert.deepEqual(V.deviceStatus(d, 1000 + FRESH_MS), ['old', 15]);
-  assert.equal(V.statusText('old', 15), 'Last seen 15 s ago');
-  assert.equal(V.statusText('old', 600), 'Last seen 10 min ago');
-  assert.equal(V.statusText('old', 7380), 'Last seen 2 h 3 min ago');
-  assert.equal(V.statusText('live', 0), 'Live');
+  const words = (kind, s, ja = false) => vt(ja, ...V.statusWords(kind, s));
+  assert.equal(words('old', 15), 'Last seen 15 s ago');
+  assert.equal(words('old', 600), 'Last seen 10 min ago');
+  assert.equal(words('old', 7380), 'Last seen 2 h 3 min ago');
+  assert.equal(words('old', 600, true), '最終受信: 10 分前');
+  assert.equal(words('live', 0), 'Live');
   d.error = 'decrypt';
   assert.equal(V.deviceStatus(d, 2000)[0], 'nokey');
-  assert.ok(V.statusText('nokey').includes('key'));
+  assert.ok(words('nokey').includes('key'));
 });
 
 test('a shared DEMO replay is named DEMO on the card and the map', () => {
   const vs = V.viewerState();
   V.addDevice(vs, link(A, K));
   const d = vs.devices[0];
-  V.takeEnvelope(d, env({ ...view(13.7, 100.5), demo: true }), 1000);
+  V.takeEnvelope(d, env({ ...view(13.7, 100.5), x: { demo: 'sent' } }), 1000);
   assert.equal(V.phoneName(d), 'DEMO: Van');
   assert.equal(V.mapPoints(vs, 1000)[0].name, 'DEMO: Van');
-  V.takeEnvelope(d, env({ ...view(13.7, 100.5), demo: 'yes' }), 1000);
-  assert.equal(V.phoneName(d), 'Van', 'only the app\'s own mark counts');
+  V.takeEnvelope(d, env({ ...view(13.7, 100.5), x: {} }), 1000);
+  assert.equal(V.phoneName(d), 'Van');
 });
 
 test('map points from each phone\'s marker; bad or missing markers are none', () => {
@@ -119,13 +123,67 @@ test('the socket base64: btoa / atob form only', async () => {
   assert.deepEqual(V.unb64(V.b64(new Uint8Array([0, 255, 7]))), new Uint8Array([0, 255, 7]));
 });
 
-test('the viewer copies of the app\'s modules are the app\'s files (when the app is checked out beside this repo)', (t) => {
+test('what stands in the page: the app\'s screen, or a sentence that says why not', () => {
+  const d = V.deviceState(A, K);
+  assert.ok(V.panelOf(null, 0).startsWith('No phone yet'));
+  assert.ok(V.panelOf(d, 0).startsWith('Nothing has arrived'));
+  V.takeEnvelope(d, env({ ...view(), x: { link: 'connected' } }), 1000);
+  assert.equal(V.panelOf(d, 1000), 'screen');
+  assert.equal(V.panelOf(d, 900000), 'screen', 'the last state stays, as last known');
+  V.takeEnvelope(d, env({ ...view(), x: { link: 'idle' } }), 2000);
+  assert.ok(V.panelOf(d, 2000).includes('not connected to a receiver'));
+  V.takeEnvelope(d, env(null), 3000);
+  assert.ok(V.panelOf(d, 3000).startsWith('The phone stopped'));
+  d.error = 'decrypt';
+  assert.ok(V.panelOf(d, 3000).startsWith('The key'));
+});
+
+test('a state nothing followed is not shown as this moment\'s and says nothing is being sent', () => {
+  const d = V.deviceState(A, K);
+  const v = { ...view(), mock_line: { kind: 'sent', ago_s: 0.2 }, sats: { list: [1], stale: false }, params: { lat: 1 }, send: { state: 'sending', live: true, values_live: true, fix_word_live: true } };
+  V.takeEnvelope(d, env(v), 1000);
+  assert.equal(V.shownView(d, 2000), v, 'fresh: as sent');
+  const o = V.shownView(d, 1000 + FRESH_MS);
+  assert.deepEqual([o.send.state, o.send.live, o.send.values_live, o.send.fix_word_live, o.position_live, o.sats.stale, o.mock_line.kind], ['waiting', false, false, false, false, true, 'none']);
+  assert.deepEqual([o.params, o.pos], [v.params, v.pos], 'the last values stay on the screen');
+  assert.equal(v.send.state, 'sending', 'the state itself is not changed');
+});
+
+test('the path so far: kept for the screen, gone when the share stops', () => {
+  const d = V.deviceState(A, K);
+  const rows = [[1, 2, 3, true]];
+  assert.equal(V.takeEnvelope(d, { k: 'track', p: { id: 'gnss', name: 'Van' }, v: rows }, 1000), 'track');
+  assert.equal(d.track, rows);
+  assert.equal(V.deviceStatus(d, 1000)[0], 'waiting', 'a path alone is no view state');
+  assert.equal(V.takeEnvelope(d, { k: 'track', v: 'x' }, 1000), 'ignored');
+  V.takeEnvelope(d, env(null), 2000);
+  assert.equal(d.track, null);
+});
+
+test('the map of all phones is there only with more than one', () => {
+  const vs = V.viewerState();
+  V.addDevice(vs, link(A, K));
+  assert.equal(V.selectDevice(vs, V.ALL), A);
+  V.addDevice(vs, link(B, K));
+  assert.equal(V.selectDevice(vs, V.ALL), V.ALL);
+  V.removeDevice(vs, B);
+  assert.equal(vs.selected, A);
+});
+
+test('every word of the page has its Japanese', () => {
+  const src = fs.readFileSync(new URL('../public/btgnss/app.js', import.meta.url), 'utf8') + fs.readFileSync(new URL('../public/btgnss/viewer-logic.js', import.meta.url), 'utf8');
+  for (const m of src.matchAll(/\bT\('((?:[^'\\]|\\.)+)'/g)) assert.ok(WORDS.includes(m[1].replaceAll("\\'", "'")), m[1]);
+  for (const w of WORDS) assert.ok(src.includes(w.replaceAll("'", "\\'")), `not used: ${w}`);
+  assert.equal(vt(true, 'Phone {n}', { n: 2 }), 'スマートフォン 2');
+  assert.equal(vt(false, 'no such words'), 'no such words');
+});
+
+test('the viewer\'s copy of the app\'s screen is the app\'s page, file by file (when the app is checked out beside this repo)', (t) => {
   const app = process.env.BTGNSS_PANELS || new URL('../../bluetooth_gnss/panels/', import.meta.url).pathname;
-  if (!fs.existsSync(app)) { t.skip(`no app checkout at ${app}`); return; }
-  for (const f of ['view-text.js', 'sky-logic.js']) {
-    const mine = fs.readFileSync(new URL(`../public/btgnss/${f}`, import.meta.url), 'utf8');
-    const cut = mine.indexOf('\n', mine.indexOf('(everything below this header)')) + 1;
-    assert.ok(cut > 0, `${f}: the copy header`);
-    assert.equal(mine.slice(cut), fs.readFileSync(`${app}/${f}`, 'utf8'), `${f} differs from the app's: copy the app's file here again`);
-  }
+  if (!fs.existsSync(`${app}/viewer-bridge.js`)) { t.skip(`no app checkout with the viewer's bridge at ${app}`); return; }
+  const mine = new URL('../public/btgnss/app/', import.meta.url).pathname;
+  const list = (d) => fs.readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.relative(d, path.join(e.parentPath, e.name)))
+    .filter((f) => !/^(node_modules|test)\/|^(package.*\.json|tsconfig\.json|eslint\.config\..*)$/.test(f)).sort();
+  assert.deepEqual(list(mine), list(app), 'run tool/sync_btgnss_app.sh');
+  for (const f of list(mine)) assert.ok(fs.readFileSync(path.join(mine, f)).equals(fs.readFileSync(path.join(app, f))), `${f} differs from the app's: run tool/sync_btgnss_app.sh`);
 });

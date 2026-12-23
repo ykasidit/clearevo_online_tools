@@ -90,6 +90,7 @@ for tool in sorted(Path('dist').iterdir()):
         if f.suffix not in ('.js', '.css', '.html'): continue
         t = f.read_text(errors='ignore')
         for orig in renamed:
+            if f.parent != tool and (tool / f.relative_to(tool).parts[0] / orig).exists(): continue   # a nested page's own file of that name (btgnss/app/)
             for m in re.finditer(r'(?<=["\'`/(])' + re.escape(orig) + r'(?![\w\-]|\.[A-Za-z_$])', t):
                 bad += 1; print(f'build: {f} still references {orig} (renamed to {renamed[orig]}): ...{t[max(0, m.start() - 40):m.end() + 10]!r}')
 if bad: sys.exit(1)

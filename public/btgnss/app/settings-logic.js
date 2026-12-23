@@ -1,0 +1,263 @@
+// Settings (batray_merge phase 4, WP-P1a): the pure rules of the Settings page - the look (lib/app_theme.dart,
+// lib/coord_format.dart labels, lib/lang_settings.dart), the receiver's reach (lib/connection_reach.dart), the
+// recording options (lib/recording_logic.dart), the USB radio (lib/usb_radio_logic.dart), the number checks
+// (lib/utils_ui.dart) and the saved connect args (lib/saved_args.dart). Texts through the caller's tr (passed in),
+// keyed by the same English as Dart. Pure: no DOM, clock, IO.
+// Copyright (C) 2026 Kasidit Yusuf. GPL v2 or later.
+import { isFeetUnit, lenPerMetre, lenText } from './coord-format-logic.js';
+import { dartIntParse } from './view-text.js';
+import { DEMO_SOURCE, GIVE_UP_CHOICES, RECONNECT_INTERVALS, SOURCE_IDS, USB_BAUDS, demoName, giveUpOf, reconnectSecsOf, sourceOf } from './connect-args-logic.js';
+import { REC_FILE_TYPES, REC_GATE_ACC_CMS, REC_GATE_AGE_SS, REC_GATE_FIXES, REC_INTERVALS, REC_MAX_FILE_MBS, REC_MIN_SPEEDS, REC_SPACE_MBS, recAnyType, recNoShareable, recTypes } from './recording-logic.js';
+
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const str = (v) => (v === null || v === undefined ? '' : String(v));
+const trimS = (v) => str(v).trim();
+
+/** Dart's int.tryParse on a stored value: an int stays, a text is parsed, anything else is null. @param {any} v */
+export function intOf(v) {
+	if (typeof v === 'number')
+		return Number.isInteger(v) ? v : null;
+	if (typeof v !== 'string')
+		return null;
+	const n = dartIntParse(v);
+	return n === null ? null : Number(n);
+}
+
+/** A double as Dart writes it ("$x"): 1.0 is "1.0", 0.05 is "0.05". @param {number} v */
+export function dartDouble(v) {
+	if (!Number.isFinite(v))
+		return Number.isNaN(v) ? 'NaN' : (v > 0 ? 'Infinity' : '-Infinity');
+	if (Number.isInteger(v) && Math.abs(v) < 1e21)
+		return (Object.is(v, -0) ? '-0' : String(v)) + '.0';
+	return String(v);
+}
+
+const DART_NUM = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\s*$/;
+/** Dart's double.tryParse: blanks around, decimal or exponent, NaN / Infinity; else null. @param {any} s */
+export function dartDoubleParse(s) {
+	if (typeof s !== 'string')
+		return null;
+	const t = s.trim();
+	if (/^[+-]?NaN$/.test(t))
+		return NaN;
+	if (/^[+-]?Infinity$/.test(t))
+		return t.startsWith('-') ? -Infinity : Infinity;
+	return DART_NUM.test(s) ? Number(t) : null;
+}
+
+/** lib/utils_ui.dart validateDouble. @param {(en: string) => string} tr @param {string} s */
+export const validateDouble = (tr, s) => (dartDoubleParse(s) === null ? tr('Numbers with fractions only') : null);
+
+/** lib/utils_ui.dart validateDoublePositive. @param {(en: string) => string} tr @param {string} s */
+export function validateDoublePositive(tr, s) {
+	const d = dartDoubleParse(s);
+	if (d === null)
+		return tr('Numbers with fractions only');
+	return d <= 0 ? tr('Greater than 0 only') : null;
+}
+
+/** The folder of recordings as the person reads it (lib/utils_ui.dart display_dir). */
+export const displayDir = (tr, dir) => str(dir).replace('/storage/emulated/0/', tr('Internal storage: '));
+
+// ---- look ----
+
+export const THEME_IDS = ['navy', 'light'];
+export const DEFAULT_THEME = 'navy';
+export const FONT_IDS = ['roboto', 'b612', 'plex'];
+export const DEFAULT_FONT = 'roboto';
+export const FONT_LABELS = { b612: 'B612', plex: 'IBM Plex Sans', roboto: 'Roboto' }; // roboto is not shipped: the phone's own font
+export const themeLabels = (tr) => ({ navy: tr('Dark navy (default)'), light: tr('Light') });
+/** An unknown or missing id is the default (lib/app_theme.dart themeFor). */
+export const themeOf = (v) => (THEME_IDS.includes(v) ? v : DEFAULT_THEME);
+export const fontOf = (v) => (FONT_IDS.includes(v) ? v : DEFAULT_FONT);
+
+export const SPEED_UNITS = ['auto', 'kmh', 'mph', 'knots'];
+export const speedLabels = (tr) => ({ auto: tr('Automatic'), kmh: 'km/h', mph: 'mph', knots: tr('knots') });
+export const coordFormatLabels = (tr) => ({
+	dd: tr('Degrees (48.11730)'),
+	dm: tr('Deg min (48\u00b0 07.038\')'),
+	dms: tr('Deg min sec (48\u00b0 07\' 02.3")'),
+});
+export const lenUnitLabels = (tr) => ({ metric: tr('Metres'), feet: tr('Feet'), ft_in: tr('Feet and inches'), us_ft: tr('US survey feet') });
+export const timeRefLabels = (tr) => ({ utc: 'UTC', local: tr('This device\'s time zone') });
+
+/** The saved language choice, anything else "auto" (lib/lang_settings.dart langPrefOf). */
+export const langPrefOf = (v) => (['auto', 'en', 'ja'].includes(v) ? v : 'auto');
+
+/** The screen stays on only while connected and the person did not turn it off (lib/lang_settings.dart). */
+export const screenOnWanted = (connected, p) => !!connected && p !== false;
+
+// ---- the receiver's reach (lib/connection_reach.dart) ----
+
+// the reach choices and their parsing are connect-args-logic.js's (one copy)
+export { GIVE_UP_CHOICES, RECONNECT_INTERVALS, giveUpOf, reconnectSecsOf };
+export const DEFAULT_RECONNECT_SECS = 15;
+export const reconnectSubtitle = (tr, secs, giveUp) => (giveUp === 0
+	? tr('Tries again every {secs} seconds until you disconnect', { secs })
+	: tr('Tries again every {secs} seconds, gives up after {giveUp} tries in a row', { secs, giveUp }));
+export const giveUpLabel = (tr, n) => (n === 0 ? tr('Never') : tr('After {n} tries', { n }));
+
+export const ASK_GSV_PREF = 'ask_gsv';
+export const ASK_GSV_NOTE = 'Once per connection, when positions arrive without a satellite list (GSV sentences), the app sends the documented commands that turn GSV output on for the receiver families ticked below. A receiver may act on its own family\'s command; how it handles the others is not known. The app never sends a save, reset or speed-change command; where a receiver keeps the change by itself, or a command also turns on other sentences, its row says so. Turn this off and the app sends none of them.';
+export const ASK_GSV_GROUP_TITLE = 'Receiver families to ask';
+const GSV_ONLY = 'Asks for GSV only. Not saved by this command.';
+/** R42: one checkbox per receiver family, in gsv_ask.java's FAMILIES order: [id, name, note]. */
+export const ASK_GSV_FAMILIES = [
+	['ublox', 'u-blox', GSV_ONLY],
+	['hemisphere', 'Hemisphere', GSV_ONLY],
+	['quectel', 'Quectel', GSV_ONLY],
+	['unicore', 'Unicore', GSV_ONLY],
+	['mtk', 'MediaTek (MTK)', 'Its one command sets the whole sentence list: it may also turn on other sentences (GLL, VTG, ZDA) and turns off the PMTKCHN sentence. The receiver may keep it while its backup battery lasts. The OpenStreetMap wiki lists MediaTek chips for the Holux M-1000, M-1200, M-241 and M-1000C.'],
+	['sirf', 'SiRF', 'Asks for GSV only. A SiRF receiver keeps it after power-off, in battery-backed memory. The OpenStreetMap wiki lists SiRFstar III chips for the Holux GR-213, GPSlim236 and GPSlim240.'],
+	['garmin', 'Garmin', 'Asks for GSV only, with the command of Garmin\'s GPS 18x manual. The receiver may keep it after power-off.'],
+	['airoha', 'Airoha', 'Asks for GSV only. The receiver may keep it after power-off while its backup battery lasts.'],
+	['skytraq', 'SkyTraq', 'Asks for GSV only, with a short binary command. The receiver may keep it while its backup battery lasts.'],
+	['casic', 'CASIC (Hangzhou Zhongke)', GSV_ONLY],
+	['st', 'ST Teseo', GSV_ONLY],
+];
+export const askGsvFamilyPref = (id) => `ask_gsv_${id}`;
+/** How many families are ticked (on unless false). @param {(k: string) => any} get */
+export const askGsvFamiliesOn = (get) => ASK_GSV_FAMILIES.filter(([id]) => get(askGsvFamilyPref(id)) !== false).length;
+
+export { DEMO_SOURCE, SOURCE_IDS, USB_BAUDS, demoName, sourceOf };
+export const demoMockWarning = (tr) => tr('Other apps (maps, navigation, Tasker) will get the recorded positions as if they were your real location, until you disconnect. Use this only to test those apps.');
+
+// ---- the chosen receiver (lib/ui_logic.dart / connect.dart) ----
+
+export const shortAddr = (a) => (a.length <= 5 ? a : '...' + a.slice(-5));
+
+function tcpOk(host, port) {
+	const h = trimS(host);
+	if (h === '' || h.includes(' ') || h.includes('/') || (h.includes(':') && !h.includes('::') && h.split(':').length === 2))
+		return false;
+	const p = intOf(trimS(port));
+	return p !== null && p >= 1 && p <= 65535;
+}
+const serialPathOk = (p) => p.length <= 64 && p.length > 8 && p.startsWith('/dev/tty') && !p.includes('..') && /^[A-Za-z0-9_.-]+$/.test(p.slice(5));
+
+/** What a USB / network / serial / DEMO receiver is called, "" when none is chosen (ui_logic.dart streamName). */
+export function streamName(tr, source, get) {
+	const s = (k) => trimS(get(k));
+	switch (source) {
+	case 'usb':
+		if (s('usb_device_name') === '' && s('usb_vendor_id') === '')
+			return '';
+		return s('usb_product_name') !== '' ? s('usb_product_name') : tr('USB receiver');
+	case 'tcp':
+		return tcpOk(s('tcp_host'), s('tcp_port')) ? `${s('tcp_host')}:${s('tcp_port')}` : '';
+	case 'serial':
+		return serialPathOk(s('serial_path')) ? s('serial_path') : '';
+	case DEMO_SOURCE:
+		return demoName(tr, get('demo_uri'), get('demo_name'));
+	default:
+		return '';
+	}
+}
+
+/** The Receiver row's line (connect.dart getSelectedBdSummary + receiverChosen): the name, else "None chosen".
+ *  bdMap: the paired devices (address -> name). @param {Record<string,string>} bdMap */
+export function receiverSummary(tr, get, bdMap) {
+	const source = sourceOf(get('source'));
+	if (source !== 'bt') {
+		const n = streamName(tr, source, get);
+		return n === '' ? tr('None chosen') : n;
+	}
+	const addr = str(get('target_bdaddr'));
+	if (addr === '')
+		return tr('None chosen');
+	let name = bdMap && own(bdMap, addr) ? str(bdMap[addr]) : '';
+	if (name === '' && get('ble_scan_addr') === addr)
+		name = trimS(get('ble_scan_name'));
+	return name === '' ? tr('Receiver {addr} (not paired)', { addr: shortAddr(addr) }) : name;
+}
+
+// ---- recording options (lib/recording_logic.dart) ----
+
+// the lists, the file types and their rules are recording-logic.js's (one source)
+export { REC_FILE_TYPES, REC_GATE_ACC_CMS, REC_GATE_AGE_SS, REC_GATE_FIXES, REC_INTERVALS, REC_MAX_FILE_MBS, REC_MIN_SPEEDS, REC_SPACE_MBS, recNoShareable, recTypes };
+
+const pick = (v, offered) => {
+	const n = intOf(v);
+	return n !== null && offered.includes(n) ? n : 0;
+};
+export const pickOffered = pick;
+
+export const intervalLabel = (tr, s) => (s === 0 ? tr('Every fix') : tr('Every {s} s', { s }));
+export const minSpeedLabel = (tr, k) => (k === 0 ? tr('Off') : `${k} km/h`);
+export const maxFileLabel = (tr, mb) => (mb === 0 ? tr('No limit') : tr('{mb} MB, then a new file', { mb }));
+export const spaceLabel = (tr, mb) => (mb === 0 ? tr('No limit (stops under 200 MB free)') : tr('{MB}, oldest deleted first', { MB: mb >= 1000 ? `${Math.trunc(mb / 1000)} GB` : `${mb} MB` }));
+
+export function gateAccLabel(tr, cm, unit = 'metric') {
+	if (cm === 0)
+		return tr('Off');
+	if (!isFeetUnit(unit))
+		return tr('{v} or better', { v: cm < 100 ? `${cm} cm` : `${Math.trunc(cm / 100)} m` });
+	const m = cm / 100;
+	const [v, sym] = lenText(m, unit, m * lenPerMetre(unit) < 1 ? 2 : 1);
+	return tr('{v} or better', { v: sym === '' ? v : `${v} ${sym}` });
+}
+export function gateFixLabel(tr, f) {
+	switch (f) {
+	case 'dgnss': return tr('DGNSS, RTK float or RTK fixed');
+	case 'float': return tr('RTK float or RTK fixed');
+	case 'fixed': return tr('RTK fixed only');
+	default: return tr('Any fix');
+	}
+}
+export const gateAgeLabel = (tr, s) => (s === 0 ? tr('Off') : tr('{s} s or newer', { s }));
+
+/** The recording file type's title and line (lib/recording_view.dart RecFileTypes). */
+export function recTypeLabel(tr, k) {
+	switch (k) {
+	case 'rec_csv': return tr('Location CSV');
+	case 'rec_raw': return tr('Raw receiver data');
+	case 'rec_gpx': return 'GPX 1.1';
+	case 'rec_geojson': return 'GeoJSON';
+	case 'rec_kml': return 'KML 2.2';
+	default: return tr('NMEA sentences');
+	}
+}
+export function recTypeSub(tr, k) {
+	switch (k) {
+	case 'rec_csv': return tr('Every position with its accuracy; can be shared as GPX or KML later');
+	case 'rec_raw': return tr('Every byte from the receiver, as received');
+	case 'rec_gpx': return tr('Opens in most map and GIS apps, also while it is being written');
+	case 'rec_geojson': return tr('For QGIS and web maps; one line per segment');
+	case 'rec_kml': return tr('For Google Earth');
+	default: return tr('The receiver\'s own checksum-valid sentences, for replay and NMEA tools');
+	}
+}
+/** The warning under the file types, or null. @param {Record<string, boolean>} types @param {boolean} on */
+export function recTypesWarning(tr, types, on) {
+	if (!recAnyType(types))
+		return on ? tr('Every file type is off in Settings > Recording: nothing would be saved. Switch on at least one.') : tr('Every file type is off: recording would save nothing.');
+	if (recNoShareable(types))
+		return tr('To share a recording as GPX or KML, switch on Location CSV, GPX or KML.');
+	return null;
+}
+
+// ---- corrections from a USB serial radio (lib/usb_radio_logic.dart) ----
+
+export const CORR_SRC = 'corr_src';
+export const CORR_RADIO = 'usb_radio';
+export const RADIO_KEYS = { name: 'usb_radio_name', vid: 'usb_radio_vid', pid: 'usb_radio_pid', baud: 'usb_radio_baud', port: 'usb_radio_port', product: 'usb_radio_product' };
+export const DEFAULT_RADIO_BAUD = 9600;
+
+/** What the settings call the chosen radio ("" = none chosen). */
+export function radioLabel(tr, get) {
+	if (trimS(get(RADIO_KEYS.name)) === '' && trimS(get(RADIO_KEYS.vid)) === '')
+		return '';
+	const p = trimS(get(RADIO_KEYS.product));
+	return p !== '' ? p : tr('USB radio');
+}
+
+const CHIP_NAMES = { cdc: 'standard CDC', ftdi: 'FTDI', cp210x: 'Silicon Labs CP210x', pl2303: 'Prolific PL2303', ch34x: 'WCH CH340/CH341' };
+/** The picker's line under a USB device (lib/connection_reach.dart usbDeviceSubtitle). */
+export function usbDeviceSubtitle(tr, d) {
+	const chip = d.chip !== undefined && d.chip !== null ? String(d.chip) : (d.cdc === true ? 'cdc' : 'generic');
+	const ports = Number.isInteger(d.ports) ? d.ports : 1;
+	const name = own(CHIP_NAMES, chip) ? CHIP_NAMES[chip] : null;
+	if (name === null)
+		return ports === 0 ? tr('Not a USB serial device Bluetooth GNSS can drive') : tr('USB serial, may not work: not a standard CDC device or a known chip');
+	return tr('USB serial ({name}){ports}', { name, ports: ports > 1 ? tr(', {n} ports', { n: ports }) : '' });
+}

@@ -19,13 +19,13 @@ import assert from 'node:assert/strict';
 
 export default {
   name: 'Bluetooth GNSS live viewer', dir: 'public/btgnss',
-  vendored: ['maplibre-gl.js'],
+  vendored: [],
   typedSkip: [],
   globals: { maplibregl: 'readonly' },
-  uiExtra: ['renderAll', 'renderTabs', 'renderPhone', 'renderMap', 'renderSky', 'renderBars', 'renderGlance', 'setText', 'keepAddress'],
+  uiExtra: ['renderAll', 'renderTabs', 'renderPhone', 'renderScreen', 'renderMap', 'setText', 'keepAddress'],
   typecheck: {
     allow2339: /on type '(HTMLElement|Element|EventTarget|\{\})'/,
-    ceilings: { 'app.js': [0, ''], 'viewer-logic.js': [0, ''], 'view-text.js': [0, ''], 'sky-logic.js': [1, 'the app\'s own file copied unchanged: its MAP_STYLES.concat over a frozen tuple type, a soft finding the app\'s check allows too'] },
+    ceilings: { 'app.js': [0, ''], 'viewer-logic.js': [0, ''], 'viewer-text-logic.js': [0, ''], 'sky-logic.js': [1, 'the app\'s own file (app/) copied unchanged: its MAP_STYLES.concat over a frozen tuple type, a soft finding the app\'s check allows too'] },
     mustCover: 'app.js',
   },
   house: {
@@ -35,12 +35,16 @@ export default {
     promise: {},
     timers: {},
     innerHtml: {},
-    logic: (f) => /-logic\.js$/.test(f) || f === 'view-text.js',
+    logic: (f) => /-logic\.js$/.test(f),
     logicMin: 3,
     sync: 'sync.js',
     custom(test, h) {
-      test('the viewer\'s copies of the app\'s word and sky modules are not BatRay\'s or the app\'s by import: they are files here', () => {
-        for (const f of ['view-text.js', 'sky-logic.js']) assert.ok(/GNU General Public License/.test(h.read(f).slice(0, 2500)), `${f} carries the GPL header`);
+      test('the frame gets view states, never the key, and only from and to this origin', () => {
+        const src = h.strip(h.read('app.js'));
+        const posts = [...src.matchAll(/postMessage\((\{[^)]*\)?[^)]*\}), location\.origin\)/g)].map((m) => m[1]);
+        assert.equal(posts.length, h.count(src, /postMessage\(/g), 'every postMessage names this origin');
+        for (const p of posts) assert.ok(!/key|room|\bdev\b[^.(,]/.test(p.replace(/shownView\(dev, now\)/, '')), p);
+        assert.ok(/ev\.origin !== location\.origin/.test(src));
       });
       test('one loop per phone: deviceRun under supervise, every wait takes the signal, the socket callbacks only set a Flag or push', () => {
         const src = h.strip(h.read('app.js'));

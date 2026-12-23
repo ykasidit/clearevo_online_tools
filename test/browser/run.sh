@@ -73,6 +73,7 @@ node batray_push.mjs || rc=1
 node batray_tone.mjs || rc=1
 node batray_histoff.mjs || rc=1
 node btgnss_viewer.mjs || rc=1             # its own server and Chrome (port 9471)
+if [ -f ../../../bluetooth_gnss/panels/viewer-bridge.js ]; then node btgnss_live.mjs --secs=12 || rc=1; fi   # needs the app beside this repo
 fresh_chrome; node batray_tabs.mjs || rc=1
 fresh_chrome; node batray_log.mjs || rc=1      # last: it throws deliberate errors that Chrome replays to the next Runtime.enable
 node probe.mjs

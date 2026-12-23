@@ -1,19 +1,3 @@
-// Bluetooth GNSS live viewer by ClearEvo.com - a copy of the app's web screen module panels/sky-logic.js (bluetooth_gnss)
-// Copyright (C) 2026 Kasidit Yusuf
-//
-// This program is free software; you can redistribute it and/or modify it
-// under the terms of the GNU General Public License as published by the Free
-// Software Foundation; either version 2 of the License, or (at your option)
-// any later version.
-//
-// This program is distributed in the hope that it will be useful, but WITHOUT
-// ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
-// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
-// more details: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
-// Source: https://github.com/ykasidit/bluetooth_gnss
-//
-// The same words and drawing rules as the phone's screen. Kept equal to the app's file by
-// test/btgnss_viewer.test.js (everything below this header); change the app's file, then copy it here.
 // Pure panel logic (no DOM, timers or network): sky plot geometry, signal bars, the TalkBack summary, map styles.
 // Contract: docs/pilot_spec.md "Panels", A12, A14. Copyright (C) 2026 Kasidit Yusuf. GPL v2 or later.
 

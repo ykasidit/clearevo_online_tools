@@ -1,4 +1,4 @@
-// Bluetooth GNSS live viewer by ClearEvo.com - the page's shell: one socket loop per phone, the map, the tabs
+// Bluetooth GNSS live viewer by ClearEvo.com - the page's shell: one socket loop per phone, the frame with the app's screen, the tabs, the map
 // Copyright (C) 2026 Kasidit Yusuf
 //
 // This program is free software; you can redistribute it and/or modify it
@@ -14,18 +14,19 @@
 //
 // Each phone is one loop (deviceRun, supervised): open the room's viewer socket, serve it (a message, a close, a 2 s
 // tick; a ping every 10 s, dead after 30 s of silence: live-logic.js sigDecision), wait 4 s, again. The socket's
-// callbacks only set a Flag or push a Channel. Decisions are viewer-logic.js; the words and the sky drawing are the
-// app's own modules (view-text.js, sky-logic.js copies). The relay is BatRay's (the same API path and protocol).
+// callbacks only set a Flag or push a Channel. Decisions are viewer-logic.js. What the phone shows is drawn by the app's
+// own screen (app/, tool/sync_btgnss_app.sh) in a frame: this page opens the sealed messages and posts each state to it
+// (app/viewer-bridge.js answers there as Java does on the phone); the key stays here. The relay is BatRay's (the same API path and protocol).
 import { importKey, sigDecision } from './live-logic.js';
 import { Flag, Channel, sleep, select, isAbort, every } from './sync.js';
-import { viewerState, devicesFromHref, hrefFor, addDevice, removeDevice, selectDevice, deviceOf, takeEnvelope, deviceStatus, statusText, phoneName, mapPoints, boundsOf, tabModel, openB64 } from './viewer-logic.js';
-import { fixed, glance, hemi, mockLineText, sendTitle } from './view-text.js';
-import { bars, skyPoint, sysName, mapStyle, DEFAULT_MAP } from './sky-logic.js';
+import { ALL, viewerState, devicesFromHref, hrefFor, addDevice, removeDevice, selectDevice, deviceOf, takeEnvelope, deviceStatus, deviceFresh, statusWords, panelOf, shownView, phoneName, mapPoints, boundsOf, tabModel, openB64 } from './viewer-logic.js';
+import { vt } from './viewer-text-logic.js';
+import { mapStyle, DEFAULT_MAP } from './app/sky-logic.js';
 
 const API = '/batray/api';
 const OPEN_MS = 10000, RETRY_MS = 4000, TICK_MS = 2000;
-const SVGNS = 'http://www.w3.org/2000/svg';
-const R = 100, CN0_MAX = 55;
+const JA = /^ja\b/i.test((navigator.languages && navigator.languages[0]) || navigator.language || '');
+const T = (en, args) => vt(JA, en, args);
 const $ = (id) => document.getElementById(id);
 const vs = viewerState();
 const loops = new Map(); // phone id -> AbortController of its loop
@@ -33,6 +34,7 @@ const page = new AbortController();
 let map = null;
 const markers = new Map(); // phone id -> { m: maplibregl.Marker, label: HTMLElement }
 let fitted = false;
+const scr = { id: null, ready: false, sent: null, track: null };   // the frame: whose screen, what it was last given
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
 
@@ -136,84 +138,71 @@ function setText(el, t) { if (el && el.textContent !== t) el.textContent = t; }
 
 function renderTabs(now) {
   const box = $('tabs');
-  const tabs = tabModel(vs, now);
-  box.replaceChildren(...tabs.map((t) => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = `tab ${t.kind}${t.selected ? ' sel' : ''}`; b.dataset.id = t.id;
-    b.setAttribute('aria-pressed', String(t.selected));
-    b.textContent = t.label;
-    return b;
-  }));
-  $('remove').hidden = vs.selected === null;
-}
-
-function renderSky(sats) {
-  const g = $('skysats');
-  const kids = [];
-  for (const s of sats) {
-    const p = s && skyPoint(s.el, s.az, R);
-    if (!p) continue;
-    const c = document.createElementNS(SVGNS, 'circle');
-    c.setAttribute('cx', String(p.x)); c.setAttribute('cy', String(p.y)); c.setAttribute('r', '4');
-    c.setAttribute('class', `sat ${s.used ? 'used' : 'free'}`);
-    const t = document.createElementNS(SVGNS, 'title'); t.textContent = `${sysName(s.sys)} ${s.prn}`; c.append(t);
-    kids.push(c);
-  }
-  g.replaceChildren(...kids);
-}
-
-function renderBars(sats) {
-  const rows = bars(sats).map((b) => {
-    const row = document.createElement('div'); row.className = `bar${b.used ? ' used' : ''}`;
-    const l = document.createElement('span'); l.textContent = b.label;
-    const m = document.createElement('span'); m.className = 'm';
-    const f = document.createElement('span'); f.className = 'f'; f.style.width = `${Math.max(0, Math.min(100, (b.cn0 / CN0_MAX) * 100))}%`; m.append(f);
-    const v = document.createElement('span'); v.className = 'v'; v.textContent = String(Math.round(b.cn0));
-    row.append(l, m, v);
-    return row;
+  const tabs = tabModel(vs, now).map((t) => ({ ...t, label: t.label || T('Phone {n}', { n: t.n }) }));
+  box.hidden = tabs.length < 2;
+  if (tabs.length > 1) tabs.push({ id: ALL, label: T('All on a map'), n: 0, selected: vs.selected === ALL, kind: '' });
+  const have = [...box.children];                               // the same node while it is the same phone: a tap spans a paint
+  tabs.forEach((t, i) => {
+    let b = have[i];
+    if (!b) {
+      b = document.createElement('button'); b.setAttribute('type', 'button');
+      const dot = document.createElement('span'); dot.className = 'dot'; b.append(dot, document.createElement('span')); box.append(b);
+    }
+    b.className = `tab ${t.kind}${t.selected ? ' sel' : ''}`; b.setAttribute('data-id', t.id); b.setAttribute('aria-pressed', String(t.selected));
+    b.firstElementChild.toggleAttribute('hidden', t.id === ALL);
+    setText(b.lastElementChild, t.label);
   });
-  $('bars').replaceChildren(...rows);
+  for (const b of have.slice(tabs.length)) b.remove();
 }
 
-function renderGlance(view) {
-  const box = $('glance');
-  box.replaceChildren(...glance(view).map(([label, value, unit, liveTile]) => {
-    const t = document.createElement('div'); t.className = `tile${liveTile ? '' : ' old'}`;
-    const a = document.createElement('div'); a.className = 'tl'; a.textContent = label;
-    const b = document.createElement('div'); b.className = 'tv'; b.textContent = value + (unit ? ` ${unit}` : '');
-    t.append(a, b);
-    return t;
-  }));
+/** The app's screen for the selected phone: a new frame per phone, given each state as it comes (and once more when it
+ *  stops being this moment's). */
+function renderScreen(dev, now) {
+  const f = /** @type {HTMLIFrameElement} */ ($('screen'));
+  const on = !!dev && panelOf(dev, now) === 'screen';
+  f.hidden = !on;
+  if (!on) return;
+  if (scr.id !== dev.id) {
+    scr.id = dev.id; scr.ready = false; scr.sent = null; scr.track = null;
+    f.src = `app/?p=${encodeURIComponent(dev.id.slice(0, 6))}`;
+    return;
+  }
+  if (!scr.ready) return;
+  const key = `${dev.received} ${deviceFresh(dev, now)}`;
+  if (scr.sent !== key) { scr.sent = key; f.contentWindow.postMessage({ k: 'shared', v: shownView(dev, now) }, location.origin); }
+  if (dev.track && scr.track !== dev.track) { scr.track = dev.track; f.contentWindow.postMessage({ k: 'shared_track', rows: dev.track }, location.origin); }
+  f.classList.toggle('old', !deviceFresh(dev, now));
 }
 
 function renderPhone(now) {
-  const dev = vs.selected === null ? null : deviceOf(vs, vs.selected);
-  $('phone').hidden = !dev;
-  $('empty').hidden = !!dev;
-  if (!dev) return;
-  const [kind, age] = deviceStatus(dev, now);
-  setText($('pname'), phoneName(dev));
-  setText($('pstatus'), statusText(kind, age) + (dev.sig === false ? ' - relay not reached, trying again' : ''));
-  $('phone').classList.toggle('old', kind !== 'live');
-  const v = dev.view;
-  $('pview').hidden = !v;
-  if (!v) return;
-  setText($('headline'), (v.demo === true ? 'DEMO - positions from a recorded file. ' : '') + sendTitle(v.send && v.send.state));
-  setText($('mockline'), mockLineText(v.mock_line));
-  renderGlance(v);
-  const p = v.params && typeof v.params === 'object' ? v.params : {};
-  const [la, lh] = hemi(p.lat, 90, 'N', 'S'), [lo, oh] = hemi(p.lon, 180, 'E', 'W');
-  setText($('lat'), `${la} ${lh}`); setText($('lon'), `${lo} ${oh}`);
-  setText($('trip'), `Trip ${fixed(v.trip && v.trip.distance_m, 0)} m`);
-  const sats = v.sats && Array.isArray(v.sats.list) ? v.sats.list : [];
-  renderSky(sats); renderBars(sats);
-  const used = sats.filter((x) => x && x.used === true).length;
-  setText($('satline'), sats.length === 0 ? 'No satellites.' : `${used} of ${sats.length} satellites used.`);
+  const all = vs.selected === ALL;
+  const dev = vs.selected === null || all ? null : deviceOf(vs, vs.selected);
+  const panel = all ? '' : panelOf(dev, now);
+  $('panel').hidden = all || panel === 'screen';
+  setText($('panel'), panel === 'screen' ? '' : T(panel));
+  $('map').hidden = !all || !map;
+  $('remove').hidden = !dev;
+  setText($('pname'), all ? T('Phones') : dev ? phoneName(dev) || T('Phone') : 'Bluetooth GNSS');
+  $('pstatus').hidden = !dev;
+  if (dev) {
+    const [kind, age] = deviceStatus(dev, now);
+    const [en, args] = statusWords(kind, age);
+    setText($('pstatus'), T(en, args) + (dev.sig === false ? ` - ${T('relay not reached, trying again')}` : ''));
+    $('pstatus').className = kind === 'live' ? 'live' : '';
+    const look = dev.view && dev.view.x && dev.view.x.look;
+    document.documentElement.dataset.theme = look && look.app_theme === 'light' ? 'light' : 'navy';
+  }
+  renderScreen(dev, now);
 }
 
 function renderMap(now) {
+  $('mapnote').hidden = true;
+  if (vs.selected !== ALL) return;                              // made when it is first asked for: one phone has the app's own map
+  if (!map) makeMap();
+  $('map').hidden = !map;
   const pts = mapPoints(vs, now);
-  setText($('mapnote'), pts.length ? '' : 'No position from any phone yet.');
+  setText($('mapnote'), !map ? T('The map is not available in this browser.') : pts.length ? '' : T('No position from any phone yet.'));
+  $('mapnote').hidden = !!map && pts.length > 0;
   if (!map) return;
   for (const [id, mk] of markers) if (!pts.some((p) => p.id === id)) { mk.m.remove(); markers.delete(id); }
   for (const p of pts) {
@@ -227,7 +216,6 @@ function renderMap(now) {
     mk.m.setLngLat([p.lon, p.lat]);
     setText(mk.label, p.name);
     mk.m.getElement().classList.toggle('old', !p.live);
-    mk.m.getElement().classList.toggle('sel', p.id === vs.selected);
   }
   if (!fitted && pts.length) {
     const b = boundsOf(pts);
@@ -251,7 +239,7 @@ function keepAddress() {
 function onAdd() {
   const inp = /** @type {HTMLInputElement} */ ($('addlink'));
   const r = addDevice(vs, inp.value);
-  setText($('addnote'), r.ok ? '' : r.why === 'already' ? 'That phone is already here.' : r.why === 'full' ? 'At most 8 phones on one page.' : 'That is not a share link (it needs ?view= and #k=).');
+  setText($('addnote'), r.ok ? '' : T(r.why === 'already' ? 'That phone is already here.' : r.why === 'full' ? 'At most 8 phones on one page.' : 'That is not a share link (it needs ?view= and #k=).'));
   if (!r.ok) return;
   inp.value = '';
   selectDevice(vs, r.id);
@@ -263,33 +251,61 @@ function onTab(ev) {
   const b = ev.target instanceof Element ? ev.target.closest('button.tab') : null;
   if (!b) return;
   selectDevice(vs, b.getAttribute('data-id'));
+  fitted = false;
   renderAll();
-  const p = mapPoints(vs, Date.now()).find((x) => x.id === vs.selected);
-  if (p && map) map.easeTo({ center: [p.lon, p.lat] });
 }
 function onRemove() {
-  if (vs.selected === null) return;
+  if (vs.selected === null || vs.selected === ALL) return;
   const id = vs.selected;
   stopLoop(id); removeDevice(vs, id);
   keepAddress(); renderAll();
 }
 
+function onMore() {
+  const open = $('more').hidden;
+  $('more').hidden = !open;
+  $('morebtn').setAttribute('aria-expanded', String(open));
+}
+
+/** The frame says its screen is up (app/viewer-bridge.js): it gets the state at the next paint. */
+function onFrame(ev) {
+  const f = /** @type {HTMLIFrameElement} */ ($('screen'));
+  if (ev.source !== f.contentWindow || ev.origin !== location.origin || !ev.data || ev.data.k !== 'viewer_ready') return;
+  scr.ready = true; scr.sent = null; scr.track = null;
+  renderAll();
+}
+
 function makeMap() {
-  if (typeof maplibregl === 'undefined' || params.has('nomap')) { setText($('mapnote'), 'Map not available here.'); return; }
+  if (typeof maplibregl === 'undefined' || params.has('nomap')) return;
+  $('map').hidden = false;                                         // it takes its box's size
   try {
     map = new maplibregl.Map({ container: 'map', style: mapStyle(DEFAULT_MAP), center: [0, 20], zoom: 1, attributionControl: { compact: true } });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }));
     map.on('error', () => {});                                     // a tile or style that did not load: the pins stay
-  } catch { map = null; setText($('mapnote'), 'Map needs WebGL - not available in this browser.'); }
+  } catch { map = null; }
+}
+
+function staticWords() {
+  document.documentElement.lang = JA ? 'ja' : 'en';
+  setText($('morebtn'), T('More'));
+  setText($('addlabel'), T('Add another phone: paste its full share link'));
+  setText($('add'), T('Add'));
+  setText($('remove'), T('Remove this phone'));
+  setText($('about'), T('You see the screen of the sharing phone; nothing here changes anything on it. End-to-end encrypted: the key is in this page\'s address after the #, which the browser never sends to a server, so the relay cannot read what it passes on.'));
+  $('tabs').setAttribute('aria-label', T('Phones'));
+  $('screen').setAttribute('title', T('The screen of the sharing phone'));
 }
 
 function main() {
+  staticWords();
+  window.addEventListener('message', onFrame);
+  $('morebtn').addEventListener('click', onMore);
   $('add').addEventListener('click', onAdd);
   $('addlink').addEventListener('keydown', (e) => { if (e.key === 'Enter') onAdd(); });
   $('tabs').addEventListener('click', onTab);
   $('remove').addEventListener('click', onRemove);
   for (const d of devicesFromHref(location.href)) addDevice(vs, `https://x/?view=${d.room}#k=${d.key}`);
-  makeMap();
+  if (!vs.devices.length) onMore();                              // nothing to watch yet: the field to paste a link into
   for (const d of vs.devices) startLoop(d);
   renderAll();
   void every(1000, renderAll, { signal: page.signal, onError: () => {} });   // ages on screen move with the clock
