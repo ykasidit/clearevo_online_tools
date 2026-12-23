@@ -657,7 +657,13 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
   - A press starts under the finger (`motion.js`; it never writes on the control: a changed node is drawn again and the
     tap is lost). Rows are pressed from edge to edge of their card.
   - Depth: in the dark a higher surface is lighter (`--bg`, `--card`, `--bar`, `--dlg`), no shadows; in the light a soft
-    shadow of two layers (`--sh1` .. `--sh3`). The bar is flat at the top and lifts over a scrolled page.
+    shadow of two layers (`--sh1` .. `--sh3`). The bar is flat at the top and lifts over a scrolled page. Only what floats
+    casts a shadow in both looks (`--float`: the big Connect button, the map's round buttons; owner: "like the compose
+    button in Gmail"), and it sinks while pressed.
+  - Two buttons have at least 8 px between them (`button_gap_browser.mjs` sweeps every page with a long receiver name).
+  - After a session the main screen is short again, not greyed (Fable review, 2026-12-23): it goes to its top, comes up
+    into place and says "Disconnected at {time}" (`disconnect_screen_browser.mjs`); the WebView stretches at the end of
+    a page that fits the screen too (`OVER_SCROLL_ALWAYS`), so a drag always gets an answer.
   - Movement means something: the tap, or a real event (the link came up, a new position). Never per number, never a
     share done that is not known, no loop but the Connecting screen's rings.
   - Type 13 / 16 / 18 / 20 / 24 px, corners 4 / 8 / 12 / 16 / 28 or a pill; a new size or corner is one of these.
