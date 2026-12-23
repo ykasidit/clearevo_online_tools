@@ -241,12 +241,15 @@ try {
   await view.goto(LIVE ? link : link.replace(SITE, `http://127.0.0.1:${PORT}`));
   await view.waitForFunction(() => { const f = document.querySelector('iframe'); return f && f.getClientRects().length > 0 && /** @type {any} */ (f.contentWindow).__v; }, null, { timeout: 30000 });
   const fr = () => view.frames().find((f) => /\/btgnss\/app\//.test(f.url()));
-  const okBy = {}, badBy = {}, lag = [], paths = [];
+  const okBy = {}, badBy = {}, lag = [], paths = [], seen = { first: 0, old: [], all: [], whole: 0 };
   const steps = [];
   /** One look at both screens; true when they show the same. */
   async function compare(tries) {
-    const got = await fr().evaluate(`(() => ({ at: Date.now(), v: window.__v, s: (${standing})(), track: window.__path() }))()`);
+    if (!fr()) { await sleep(300); return false; }                // stopped a moment ago
+    const got = await fr().evaluate(`(() => ({ at: Date.now(), v: window.__v, s: (${standing})(), track: window.__path(), got: window.__got, whole: window.__track || 0 }))()`);
     tail();
+    if (got.got[0] !== seen.first) { seen.first = got.got[0]; seen.old = seen.all; }   // a new frame: its own list starts again
+    seen.all = seen.old.concat(got.got); seen.whole = Math.max(seen.whole, got.whole);
     const l = lineOf(got.v);
     if (!l) return false;
     const age = Math.min(...lines.filter((x) => x.t >= l.t && x !== l).map((x) => x.t), got.at);
@@ -278,13 +281,13 @@ try {
     else console.log(`  ${s}: the same on both, ${okBy[s]} times`);
   }
   // live: about one update a second while fixes come, not late
-  const got = await fr().evaluate(() => /** @type {any} */ (window).__got);
+  const got = seen.all;
   const inFix = got.filter((t) => { const a = lines.find((l) => l.step === 'fix'), b = lines.find((l) => l.step === 'tunnel'); return a && b && t > a.t && t < b.t; });
   const gaps = inFix.slice(1).map((t, i) => t - inFix[i]).sort((a, b) => a - b);
   const med = gaps[Math.floor(gaps.length / 2)];
-  console.log(`  updates while driving: ${inFix.length}, median gap ${med} ms, longest ${gaps[gaps.length - 1]} ms; path points sent ${await fr().evaluate(() => /** @type {any} */ (window).__track)}`);
+  console.log(`  updates while driving: ${inFix.length}, median gap ${med} ms, longest ${gaps[gaps.length - 1]} ms; path points sent ${seen.whole}`);
   if (!(med <= 1600)) fail(`an update about every second expected, median gap ${med} ms`);
-  if (!((await fr().evaluate(() => /** @type {any} */ (window).__track)) > 0)) fail('the path driven before the viewer opened did not arrive');
+  if (!(seen.whole > 0)) fail('the path driven before the viewer opened did not arrive');
   console.log(`  path (step phone/viewer/missing): ${paths.map((x) => `${x[0]} ${x[1]}/${x[2]}/${x[3]}`).join(', ')}`);
   if (paths.length < 7 || paths.some((x) => x[3] > 0)) fail('points of the path are missing on the viewer');
   // Stop: the last state is gone

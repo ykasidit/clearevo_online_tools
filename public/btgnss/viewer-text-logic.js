@@ -26,6 +26,7 @@ const JA = {
   'Nothing has arrived from this phone yet. It appears here as soon as it shares.': 'このスマートフォンからはまだ何も届いていません。共有が始まると、ここに表示されます。',
   'The phone stopped sharing. If it starts again with the same link, it appears here.': 'スマートフォンが共有を停止しました。同じリンクで再開すると、ここに表示されます。',
   'The key in this link does not match what the phone sends. Ask for the full link, with the part after the #.': 'このリンクのキーは、スマートフォンが送っているデータと合いません。# の後ろも含む完全なリンクをもらってください。',
+  'When it was last seen, this phone was not connected to a receiver.': '最後に受信したとき、このスマートフォンは受信機に接続していませんでした。',
   'The phone is sharing, but it is not connected to a receiver now.': 'スマートフォンは共有中ですが、今は受信機に接続していません。',
   'No phone yet: open a share link from the Bluetooth GNSS app, or paste one below.': 'まだ何もありません。Bluetooth GNSS アプリの共有リンクを開くか、下に貼り付けてください。',
   'Phone {n}': 'スマートフォン {n}',

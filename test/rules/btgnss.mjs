@@ -25,7 +25,8 @@ export default {
   uiExtra: ['renderAll', 'renderTabs', 'renderPhone', 'renderScreen', 'renderMap', 'setText', 'keepAddress'],
   typecheck: {
     allow2339: /on type '(HTMLElement|Element|EventTarget|\{\})'/,
-    ceilings: { 'app.js': [0, ''], 'viewer-logic.js': [0, ''], 'viewer-text-logic.js': [0, ''], 'sky-logic.js': [1, 'the app\'s own file (app/) copied unchanged: its MAP_STYLES.concat over a frozen tuple type, a soft finding the app\'s check allows too'] },
+    ceilings: { 'app.js': [0, ''], 'viewer-logic.js': [0, ''], 'viewer-text-logic.js': [0, ''], 'sky-logic.js': [1, 'the app\'s own file (app/) copied unchanged: its MAP_STYLES.concat over a frozen tuple type, a soft finding the app\'s check allows too'],
+      'trip-logic.js': [1, 'the app\'s own file copied unchanged: a number times [factor, symbol] of splitUnit, the same soft finding'] },
     mustCover: 'app.js',
   },
   house: {

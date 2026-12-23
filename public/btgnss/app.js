@@ -19,7 +19,7 @@
 // (app/viewer-bridge.js answers there as Java does on the phone); the key stays here. The relay is BatRay's (the same API path and protocol).
 import { importKey, sigDecision } from './live-logic.js';
 import { Flag, Channel, sleep, select, isAbort, every } from './sync.js';
-import { ALL, viewerState, devicesFromHref, hrefFor, addDevice, removeDevice, selectDevice, deviceOf, takeEnvelope, deviceStatus, deviceFresh, statusWords, panelOf, shownView, phoneName, mapPoints, boundsOf, tabModel, openB64 } from './viewer-logic.js';
+import { ALL, viewerState, devicesFromHref, hrefFor, addDevice, removeDevice, selectDevice, deviceOf, takeEnvelope, deviceStatus, deviceFresh, statusWords, panelOf, shownView, screenId, phoneName, mapPoints, boundsOf, tabModel, openB64 } from './viewer-logic.js';
 import { vt } from './viewer-text-logic.js';
 import { mapStyle, DEFAULT_MAP } from './app/sky-logic.js';
 
@@ -34,7 +34,7 @@ const page = new AbortController();
 let map = null;
 const markers = new Map(); // phone id -> { m: maplibregl.Marker, label: HTMLElement }
 let fitted = false;
-const scr = { id: null, ready: false, sent: null, track: null };   // the frame: whose screen, what it was last given
+const scr = { id: null, n: 0, ready: false, sent: null, paths: -1 };   // the frame: whose screen, what it was last given
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
 
@@ -161,16 +161,20 @@ function renderScreen(dev, now) {
   const f = /** @type {HTMLIFrameElement} */ ($('screen'));
   const on = !!dev && panelOf(dev, now) === 'screen';
   f.hidden = !on;
-  if (!on) return;
-  if (scr.id !== dev.id) {
-    scr.id = dev.id; scr.ready = false; scr.sent = null; scr.track = null;
-    f.src = `app/?p=${encodeURIComponent(dev.id.slice(0, 6))}`;
+  if (!on) {                                                    // stopped, no receiver, all on a map: the next one is a new screen
+    if (scr.id !== null) { scr.id = null; scr.ready = false; f.src = 'about:blank'; }
+    return;
+  }
+  const id = screenId(dev);
+  if (scr.id !== id) {
+    scr.id = id; scr.ready = false; scr.sent = null; scr.paths = -1; scr.n++;
+    f.src = `app/?n=${scr.n}`;
     return;
   }
   if (!scr.ready) return;
   const key = `${dev.received} ${deviceFresh(dev, now)}`;
   if (scr.sent !== key) { scr.sent = key; f.contentWindow.postMessage({ k: 'shared', v: shownView(dev, now) }, location.origin); }
-  if (dev.track && scr.track !== dev.track) { scr.track = dev.track; f.contentWindow.postMessage({ k: 'shared_track', rows: dev.track }, location.origin); }
+  if (dev.track && scr.paths !== dev.paths) { scr.paths = dev.paths; f.contentWindow.postMessage({ k: 'shared_track', rows: dev.track }, location.origin); }
   f.classList.toggle('old', !deviceFresh(dev, now));
 }
 
@@ -271,7 +275,7 @@ function onMore() {
 function onFrame(ev) {
   const f = /** @type {HTMLIFrameElement} */ ($('screen'));
   if (ev.source !== f.contentWindow || ev.origin !== location.origin || !ev.data || ev.data.k !== 'viewer_ready') return;
-  scr.ready = true; scr.sent = null; scr.track = null;
+  scr.ready = true; scr.sent = null; scr.paths = -1;
   renderAll();
 }
 

@@ -19,6 +19,7 @@
 // #k=, every other one rides in the # part too (#k=<key>&d=<room>.<key>~<room>.<key>), so the page's own address
 // opens all of them and still never sends a key to a server. One plain state object, pure decisions; app.js acts.
 import { FRESH_MS, decrypt, encrypt, parseShare, validKey, validRoom } from './live-logic.js';
+import { pathState, pathStep, pathWhole } from './app/viewer-logic.js';
 
 export const DEVICES_MAX = 8;
 export const NAME_MAX = 40;
@@ -26,7 +27,7 @@ export const VIEW_PATH = '/btgnss/';
 
 /** One phone on the page. */
 export function deviceState(room, key) {
-  return { id: room, room, key, name: '', view: null, at: null, stopped: false, sig: null, serverLive: null, error: null, received: 0, track: null };
+  return { id: room, room, key, name: '', view: null, at: null, stopped: false, sig: null, serverLive: null, error: null, received: 0, path: pathState(), track: null, paths: 0, clock: null };
 }
 export function viewerState() { return { devices: [], selected: null }; }
 
@@ -77,23 +78,43 @@ export const deviceOf = (vs, id) => vs.devices.find((d) => d.id === id) || null;
 
 const cleanName = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX) : '');
 
+const QUEUE_GAP_MS = 500, CLOCK_SLACK_MS = 2000;
+/** When a state was true, by this device's clock. A tab the browser froze gets what waited in a burst when it wakes: the
+ *  phone's own time (t) says how old each is. The two clocks differ by some fixed amount, taken from the quickest message
+ *  so far; two that come as far apart as they were sent, but not so, say that a clock was set: the amount is taken anew. */
+export function sentAt(dev, t, now, agoMs) {
+  const at = now - (typeof agoMs === 'number' && agoMs > 0 ? agoMs : 0);
+  if (!Number.isFinite(t)) return at;
+  const c = dev.clock, off = at - t;
+  let o = c === null ? off : Math.min(c.off, off);
+  if (c !== null && (t <= c.t || (now - c.now > QUEUE_GAP_MS && Math.abs((now - c.now) - (t - c.t)) < CLOCK_SLACK_MS))) o = off;
+  dev.clock = { off: o, t, now };
+  return t + o;
+}
+
 /** One opened envelope from the phone's room. agoMs: the relay's age of a retained message, null for a live one.
  *  Returns what it was: 'view' | 'track' | 'stopped' | 'hello' | 'ignored'. */
 export function takeEnvelope(dev, env, now, agoMs = null) {
   if (!env || typeof env !== 'object' || typeof env.k !== 'string') return 'ignored';
-  const at = now - (typeof agoMs === 'number' && agoMs > 0 ? agoMs : 0);
   if (env.k === 'hello') {
     const n = cleanName(env.v && env.v.channel);
     if (n) dev.name = n;
     return 'hello';
   }
-  if (env.k === 'track') { if (!Array.isArray(env.v)) return 'ignored'; dev.track = env.v; return 'track'; }   // the path driven so far
+  if (env.k === 'track') {                                       // the path driven so far
+    if (!pathWhole(dev.path, env.v)) return 'ignored';
+    dev.track = dev.path.rows; dev.paths++;
+    return 'track';
+  }
   if (env.k !== 'gnss') return 'ignored';                       // a BatRay room's kinds (data, packs...) are not a phone's
+  const at = sentAt(dev, env.t, now, agoMs);
   if (dev.at !== null && at < dev.at) return 'ignored';         // an older retained copy after a newer live one
   const n = cleanName(env.p && env.p.name);
   if (n) dev.name = n;
-  if (env.v === null) { dev.stopped = true; dev.view = null; dev.track = null; dev.at = at; dev.received++; return 'stopped'; }
+  if (env.v === null) { dev.stopped = true; dev.view = null; dev.path = pathState(); dev.track = null; dev.at = at; dev.received++; return 'stopped'; }
   if (!env.v || typeof env.v !== 'object' || env.v.view_v !== 1) return 'ignored';
+  pathStep(dev.path, env.v.track);
+  dev.track = dev.path.rows.length ? dev.path.rows : null;       // a new frame (another tab, and back) gets the whole of it
   dev.view = env.v; dev.stopped = false; dev.at = at; dev.received++;
   return 'view';
 }
@@ -125,7 +146,8 @@ export function panelOf(dev, now) {
   if (kind === 'nokey') return 'The key in this link does not match what the phone sends. Ask for the full link, with the part after the #.';
   if (kind === 'stopped') return 'The phone stopped sharing. If it starts again with the same link, it appears here.';
   if (kind === 'waiting') return 'Nothing has arrived from this phone yet. It appears here as soon as it shares.';
-  return dev.view.x && dev.view.x.link === 'idle' ? 'The phone is sharing, but it is not connected to a receiver now.' : 'screen';
+  if (!dev.view.x || dev.view.x.link !== 'idle') return 'screen';
+  return kind === 'old' ? 'When it was last seen, this phone was not connected to a receiver.' : 'The phone is sharing, but it is not connected to a receiver now.';
 }
 
 /** The view state for the app's screen. Once nothing new arrives (the phone lost its network) no value is this moment's:
@@ -135,7 +157,15 @@ export function shownView(dev, now) {
   if (!v || deviceFresh(dev, now)) return v;
   const age = Math.max(0, (now - dev.at) / 1000);
   const sats = v.sats && typeof v.sats === 'object' ? { ...v.sats, stale: true } : v.sats;
-  return { ...v, position_live: false, held_kmh: 0, mock_line: { kind: 'none' }, sats, send: { state: 'waiting', age_s: age, live: false, values_live: false, fix_word_live: false, pvt_off: '' } };
+  const params = { ...v.params, rx_rate_hz: null, rx_bytes_per_s: null };   // rates of data that no longer comes
+  return { ...v, params, position_live: false, held_kmh: 0, mock_line: { kind: 'none' }, sats, send: { state: 'waiting', age_s: age, live: false, values_live: false, fix_word_live: false, pvt_off: '' } };
+}
+
+/** Whose screen the frame shows: the phone and its session's receiver or replay. The app's screen reads those once per
+ *  session, so another one gets a new frame. */
+export function screenId(dev) {
+  const x = (dev.view && dev.view.x) || {};
+  return JSON.stringify([dev.id, x.source, x.name, x.demo]);
 }
 
 const isDemo = (dev) => !!(dev.view && dev.view.x && dev.view.x.demo);

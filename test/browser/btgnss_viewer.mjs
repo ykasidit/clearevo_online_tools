@@ -182,7 +182,7 @@ try {
   chrome.kill();
   await Promise.race([gone, sleep(5000)]);
   srv.close();
-  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  for (let i = 0; i < 20 && fs.existsSync(profile); i++) { try { fs.rmSync(profile, { recursive: true, force: true }); } catch { await sleep(250); } }   // Chrome's children write a little longer
 }
 if (!fails) console.log('ok: viewer - several phones, retained ages, live, stopped (engine bytes), wrong key, Add / Remove, reconnect, phone and desktop');
 process.exit(fails ? 1 : 0);

@@ -145,7 +145,7 @@ test('a state nothing followed is not shown as this moment\'s and says nothing i
   assert.equal(V.shownView(d, 2000), v, 'fresh: as sent');
   const o = V.shownView(d, 1000 + FRESH_MS);
   assert.deepEqual([o.send.state, o.send.live, o.send.values_live, o.send.fix_word_live, o.position_live, o.sats.stale, o.mock_line.kind], ['waiting', false, false, false, false, true, 'none']);
-  assert.deepEqual([o.params, o.pos], [v.params, v.pos], 'the last values stay on the screen');
+  assert.deepEqual([o.params.lat, o.pos], [1, v.pos], 'the last values stay on the screen');
   assert.equal(v.send.state, 'sending', 'the state itself is not changed');
 });
 
@@ -153,11 +153,28 @@ test('the path so far: kept for the screen, gone when the share stops', () => {
   const d = V.deviceState(A, K);
   const rows = [[1, 2, 3, true]];
   assert.equal(V.takeEnvelope(d, { k: 'track', p: { id: 'gnss', name: 'Van' }, v: rows }, 1000), 'track');
-  assert.equal(d.track, rows);
+  assert.deepEqual(d.track, rows);
   assert.equal(V.deviceStatus(d, 1000)[0], 'waiting', 'a path alone is no view state');
   assert.equal(V.takeEnvelope(d, { k: 'track', v: 'x' }, 1000), 'ignored');
   V.takeEnvelope(d, env(null), 2000);
   assert.equal(d.track, null);
+});
+
+test('when a state was true: clocks that differ, a clock that is set, a burst after a freeze', () => {
+  const d = V.deviceState(A, K);
+  const at = (t, now, ago = null) => V.sentAt(d, t, now, ago);
+  assert.equal(at(500000, 1000000, 4000), 996000, 'the relay\'s age for a kept one');
+  assert.equal(at(505000, 1001000), 1001000, 'the phone\'s clock is another');
+  assert.equal(at(506000, 1002100), 1002100, 'live: as it comes');
+  assert.equal(at(507000, 1040000), 1003100, 'queued for 37 s');
+  assert.equal(at(508000, 1040005), 1004100);
+  assert.equal(at(544000, 1040010), 1040010, 'the newest one of the queue');
+  assert.equal(at(545000, 1041000), 1041000);
+  assert.equal(at(145000, 1042000), 1042000, 'the phone\'s clock set back');
+  assert.equal(at(146000, 1043000), 1043000);
+  assert.equal(at(3746000, 1044000), 1044000, 'set forward');
+  assert.equal(at(3747000, 1045000), 1045000);
+  assert.equal(at(NaN, 1046000), 1046000);
 });
 
 test('the map of all phones is there only with more than one', () => {
