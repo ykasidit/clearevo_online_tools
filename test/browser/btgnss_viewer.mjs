@@ -38,7 +38,7 @@ const view = (lat, lon, n) => ({ view_v: 1, position_live: true, send: { state: 
   sats: { list: [{ sys: 'GP', prn: 5, el: 40, az: 120, cn0: 42, used: true, sigs: [] }, { sys: 'GA', prn: 11, el: 10, az: 300, cn0: 25, used: false, sigs: [] }], stale: false },
   x: { link: 'connected', source: 'bt', name: 'Bad Receiver <b>', reconnect_secs: 15, alarms: [], mock: { mock_send: true }, look: { app_theme: 'light', len_unit: 'metric', speed_unit: 'kmh', coord_format: 'dd' } },
   track: { n: 0, last: null }, params: { lat, lon, n_sats: n, ANY_fix_quality: 4, mock_location_set_accuracy: 0.02, speed_kmh: 12.3, ANY_alt: 5.2, hdop: 0.9 } });
-const seal = async (key, k, v, name = 'x') => b64(await encrypt(await importKey(key), { k, p: { id: k === 'hello' ? '*' : 'gnss', name }, v, t: Date.now() }));
+const seal = async (key, k, v, name = 'x', age = 0) => b64(await encrypt(await importKey(key), { k, p: { id: k === 'hello' ? '*' : 'gnss', name }, v, t: Date.now() - age }));
 
 // ---- the fake relay ----
 const rooms = new Map();   // room -> { retained: [{slot, b, at}], viewers: Set<sock>, opens: n }
@@ -113,14 +113,14 @@ try {
 
   // phone A shares live (hello + a fresh view state), phone B shared a minute ago (retained, 60 s old by the relay)
   retain(A, 'hello', await seal(KA, 'hello', { channel: 'Field van' }), 2000);
-  retain(A, 'data0', await seal(KA, 'gnss', view(13.75, 100.5, 9), 'Field van'), 1000);
-  retain(B, 'data0', await seal(KB, 'gnss', view(13.80, 100.6, 7), 'Truck'), 60000);
+  retain(A, 'data0', await seal(KA, 'gnss', view(13.75, 100.5, 9), 'Field van', 1000), 1000);
+  retain(B, 'data0', await seal(KB, 'gnss', view(13.80, 100.6, 7), 'Truck', 60000), 60000);
   retain(C, 'data0', VEC[4].b, 3000);                          // the engine's own bytes: a share that was stopped
-  retain(D, 'data0', await seal(KB, 'gnss', view(1, 1, 1), 'Other'), 1000);   // sealed under another key
+  retain(D, 'data0', await seal(KB, 'gnss', view(1, 1, 1), 'Other', 1000), 1000);   // sealed under another key
 
   for (const vp of [{ width: 1280, height: 900, mobile: false }, { width: 500, height: 900, mobile: true }]) {
-    retain(A, 'data0', await seal(KA, 'gnss', view(13.75, 100.5, 9), 'Field van'), 1000);
-    retain(B, 'data0', await seal(KB, 'gnss', view(13.80, 100.6, 7), 'Truck'), 60000);   // again for this pass: the last one published a new one
+    retain(A, 'data0', await seal(KA, 'gnss', view(13.75, 100.5, 9), 'Field van', 1000), 1000);
+    retain(B, 'data0', await seal(KB, 'gnss', view(13.80, 100.6, 7), 'Truck', 60000), 60000);   // again for this pass: the last one published a new one
     await send('Emulation.setDeviceMetricsOverride', { width: vp.width, height: vp.height, deviceScaleFactor: 1, mobile: vp.mobile });
     await send('Page.navigate', { url: `${BASE}/btgnss/?view=${A}&w=${vp.width}#k=${KA}&d=${B}.${KB}` });   // a new query: a hash-only change would not load the page again
     if (!(await until(`document.querySelectorAll('#tabs .tab').length === 3 && document.querySelector('#tabs .tab').textContent === 'Field van'`))) fail(`two phones and the map of all, the first named by its hello: ${await text('#tabs')}`);

@@ -128,15 +128,16 @@ try {
   if (!(await until(shown, 20000))) fail('premise: the phone\'s screen again');
   await sleep(1000);
   const len1 = await js('history.length');
-  await js('history.back()');                                   // the browser's Back
+  await js('setTimeout(() => history.back(), 50)');             // the browser's Back (after this answer: it leaves the page)
   await sleep(6000);                                            // several paints and polls
   retain(A, 'data0', await seal(KA, 'gnss', view(13.76, 100.5, 9), 'Field van'));
   publish(A, 'data0', await seal(KA, 'gnss', view(13.77, 100.5, 9), 'Field van'));
   await sleep(2000);
-  const st = await js(`JSON.stringify({ frameAt: ${F} && ${F}.location.href, frameHidden: document.getElementById('screen').hidden, panelHidden: document.getElementById('panel').hidden, status: document.getElementById('pstatus').textContent, page: location.pathname })`);
+  const left = await js('location.pathname') !== '/btgnss/';    // Back went to where the person came from: right
+  const st = left ? 'the page was left' : await js(`JSON.stringify({ frameAt: ${F} && ${F}.location.href, frameHidden: document.getElementById('screen').hidden, panelHidden: document.getElementById('panel').hidden, status: document.getElementById('pstatus').textContent, page: location.pathname })`);
   console.log(`  history ${len0} -> ${len1} by two taps on tabs; after Back: ${st}`);
   if (len1 !== len0) fail(`changing tabs added ${len1 - len0} entries to the browser's history: Back does not leave the page`);
-  if (!(await js(`!!(${shown})`))) fail(`after Back the phone is "${await text('#pstatus')}" over an empty screen`);
+  if (!left && !(await js(`!!(${shown})`))) fail(`after Back the phone is "${await text('#pstatus')}" over an empty screen`);
   if (errors.length) fail(`page errors: ${errors.join(' | ')}`);
   ws.close();
 } finally {

@@ -165,16 +165,20 @@ test('when a state was true: clocks that differ, a clock that is set, a burst af
   const at = (t, now, ago = null) => V.sentAt(d, t, now, ago);
   assert.equal(at(500000, 1000000, 4000), 996000, 'the relay\'s age for a kept one');
   assert.equal(at(505000, 1001000), 1001000, 'the phone\'s clock is another');
-  assert.equal(at(506000, 1002100), 1002100, 'live: as it comes');
-  assert.equal(at(507000, 1040000), 1003100, 'queued for 37 s');
-  assert.equal(at(508000, 1040005), 1004100);
-  assert.equal(at(544000, 1040010), 1040010, 'the newest one of the queue');
+  assert.equal(at(506000, 1002100), 1002000, 'the network\'s jitter');
+  assert.equal(at(507000, 1040000), 1003000, 'queued for 37 s');
+  assert.equal(at(508000, 1040005), 1004000);
+  assert.equal(at(544000, 1040010), 1040000, 'the newest one of the queue');
   assert.equal(at(545000, 1041000), 1041000);
   assert.equal(at(145000, 1042000), 1042000, 'the phone\'s clock set back');
   assert.equal(at(146000, 1043000), 1043000);
   assert.equal(at(3746000, 1044000), 1044000, 'set forward');
   assert.equal(at(3747000, 1045000), 1045000);
   assert.equal(at(NaN, 1046000), 1046000);
+  // the phone's clock set back by less than a silence: late for two minutes, then taken as it is
+  assert.equal(at(3787000, 1145000), 1085000);
+  for (let i = 1; i <= 120; i++) assert.equal(at(3787000 + i * 1000, 1145000 + i * 1000), 1085000 + i * 1000);
+  assert.equal(at(3908000, 1266000), 1266000);
 });
 
 test('the map of all phones is there only with more than one', () => {

@@ -74,11 +74,11 @@ async function onMsg(dev, key, raw) {
 
 /** Serve an open socket until it dies; why it ended. */
 async function serve(dev, key, sock, signal) {
-  let lastMsg = Date.now(), lastPing = Date.now();
+  let lastMsg = performance.now(), lastPing = lastMsg;             // not the clock a person sets
   for (;;) {
     const r = await select(signal, { msg: (s) => sock.msgs.ready({ signal: s }), closed: (s) => sock.closed.wait(true, { signal: s }), tick: (s) => sleep(TICK_MS, s) });
     if (r.key === 'closed') return `closed ${sock.code}`;
-    const now = Date.now();
+    const now = performance.now();
     if (r.key === 'msg') {
       lastMsg = now;
       const raw = sock.msgs.take();
@@ -162,13 +162,13 @@ function renderScreen(dev, now) {
   const on = !!dev && panelOf(dev, now) === 'screen';
   f.hidden = !on;
   if (!on) {                                                    // stopped, no receiver, all on a map: the next one is a new screen
-    if (scr.id !== null) { scr.id = null; scr.ready = false; f.src = 'about:blank'; }
+    if (scr.id !== null) { scr.id = null; scr.ready = false; f.contentWindow.location.replace('about:blank'); }
     return;
   }
   const id = screenId(dev);
   if (scr.id !== id) {
     scr.id = id; scr.ready = false; scr.sent = null; scr.paths = -1; scr.n++;
-    f.src = `app/?n=${scr.n}`;
+    f.contentWindow.location.replace(new URL(`app/?n=${scr.n}`, location.href).href);   // replace: the browser's Back leaves the page, never an old frame
     return;
   }
   if (!scr.ready) return;

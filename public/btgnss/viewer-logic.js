@@ -27,7 +27,7 @@ export const VIEW_PATH = '/btgnss/';
 
 /** One phone on the page. */
 export function deviceState(room, key) {
-  return { id: room, room, key, name: '', view: null, at: null, stopped: false, sig: null, serverLive: null, error: null, received: 0, path: pathState(), track: null, paths: 0, clock: null };
+  return { id: room, room, key, name: '', view: null, at: null, stopped: false, sig: null, serverLive: null, error: null, received: 0, path: pathState(), track: null, paths: 0, clock: null, got: 0 };
 }
 export function viewerState() { return { devices: [], selected: null }; }
 
@@ -78,17 +78,22 @@ export const deviceOf = (vs, id) => vs.devices.find((d) => d.id === id) || null;
 
 const cleanName = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX) : '');
 
-const QUEUE_GAP_MS = 500, CLOCK_SLACK_MS = 2000;
-/** When a state was true, by this device's clock. A tab the browser froze gets what waited in a burst when it wakes: the
- *  phone's own time (t) says how old each is. The two clocks differ by some fixed amount, taken from the quickest message
- *  so far; two that come as far apart as they were sent, but not so, say that a clock was set: the amount is taken anew. */
+const LATE_MS = 2000, STEADY_MS = 120000;
+/** When a state was true, by this device's clock. States can wait: in a tab the browser froze, or on a weak link after a
+ *  tunnel (then they come one a second, all equally late). The phone's own time (t) says how old each is; the two clocks
+ *  differ by some amount, taken from the quickest message so far. It is taken anew when a clock was set: this device's or
+ *  the phone's went back, or every state has been equally "late" for two minutes. */
 export function sentAt(dev, t, now, agoMs) {
   const at = now - (typeof agoMs === 'number' && agoMs > 0 ? agoMs : 0);
   if (!Number.isFinite(t)) return at;
   const c = dev.clock, off = at - t;
-  let o = c === null ? off : Math.min(c.off, off);
-  if (c !== null && (t <= c.t || (now - c.now > QUEUE_GAP_MS && Math.abs((now - c.now) - (t - c.t)) < CLOCK_SLACK_MS))) o = off;
-  dev.clock = { off: o, t, now };
+  if (c === null || t <= c.t || now < c.now) { dev.clock = { off, t, now, late: null }; return at; }
+  let o = Math.min(c.off, off), late = null;
+  if (off - o > LATE_MS) {
+    late = c.late !== null && Math.abs(c.late.by - (off - o)) < LATE_MS ? c.late : { by: off - o, since: now };
+    if (now - late.since > STEADY_MS) { o = off; late = null; }
+  }
+  dev.clock = { off: o, t, now, late };
   return t + o;
 }
 
@@ -107,6 +112,8 @@ export function takeEnvelope(dev, env, now, agoMs = null) {
     return 'track';
   }
   if (env.k !== 'gnss') return 'ignored';                       // a BatRay room's kinds (data, packs...) are not a phone's
+  if (now < dev.got) dev.at = null;                              // this device's clock was set back: its old times say nothing
+  dev.got = now;
   const at = sentAt(dev, env.t, now, agoMs);
   if (dev.at !== null && at < dev.at) return 'ignored';         // an older retained copy after a newer live one
   const n = cleanName(env.p && env.p.name);
@@ -120,7 +127,7 @@ export function takeEnvelope(dev, env, now, agoMs = null) {
 }
 
 /** A view state is this moment's for FRESH_MS (live-logic.js: the phone sends at least every 10 s). */
-export function deviceFresh(dev, now, freshMs = FRESH_MS) { return dev.at !== null && !dev.stopped && now - dev.at < freshMs; }
+export function deviceFresh(dev, now, freshMs = FRESH_MS) { return dev.at !== null && !dev.stopped && Math.abs(now - dev.at) < freshMs; }
 
 /** The line for a phone: [kind, ageS]: kind = waiting | live | old | stopped | nokey. */
 export function deviceStatus(dev, now) {
