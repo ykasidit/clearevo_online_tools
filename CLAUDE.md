@@ -668,7 +668,9 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
     share done that is not known, no loop but the Connecting screen's rings.
   - Type 13 / 16 / 18 / 20 / 24 px, corners 4 / 8 / 12 / 16 / 28 or a pill; a new size or corner is one of these.
   - Light look: white cards on `#eef3f5`, quiet blue `#2e6f8e` (after the owner's "Old Phone Monitor Ideas" page). Fonts:
-    B612 (default), IBM Plex Sans, the phone's own font (stored id `roboto`).
+    the phone's own font (default since 2026-12-23, stored id `roboto`), B612, IBM Plex Sans.
+  - A filled button is white on blue in both looks (`--btn` / `--onbtn`; dark letters on bright cyan read as too dark,
+    owner, 2026-12-23), the big one with a thin light edge in the dark (`--btnedge`).
   - "Change receiver" stands on the main screen in every state (idle, connecting, connected), never only in Settings.
   - A map opens where it was left; on a new install at McCormick Hospital, Chiang Mai (`map-logic.js` `DEFAULT_VIEW`;
     a view only, never a marker). The map page is called "Map".
