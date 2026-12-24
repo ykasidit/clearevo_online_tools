@@ -65,7 +65,10 @@ async function onMsg(dev, key, raw) {
   let m;
   try { m = JSON.parse(raw); } catch { return; }
   if (!m || typeof m !== 'object') return;
-  if (m.type === 'status') { dev.serverLive = !!m.live; return; }
+  if (m.type === 'status') {
+    if (m.live && !dev.serverLive) dev.live.askedAt = null;        // the phone is back in the room: it does not know who looks
+    dev.serverLive = !!m.live; return;
+  }
   if (m.type !== 'd' || typeof m.b !== 'string') return;
   let env;
   try { env = await openB64(key, m.b); } catch { env = null; }
@@ -318,7 +321,7 @@ function onFrame(ev) {
   if (ev.data.k === 'viewer_ready') { f.ready = true; f.sent = null; f.paths = -1; }
   else if (ev.data.k === 'viewer_drawn') {
     f.drawn = true;
-    if (f === scr.next) { f.el.classList.add('at-once'); scr.cur.el.remove(); f.el.id = 'screen'; scr.cur = f; scr.next = null; }
+    if (f === scr.next) { f.el.classList.add('at-once'); scr.cur.el.remove(); f.el.id = 'screen'; scr.cur = f; scr.next = null; for (const d of vs.devices) d.live.askedAt = null; }   // it has no lines yet
     f.el.classList.remove('wait'); f.el.toggleAttribute('inert', false);
   } else return;
   renderAll();
