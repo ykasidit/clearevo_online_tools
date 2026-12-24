@@ -282,9 +282,9 @@ try {
     await f.locator('#liveopen button').click();
     await f.waitForSelector('#rx_list .lvr', { timeout: 15000 });
     await sleep(3000);
-    const n1 = await f.evaluate(() => document.querySelector('.lvrows').clientHeight / 44);
+    const n1 = await f.evaluate(() => document.querySelector('.lvrows').clientHeight / 48);
     await sleep(3000);
-    const n2 = await f.evaluate(() => document.querySelector('.lvrows').clientHeight / 44);
+    const n2 = await f.evaluate(() => document.querySelector('.lvrows').clientHeight / 48);
     await f.locator('#rx_list .lvr', { hasText: 'RMC' }).last().click();
     await f.waitForSelector('#lv_line:not([hidden])');
     const l = await f.locator('#lv_line').innerText();

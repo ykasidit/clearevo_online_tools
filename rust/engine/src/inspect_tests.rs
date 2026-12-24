@@ -460,7 +460,7 @@ fn a_share_is_bounded_and_says_nothing_of_what_was_sent() {
         5,
     );
     ring_sent(&mut g, "tx", b"$PSECRET*00\r\n", 6);
-    let v = ring_share(&g, -1, 40_000);
+    let v = ring_share(&g, -1, 0, 40_000);
     let txt = v.to_string();
     assert!(txt.len() <= 40_000 && txt.len() > 30_000, "{}", txt.len());
     let rows = v["rows"].as_array().unwrap();
@@ -472,14 +472,14 @@ fn a_share_is_bounded_and_says_nothing_of_what_was_sent() {
     assert!(!txt.contains("SECRET*"), "id and length only");
     let last = v["last"].as_i64().unwrap();
     assert_eq!(
-        ring_share(&g, last - 3, 40_000)["rows"]
+        ring_share(&g, last - 3, 0, 40_000)["rows"]
             .as_array()
             .unwrap()
             .len(),
         3
     );
-    assert_eq!(ring_share(&g, last, 40_000)["rows"], json!([]));
-    assert_eq!(ring_share(&g, -1, 0)["rows"], json!([]));
+    assert_eq!(ring_share(&g, last, 0, 40_000)["rows"], json!([]));
+    assert_eq!(ring_share(&g, -1, 0, 0)["rows"], json!([]));
 }
 
 #[test]

@@ -55,6 +55,7 @@ pub struct Row {
     pub verdict: &'static str,
     pub why: &'static str,
     pub changes: Vec<Change>,
+    was: Vec<u64>, // of each change: the row that had set the old value (0: none), for ring_share
 }
 
 impl Row {
@@ -85,6 +86,7 @@ fn row(
         verdict: "",
         why: "",
         changes: Vec::new(),
+        was: Vec::new(),
     }
 }
 
@@ -651,6 +653,8 @@ pub struct Ring {
     bytes: usize,
     next: u64,
     vals: Vals,
+    set_by: Vec<u64>, // the row that set each value
+    heard: u64,       // the newest line from the receiver since the values started, 0: none
     corr: Cut,
 }
 
@@ -661,6 +665,8 @@ impl Default for Ring {
             bytes: 0,
             next: 1,
             vals: no_vals(),
+            set_by: vec![0; WATCHED.len()],
+            heard: 0,
             corr: Cut::default(),
         }
     }
@@ -670,8 +676,14 @@ pub fn ring_add(g: &mut Ring, rows: Vec<Row>) {
     for mut r in rows {
         r.seq = g.next;
         g.next += 1;
+        if r.src == "rx" {
+            g.heard = r.seq;
+        } else if r.src == "ev" && !r.changes.is_empty() {
+            g.heard = 0; // the values start again
+        }
         for (i, _, new) in &r.changes {
             g.vals[*i] = new.clone();
+            r.was.push(std::mem::replace(&mut g.set_by[*i], r.seq));
         }
         g.bytes += r.bytes();
         g.rows.push_back(r);
@@ -804,9 +816,15 @@ pub fn ring_rows(g: &Ring, after: i64, before: i64, max: usize) -> Value {
 
 /// Rows for a viewer of a live share, at most `bytes` of JSON: the ones after `after`, or the newest that fit when that
 /// many are waiting (the viewer sees the numbers jump). What was sent to the receiver and the caster goes as id and
-/// length only.
-pub fn ring_share(g: &Ring, after: i64, bytes: usize) -> Value {
+/// length only. Nothing from before the row `floor` (the share started there) is told: no row, no old value, and no value
+/// while the receiver has sent no line since.
+pub fn ring_share(g: &Ring, after: i64, floor: i64, bytes: usize) -> Value {
+    let floor = u64::try_from(floor).unwrap_or(0);
+    let after = after.max(floor as i64);
     let mut out = ring_rows(g, i64::MAX, 0, 0);
+    if g.heard <= floor {
+        out["vals"] = json!({}); // nothing came from the receiver since: they are older than the share
+    }
     let from = u64::try_from(after).unwrap_or(0);
     let mut left = bytes.saturating_sub(out.to_string().len());
     let mut rows = Vec::new();
@@ -814,6 +832,11 @@ pub fn ring_share(g: &Ring, after: i64, bytes: usize) -> Value {
         let mut j = row_json(r);
         if matches!(r.src, "tx" | "up") {
             j[5] = Value::from("");
+        }
+        for (k, was) in r.was.iter().enumerate() {
+            if *was <= floor {
+                j[9][k][1] = Value::Null; // an old value from before the share
+            }
         }
         let n = j.to_string().len() + 1;
         if n > left {
