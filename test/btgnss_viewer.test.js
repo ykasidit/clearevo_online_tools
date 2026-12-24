@@ -208,3 +208,77 @@ test('the viewer\'s copy of the app\'s screen is the app\'s page, file by file (
   assert.deepEqual(list(mine), list(app), 'run tool/sync_btgnss_app.sh');
   for (const f of list(mine)) assert.ok(fs.readFileSync(path.join(mine, f)).equals(fs.readFileSync(path.join(app, f))), `${f} differs from the app's: run tool/sync_btgnss_app.sh`);
 });
+
+// ---- opening a link (owner, 2026-12-24: one calm state, then the screen, once) ----
+const st = (o = {}) => ({ k: 'gnss', p: { name: 'Van' }, t: 1000, v: { view_v: 1, x: { link: 'connected', source: 'bt', name: 'GLO 2', ...o } } });
+
+test('Opening until the room had its time to answer; a state, a stop or a wrong key ends it at once', () => {
+  const d = V.deviceState('r', 'k');
+  assert.equal(V.isOpening(d, 1e6), true, 'the socket is not open: nothing is known, however long');
+  d.openAt = 1000;
+  assert.equal(V.isOpening(d, 1000 + V.EMPTY_MS - 1), true);
+  assert.equal(V.isOpening(d, 1000 + V.EMPTY_MS), false, 'the socket was open for some seconds: nothing has arrived is true');
+  assert.equal(V.isOpening(d, -1e6), false, 'a clock set back does not hold it');
+  V.takeEnvelope(d, { k: 'hello', v: { channel: 'Van' } }, 1500);
+  assert.equal(V.isOpening(d, 1500), true, 'a name is not a state');
+  const e = V.deviceState('r', 'k'); e.openAt = 1000; e.error = 'decrypt';
+  assert.equal(V.isOpening(e, 1001), false);
+  V.takeEnvelope(d, st(), 1600);
+  assert.equal(V.isOpening(d, 1600), false);
+  V.takeEnvelope(d, { k: 'gnss', t: 1700, v: null }, 1700);
+  assert.equal(V.isOpening(d, 1700), false);
+});
+
+test('one frame per session: what was not known yet is no change, another receiver, source, replay or phone is', () => {
+  const id = (...a) => JSON.stringify(a);
+  assert.equal(V.sameScreen(null, id('a', 'bt', 'X', null)), true);
+  assert.equal(V.sameScreen(id('a', null, null, null), id('a', 'bt', 'X', null)), true);
+  assert.equal(V.sameScreen(id('a', 'bt', '', null), id('a', 'bt', 'X', null)), true);
+  assert.equal(V.sameScreen(id('a', '', '', null), id('a', 'demo', 'X', 'sent')), true);
+  for (const b of [id('b', 'bt', 'X', null), id('a', 'usb', 'X', null), id('a', 'bt', 'Y', null), id('a', 'bt', 'X', 'sent'), id('a', 'bt', '', null)])
+    assert.equal(V.sameScreen(id('a', 'bt', 'X', null), b), false, b);
+});
+
+test('the frame, step by step: there with the page, kept, new behind the old, gone under a note', () => {
+  const d = V.deviceState('a', 'k'), f = { whose: null, drawn: false, at: 0 };
+  assert.equal(V.frameStep(f, null, 0), 'off');
+  assert.equal(V.frameStep(f, d, 0), 'keep', 'opening: the page is being loaded');
+  assert.equal(V.frameStep(null, d, 0), 'new');
+  d.openAt = 0;
+  assert.equal(V.frameStep(f, d, V.EMPTY_MS), 'off', 'nothing has arrived');
+  V.takeEnvelope(d, st(), 5000);
+  assert.equal(V.frameStep(f, d, 9e6), 'keep', 'the first state after hours: the page is there');
+  f.whose = V.screenId(d); f.at = 5000;
+  assert.equal(V.frameStep(f, d, 5000 + V.DRAW_MS - 1), 'keep');
+  assert.equal(V.frameStep(f, d, 5000 + V.DRAW_MS), 'new', 'it never drew: once more');
+  f.drawn = true;
+  assert.equal(V.frameStep(f, d, 9e6), 'keep');
+  V.takeEnvelope(d, { ...st({ name: 'Flex' }), t: 2000 }, 6000);
+  assert.equal(V.frameStep(f, d, 6000), 'new');
+  assert.equal(V.staysBehind(f, d), true);
+  assert.equal(V.staysBehind({ ...f, drawn: false }, d), false);
+  assert.equal(V.staysBehind(null, d), false);
+  const b = V.deviceState('b', 'k');
+  assert.equal(V.frameStep(f, b, 6000), 'new', 'another phone, not known yet');
+  assert.equal(V.staysBehind(f, b), false, 'never one phone\'s screen under another\'s name');
+  V.takeEnvelope(d, { ...st({ link: 'idle' }), t: 3000 }, 7000);
+  assert.equal(V.frameStep(f, d, 7000), 'off');
+});
+
+test('the page asks for its modules at once, has the words of its first drawing, and loads no map library', () => {
+  const dir = new URL('../public/btgnss/', import.meta.url), html = fs.readFileSync(new URL('index.html', dir), 'utf8');
+  const seen = new Set(['app.js']), todo = ['app.js'];
+  while (todo.length) {
+    const f = todo.shift();
+    for (const m of fs.readFileSync(new URL(f, dir), 'utf8').matchAll(/^import\b[^;'"]*['"](\.[^'"]+)['"]/gm)) {
+      const to = new URL(m[1], new URL(f, dir)).pathname.slice(dir.pathname.length);
+      if (!seen.has(to)) { seen.add(to); todo.push(to); }
+    }
+  }
+  assert.deepEqual(new Set([...html.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map((m) => m[1])), seen);
+  assert.doesNotMatch(html, /maplibre/);
+  const words = [...html.matchAll(/data-ja="([^"]+)">([^<]+)</g)];
+  assert.equal(words.length, 2);
+  for (const [, ja, en] of words) assert.equal(vt(true, en), ja);
+  assert.match(html, /<iframe id="screen" class="wait" inert src="app\/\?n=1">/);
+});

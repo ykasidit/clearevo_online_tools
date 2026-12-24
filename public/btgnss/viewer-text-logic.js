@@ -16,6 +16,7 @@
 // Pure: vt(ja, english, args). The Japanese is machine-assisted, corrections welcome (as the app's).
 const JA = {
   'Live': 'ライブ',
+  'Opening ...': '開いています...',
   'Waiting for the phone': 'スマートフォンを待っています',
   'Last seen {s} s ago': '最終受信: {s} 秒前',
   'Last seen {m} min ago': '最終受信: {m} 分前',

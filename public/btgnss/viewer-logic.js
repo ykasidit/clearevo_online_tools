@@ -27,7 +27,7 @@ export const VIEW_PATH = '/btgnss/';
 
 /** One phone on the page. */
 export function deviceState(room, key) {
-  return { id: room, room, key, name: '', view: null, at: null, stopped: false, sig: null, serverLive: null, error: null, received: 0, path: pathState(), track: null, paths: 0, clock: null, got: 0 };
+  return { id: room, room, key, name: '', view: null, at: null, stopped: false, sig: null, serverLive: null, error: null, received: 0, path: pathState(), track: null, paths: 0, clock: null, got: 0, openAt: null };
 }
 export function viewerState() { return { devices: [], selected: null }; }
 
@@ -157,6 +157,13 @@ export function panelOf(dev, now) {
   return kind === 'old' ? 'When it was last seen, this phone was not connected to a receiver.' : 'The phone is sharing, but it is not connected to a receiver now.';
 }
 
+export const EMPTY_MS = 3000, DRAW_MS = 30000;
+/** Not known yet what this phone does: the room's socket is not open, or opened so lately that what the relay keeps of
+ *  the phone may still come. Until then the page says "Opening", never that nothing has arrived. */
+export function isOpening(dev, now) {
+  return deviceStatus(dev, now)[0] === 'waiting' && (dev.openAt === null || Math.abs(now - dev.openAt) < EMPTY_MS);
+}
+
 /** The view state for the app's screen. Once nothing new arrives (the phone lost its network) no value is this moment's:
  *  the screen then draws them as last known, as it does over a silent receiver, and claims nothing about "sending". */
 export function shownView(dev, now) {
@@ -174,6 +181,26 @@ export function screenId(dev) {
   const x = (dev.view && dev.view.x) || {};
   return JSON.stringify([dev.id, x.source, x.name, x.demo]);
 }
+
+const whoseOf = (id) => (id === null ? [null] : JSON.parse(id));
+/** A frame given state a can go on with state b: nobody's state yet, the same session, or the same one whose receiver
+ *  or source was not known when it began (the app's screen asks again: app/viewer-logic.js 'session'). */
+export function sameScreen(a, b) {
+  if (a === null || a === b) return true;
+  const [dev, source, name, demo] = whoseOf(a), [dev2, source2, name2, demo2] = whoseOf(b);
+  return dev === dev2 && (!source || source === source2) && (!name || name === name2) && (!source || !name || demo === demo2);
+}
+/** What to do with the newest frame f ({ whose, drawn, at: when it got its first state } or null) for this phone (null =
+ *  none, or all on a map): 'off' (a note stands there), 'keep', or 'new' (another session, or one that never drew). */
+export function frameStep(f, dev, now) {
+  if (!dev || (!isOpening(dev, now) && panelOf(dev, now) !== 'screen')) return 'off';
+  if (f === null) return 'new';
+  if (dev.view === null) return f.whose === null || whoseOf(f.whose)[0] === dev.id ? 'keep' : 'new';
+  if (!sameScreen(f.whose, screenId(dev))) return 'new';
+  return f.whose === null || f.drawn || Math.abs(now - f.at) < DRAW_MS ? 'keep' : 'new';
+}
+/** The screen that stands there stays until the new one is drawn: only over a change of session of the same phone. */
+export const staysBehind = (f, dev) => f !== null && f.drawn && f.whose !== null && whoseOf(f.whose)[0] === dev.id;
 
 const isDemo = (dev) => !!(dev.view && dev.view.x && dev.view.x.demo);
 /** The name on the strip and the map ('' = none yet); a replayed file (x.demo) is never shown as a real phone. */
