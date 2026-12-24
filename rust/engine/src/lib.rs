@@ -33,6 +33,8 @@ mod gsv_signals;
 pub mod inspect;
 #[cfg(test)]
 mod inspect_tests;
+#[cfg(test)]
+mod review_live1_opus_tests;
 pub mod view;
 pub mod view_rows;
 pub mod pmtiles;
