@@ -25,7 +25,7 @@ Copyright (C) 2026 Kasidit Yusuf. GPL v2 or later.
 		'./corrections.js': './viewer-none.js', './ublox-card.js': './viewer-none.js' }, ja ? {} : { './strings-ja.js': './viewer-none.js' }) });
 	document.head.appendChild(m);
 	// the list is written by tool/viewer_preload.mjs (test/viewer_preload.test.mjs fails when it is old)
-	('viewer-preload: viewer-bridge.js app-log.js app.js main-connect.js main-view.js viewer-logic.js bridge.js prefs.js settings-tables.js app-log-logic.js sync.js nav.js sky-logic.js offline-logic.js offline-maps.js view-text.js motion.js view-feed.js map-logic.js map-kept.js map-lib.js track-copy.js lang.js icons.js ui.js connect-logic.js connect-args-logic.js viewer-none.js live-push.js settings-logic.js router-logic.js experimental-logic.js track-layers-logic.js share-logic.js trip-logic.js clip.js main-view-logic.js compass-logic.js look.js viewer-pages.js i18n-logic.js mock-options-logic.js vendor/material-symbols.js datum-logic.js coord-format-logic.js recording-logic.js track-export-logic.js').split(' ').slice(1).concat(ja ? 'strings-ja.js' : []).forEach(function (src) {
+	('viewer-preload: viewer-bridge.js app-log.js app.js main-connect.js main-view.js live-card.js viewer-logic.js bridge.js prefs.js settings-tables.js app-log-logic.js sync.js nav.js sky-logic.js offline-logic.js offline-maps.js view-text.js motion.js view-feed.js map-logic.js map-kept.js map-lib.js track-copy.js lang.js icons.js ui.js connect-logic.js connect-args-logic.js viewer-none.js live-push.js settings-logic.js router-logic.js experimental-logic.js track-layers-logic.js share-logic.js trip-logic.js clip.js main-view-logic.js compass-logic.js live-data-logic.js look.js viewer-pages.js i18n-logic.js mock-options-logic.js vendor/material-symbols.js datum-logic.js coord-format-logic.js recording-logic.js track-export-logic.js').split(' ').slice(1).concat(ja ? 'strings-ja.js' : []).forEach(function (src) {
 		var l = document.createElement('link');
 		l.rel = 'modulepreload';
 		l.href = src;
@@ -147,7 +147,7 @@ button.iconbtn[aria-pressed=true] { background: var(--sel); color: var(--link); 
 .sw { display: inline-block; width: 10px; height: 10px; margin-right: 4px; background: var(--sc, var(--used)); vertical-align: middle; border-radius: 3px; }
 #bars { display: flex; align-items: flex-end; gap: 4px; overflow-x: auto; padding: 8px 0 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
 #bars .bar { flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; min-width: 22px; }
-#bars .bs { display: flex; gap: 2px; height: 120px; align-items: flex-end; border-bottom: 1px solid var(--line); }
+#bars .bs { display: flex; gap: 2px; height: 100px; align-items: flex-end; border-bottom: 1px solid var(--line); }
 #bars .b { display: flex; align-items: flex-end; width: 18px; height: 100%; }
 #bars .f { display: block; width: 100%; border: 1.5px solid var(--sc, var(--used)); box-sizing: border-box; border-radius: 3px 3px 0 0; }
 #bars .bar.used .f { background: var(--sc, var(--used)); }
@@ -159,7 +159,7 @@ button.iconbtn[aria-pressed=true] { background: var(--sel); color: var(--link); 
 #sattab th:first-child, #sattab td:first-child { text-align: left; padding-left: 0; }
 .usedrow { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 6px; font-variant-numeric: tabular-nums; }
 .usedrow .chip { border: 1px solid var(--sc, var(--used)); border-radius: 4px; padding: 1px 6px; font-size: 13px; }
-#map { height: 224px; border-radius: 12px; cursor: pointer; }
+#map { height: 156px; border-radius: 12px; cursor: pointer; }
 #mapwait { min-height: 120px; display: flex; align-items: center; justify-content: center; }
 .banner.demo { background: var(--card); border: 2px solid var(--warn); font-weight: 700; }
 #mapmsg { color: var(--dim); }
@@ -189,7 +189,7 @@ html:not(.wide) #menu[hidden] { transform: translateX(-100%); pointer-events: no
 #scrim[hidden] { opacity: 0; pointer-events: none; transition-duration: calc(var(--move) * .8); }
 @starting-style { #scrim:not([hidden]) { opacity: 0; } }
 /* the live viewer's copy of this screen (viewer-bridge.js): it shows the phone and has nothing that acts on it */
-html.viewer :is(#menubtn, #morebtn, #menu, #disconnect, #sdisconnect, #schange, #ccancel, #cchange, #idle, #checklist, #posshare, #skycompass, #tripreset, #silence,
+html.viewer :is(#menubtn, #morebtn, #menu, #disconnect, #sdisconnect, #sshare, #schange, #ccancel, #cchange, #idle, #checklist, #posshare, #skycompass, #tripreset, #silence,
 	#reccard, #corrections, #corrline, #ubloxcard, #offline, #autooffer, #follow, #fmoffbtn, #fmoff, #banners button, .fmbanner button) { display: none !important; }
 html.viewer.wide body { padding-left: 0; }
 /* a wide screen: the menu stands beside the page (nav.js menuPlace) */
@@ -208,7 +208,7 @@ html.moved #page > main[data-page=fullmap] { animation-name: fadein; }
 /* a tablet: the connected sections stand in two columns, a value near its label */
 html.wide #page-main { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
 html.wide #page-main > * { grid-column: 1 / -1; min-width: 0; }
-html.wide #page-main > :is(#position, #sats, #tripsec, #mapsec, #corrections, #ubloxcard, #details, #sent) { grid-column: auto; }
+html.wide #page-main > :is(#position, #sats, #tripsec, #mapsec, #corrections, #ubloxcard, #details, #live, #sent) { grid-column: auto; }
 #ubloxcard:empty { display: none; }
 html.wide #page-main > #sats { grid-row: span 3; }
 .page p, .page .rs, .page .rt { overflow-wrap: anywhere; } /* a long name (an intent, a host, a file) wraps, never widens the page */
@@ -364,6 +364,14 @@ button.wide + button { margin-top: 16px; } /* clear of the shadow above; never a
 .prow .pv { text-align: right; overflow-wrap: anywhere; }
 .pv.old { opacity: 0.5; }
 details.card { padding: 4px 16px; }
+/* the live data card's lines (live-card.js) */
+#liverows { margin: 4px -16px; }
+.lcr { display: flex; width: 100%; min-height: 48px; justify-content: flex-start; gap: 10px; background: none; border-radius: 0; padding: 4px 16px; font: 13px monospace; font-weight: 400; white-space: nowrap; }
+.lcr .nm { font-weight: 700; }
+.lcr .tm { color: var(--dim); }
+.lcr .did { margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: var(--ok); }
+.lcr.bad :is(.nm, .did) { color: var(--warn); }
+#sshare[aria-pressed=true] { background: var(--okbg); color: var(--ok); box-shadow: inset 0 0 0 1.5px var(--ok); }
 /* a row is pressed from edge to edge of its card */
 .card > .link, .sect > .link { width: calc(100% + 32px); margin: 0 -16px; padding: 6px 16px !important; border-radius: 0; }
 .card > .link:first-child { margin-top: -12px; border-radius: 16px 16px 0 0; }
@@ -438,7 +446,7 @@ button.tile.pick[aria-current] .rs { color: var(--ok); font-weight: 600; }
 	<div id="sdetail"></div>
 	<div id="held" class="warn" hidden></div>
 	<div id="corrline" hidden></div>
-	<div class="brow left"><button id="sdisconnect" type="button" data-ic="link_off"><span class="bl">Disconnect</span></button><button id="schange" type="button" data-ic="satellite_alt"><span class="bl"></span></button></div>
+	<div class="brow left"><button id="sdisconnect" type="button" data-ic="link_off"><span class="bl">Disconnect</span></button><button id="sshare" type="button" data-ic="share"><span class="bl"></span></button><button id="schange" type="button" data-ic="satellite_alt"><span class="bl"></span></button></div>
 </section>
 <section id="glancesec" aria-label="At a glance" class="conn" hidden><div id="glance"></div></section>
 <section id="reccard" class="conn" hidden></section>
@@ -485,6 +493,7 @@ button.tile.pick[aria-current] .rs { color: var(--ok); font-weight: 600; }
 <div id="corrections" class="card conn" hidden></div>
 <div id="ubloxcard" class="conn" hidden></div>
 <details id="details" class="card conn" hidden><summary data-ic="info"><span id="hdetails">Receiver details</span></summary><div id="drows"></div></details>
+<details id="live" class="card conn" hidden><summary data-ic="terminal"><span id="hlive">Live data</span></summary><p id="plive" class="dim"></p><p id="livenone" class="dim"></p><div id="liverows"></div><div id="liveopen" class="brow left"></div></details>
 <details id="sent" class="card conn" hidden><summary data-ic="mobile_share"><span id="hsent">Sent to Android (advanced)</span></summary><div id="srows"></div></details>
 <details id="follow" class="card conn" hidden><summary data-ic="visibility"><span id="hfollow"></span></summary><p id="pfollow"></p></details>
 </div>
@@ -514,7 +523,7 @@ button.tile.pick[aria-current] .rs { color: var(--ok); font-weight: 600; }
 		// in this order, as the parser would run them (async = false keeps the order)
 		// in a frame this is the live viewer's copy of the screen (clearevo.com/btgnss/): viewer-bridge.js answers for
 		// Java, and the map's library comes after the first drawing (map-lib.js)
-		(window.parent === window ? ['vendor/maplibre-gl.js', 'vendor/qrcode.js'] : ['viewer-bridge.js']).concat(['app-log.js', 'app.js', 'main-connect.js', 'main-view.js']).forEach(function (src) {
+		(window.parent === window ? ['vendor/maplibre-gl.js', 'vendor/qrcode.js'] : ['viewer-bridge.js']).concat(['app-log.js', 'app.js', 'main-connect.js', 'main-view.js', 'live-card.js']).forEach(function (src) {
 			var s = document.createElement('script');
 			if (src.indexOf('vendor/') !== 0)
 				s.type = 'module';

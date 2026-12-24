@@ -282,3 +282,20 @@ test('the page asks for its modules at once, has the words of its first drawing,
   for (const [, ja, en] of words) assert.equal(vt(true, en), ja);
   assert.match(html, /<iframe id="screen" class="wait" inert src="app\/\?n=1">/);
 });
+
+test('live data: the phone is asked while someone looks, with the newest lines first', () => {
+  const vs = V.viewerState();
+  assert.equal(V.addDevice(vs, link(A, K)).ok, true);
+  const dev = vs.devices[0];
+  assert.equal(V.liveAsk(dev, 1000), 'live0', 'just opened');
+  assert.equal(V.liveAsk(dev, 2000), null);
+  let asked = 0;
+  for (let t = 3000; t <= 61000; t += 1000) if (V.liveAsk(dev, t)) asked++;
+  assert.ok(asked === 3, `one word every 20 s, the phone holds 30 s: ${asked}`);
+  assert.equal(V.liveAsk(dev, 90000), 'live0', 'closed for a while: from the newest lines again');
+  dev.live.askedAt = null; // a new socket
+  assert.equal(V.liveAsk(dev, 91000), 'live0');
+  assert.equal(V.takeEnvelope(dev, { k: 'live', v: { v: 1, rows: [] } }, 1000, null), 'live');
+  for (const v of [undefined, null, 5, {}, { rows: 'x' }]) assert.equal(V.takeEnvelope(dev, { k: 'live', v }, 1000, null), 'ignored');
+  assert.equal(dev.view, null, 'lines are not a state');
+});

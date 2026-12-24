@@ -27,7 +27,7 @@ export const VIEW_PATH = '/btgnss/';
 
 /** One phone on the page. */
 export function deviceState(room, key) {
-  return { id: room, room, key, name: '', view: null, at: null, stopped: false, sig: null, serverLive: null, error: null, received: 0, path: pathState(), track: null, paths: 0, clock: null, got: 0, openAt: null };
+  return { id: room, room, key, name: '', view: null, at: null, stopped: false, sig: null, serverLive: null, error: null, received: 0, path: pathState(), track: null, paths: 0, clock: null, got: 0, openAt: null, live: { askedAt: /** @type {number|null} */ (null), wantAt: 0 } };
 }
 export function viewerState() { return { devices: [], selected: null }; }
 
@@ -111,6 +111,7 @@ export function takeEnvelope(dev, env, now, agoMs = null) {
     dev.track = dev.path.rows; dev.paths++;
     return 'track';
   }
+  if (env.k === 'live') return env.v && typeof env.v === 'object' && Array.isArray(env.v.rows) ? 'live' : 'ignored';   // lines of its Live data: the frame's
   if (env.k !== 'gnss') return 'ignored';                       // a BatRay room's kinds (data, packs...) are not a phone's
   if (now < dev.got) dev.at = null;                              // this device's clock was set back: its old times say nothing
   dev.got = now;
@@ -124,6 +125,21 @@ export function takeEnvelope(dev, env, now, agoMs = null) {
   dev.track = dev.path.rows.length ? dev.path.rows : null;       // a new frame (another tab, and back) gets the whole of it
   dev.view = env.v; dev.stopped = false; dev.at = at; dev.received++;
   return 'view';
+}
+
+/** The phone sends its live data for 30 s after it was asked (share_logic.java LIVE_HOLD_MS): asked again well inside that. */
+export const LIVE_ASK_MS = 20000;
+/** Live data is not looked at any more once the screen did not ask for this long. */
+export const LIVE_IDLE_MS = 5000;
+/** The screen shows live data now: the word for the phone (the relay's log-req nonce; live0 = just opened: the newest lines
+ *  at once), or null while it was asked lately. */
+export function liveAsk(dev, now) {
+  const l = dev.live, idle = Math.abs(now - l.wantAt) > LIVE_IDLE_MS;
+  l.wantAt = now;
+  if (l.askedAt !== null && !idle && Math.abs(now - l.askedAt) < LIVE_ASK_MS) return null;
+  const word = l.askedAt === null || idle ? 'live0' : 'live';
+  l.askedAt = now;
+  return word;
 }
 
 /** A view state is this moment's for FRESH_MS (live-logic.js: the phone sends at least every 10 s). */

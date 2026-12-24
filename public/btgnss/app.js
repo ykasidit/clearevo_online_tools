@@ -19,7 +19,7 @@
 // (app/viewer-bridge.js answers there as Java does on the phone); the key stays here. The relay is BatRay's (the same API path and protocol).
 import { importKey, sigDecision } from './live-logic.js';
 import { Flag, Channel, sleep, select, isAbort, every } from './sync.js';
-import { ALL, viewerState, devicesFromHref, hrefFor, addDevice, removeDevice, selectDevice, deviceOf, takeEnvelope, deviceStatus, deviceFresh, statusWords, panelOf, isOpening, shownView, screenId, frameStep, staysBehind, phoneName, mapPoints, boundsOf, tabModel, openB64 } from './viewer-logic.js';
+import { ALL, viewerState, devicesFromHref, hrefFor, addDevice, removeDevice, selectDevice, deviceOf, takeEnvelope, liveAsk, deviceStatus, deviceFresh, statusWords, panelOf, isOpening, shownView, screenId, frameStep, staysBehind, phoneName, mapPoints, boundsOf, tabModel, openB64 } from './viewer-logic.js';
 import { vt } from './viewer-text-logic.js';
 import { mapStyle, DEFAULT_MAP } from './app/sky-logic.js';
 
@@ -30,6 +30,7 @@ const T = (en, args) => vt(JA, en, args);
 const $ = (id) => document.getElementById(id);
 const vs = viewerState();
 const loops = new Map(); // phone id -> AbortController of its loop
+const socks = new Map(); // phone id -> its open socket
 const page = new AbortController();
 let map = null;
 const markers = new Map(); // phone id -> { m: maplibregl.Marker, label: HTMLElement }
@@ -71,7 +72,10 @@ async function onMsg(dev, key, raw) {
   if (loops.get(dev.id) === undefined) return;                  // the phone was removed while it was opened
   if (env === null) { dev.error = 'decrypt'; renderAll(); return; }
   dev.error = null;
-  takeEnvelope(dev, env, Date.now(), typeof m.ago === 'number' ? m.ago : null);
+  if (takeEnvelope(dev, env, Date.now(), typeof m.ago === 'number' ? m.ago : null) === 'live') {
+    if (scr.cur && scr.cur.whose === screenId(dev)) scr.cur.el.contentWindow.postMessage({ k: 'shared_live', v: env.v }, location.origin);
+    return;                                                     // nothing of this page changes
+  }
   renderAll();
 }
 
@@ -108,7 +112,8 @@ async function deviceRun(dev, signal) {
       dev.sig = true; if (dev.openAt === null) dev.openAt = Date.now();
       renderAll();
       log(`viewer: socket open (${dev.id.slice(0, 4)})`);
-      try { log(`viewer: socket ${await serve(dev, key, sock, signal)}`); } finally { sock.close(); }
+      socks.set(dev.id, sock); dev.live.askedAt = null;          // a new seat in the room: the phone does not know it
+      try { log(`viewer: socket ${await serve(dev, key, sock, signal)}`); } finally { socks.delete(dev.id); sock.close(); }
     } else sock.close();
     if (signal.aborted) return;
     dev.sig = false; renderAll();
@@ -295,11 +300,21 @@ function onMore() {
   $('morebtn').setAttribute('aria-expanded', String(open));
 }
 
+/** The screen shows live data: the phone is asked to send it, only while someone looks. */
+function askLive(f) {
+  const dev = f === scr.cur && vs.selected !== null && !document.hidden ? deviceOf(vs, vs.selected) : null;
+  const sock = dev && screenId(dev) === f.whose ? socks.get(dev.id) : undefined;
+  if (!sock) return;
+  const word = liveAsk(dev, Date.now());
+  if (word) sock.send({ type: 'log-req', nonce: word });
+}
+
 /** A frame (app/viewer-bridge.js) says that it listens: it gets the state at the next paint; or that its screen is drawn
  *  whole: it is shown, in the place of the one before. */
 function onFrame(ev) {
   const f = [scr.cur, scr.next].find((x) => x && ev.source === x.el.contentWindow);
   if (!f || ev.origin !== location.origin || !ev.data) return;
+  if (ev.data.k === 'live_want') { askLive(f); return; }
   if (ev.data.k === 'viewer_ready') { f.ready = true; f.sent = null; f.paths = -1; }
   else if (ev.data.k === 'viewer_drawn') {
     f.drawn = true;

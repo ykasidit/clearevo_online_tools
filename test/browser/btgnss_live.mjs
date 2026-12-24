@@ -67,7 +67,7 @@ const srv = http.createServer((q, res) => {
   if (!f.startsWith(PUB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { done(404, ''); return; }
   done(200, fs.readFileSync(f), TYPES[path.extname(f)] || 'application/octet-stream');
 });
-const sizes = [];
+const sizes = [], seats = new Map(); // seats: socket -> its id in the room
 srv.on('upgrade', (q, sock) => {
   const m = /^\/batray\/api\/room\/([\w-]{22})\/ws\?role=(view|pub)(?:&token=([\w-]{22}))?$/.exec(q.url), r = m && rooms.get(m[1]);
   if (!r || (m[2] === 'pub' && m[3] !== r.pub)) { sock.end('HTTP/1.1 404 X\r\n\r\n'); return; }
@@ -76,6 +76,7 @@ srv.on('upgrade', (q, sock) => {
   const isPub = m[2] === 'pub';
   if (isPub) r.sock = sock;
   else { r.viewers.add(sock); for (const [slot, x] of r.retained) say(sock, { type: 'd', b: x.b, slot, ago: Date.now() - x.at }); }
+  const me = crypto.randomBytes(8).toString('hex'); seats.set(sock, me);
   status(r);
   let buf = Buffer.alloc(0);
   sock.on('data', (d) => {
@@ -92,11 +93,12 @@ srv.on('upgrade', (q, sock) => {
       const t = p.toString();
       if (t === '{"type":"ping"}') { sock.write(frame('{"type":"pong"}')); continue; }
       const msg = JSON.parse(t);
+      if (!isPub && msg.type === 'log-req' && /^[A-Za-z0-9]{1,32}$/.test(msg.nonce || '')) { if (r.sock) say(r.sock, { type: 'log-req', from: me, nonce: msg.nonce }); continue; }
       if (!isPub || msg.type !== 'd') continue;
       if (t.length > 64 * 1024) { fail(`a message of ${t.length} bytes: the relay drops it`); continue; }
       sizes.push([msg.slot || '-', t.length]);
       if (msg.slot) r.retained.set(msg.slot, { b: msg.b, at: Date.now() });
-      for (const v of r.viewers) say(v, { type: 'd', b: msg.b });
+      for (const v of r.viewers) if (!msg.to || seats.get(v) === msg.to) say(v, { type: 'd', b: msg.b });
     }
   });
   const gone = () => { if (isPub) { if (r.sock === sock) r.sock = null; } else r.viewers.delete(sock); status(r); };
@@ -267,15 +269,46 @@ try {
     badBy[l.step] = diff.map((k) => `\n    ${k}\n      phone : ${p[k]}\n      viewer: ${got.s[k]}`).join('');
     return tries < 0;
   }
+  /** Another person with the link opens Live data: the card's newest lines, the page, one line and what it changed. */
+  async function liveData() {
+    const p = await ctx.newPage(); watch(p, 'live data');
+    await p.goto(LIVE ? link : link.replace(SITE, `http://127.0.0.1:${PORT}`));
+    await p.waitForFunction(() => { const f = document.querySelector('#screen'); return f && f.getClientRects().length > 0 && !f.classList.contains('wait'); }, null, { timeout: 30000 });
+    const f = p.frames().find((x) => /\/btgnss\/app\//.test(x.url()));
+    const t0 = Date.now();
+    await f.locator('#live summary').click();
+    await f.waitForFunction(() => document.querySelectorAll('#liverows .lcr').length >= 3, null, { timeout: 15000 });
+    const first = Date.now() - t0;
+    await f.locator('#liveopen button').click();
+    await f.waitForSelector('#rx_list .lvr', { timeout: 15000 });
+    await sleep(3000);
+    const n1 = await f.evaluate(() => document.querySelector('.lvrows').clientHeight / 44);
+    await sleep(3000);
+    const n2 = await f.evaluate(() => document.querySelector('.lvrows').clientHeight / 44);
+    await f.locator('#rx_list .lvr', { hasText: 'RMC' }).last().click();
+    await f.waitForSelector('#lv_line:not([hidden])');
+    const l = await f.locator('#lv_line').innerText();
+    if (shots) await p.screenshot({ path: path.join(shots, 'viewer_live_data.png') });
+    console.log(`  live data: first lines after ${first} ms, ${n1} lines, ${n2} three seconds later`);
+    if (n2 <= n1) fail(`live data stands still: ${n1}, ${n2}`);
+    if (!/\$G.RMC,/.test(l)) fail(`the opened line on the viewer: ${l.slice(0, 300)}`);
+    if (await f.locator('#rx_send_open, #rx_clear, #log_bt_rx').count()) fail('the viewer offers to act on the phone');
+    const gap = await f.evaluate(() => document.querySelectorAll('.lvr.ev').length);
+    if (gap) console.log(`  live data: ${gap} notes of the link or missed lines on the screen`);
+    await p.close();
+  }
+  let look = null;
   while (jcode === null && last().step !== 'stopped') {
+    if (look === null && last().step === 'fix') look = liveData().catch((e) => fail(`live data on the viewer: ${e && e.message}`));
     await compare(0); tail();
     if (!steps.includes(last().step)) {
       steps.push(last().step);
       if (shots) { await view.screenshot({ path: path.join(shots, `viewer_${last().step}.png`) }); await phone.screenshot({ path: path.join(shots, `phone_${last().step}.png`) });
-        for (const [who, p] of [['viewer', fr()], ['phone', phone]]) await p.locator('#map').screenshot({ path: path.join(shots, `${who}_${last().step}_map.png`), timeout: 4000 }).catch(() => undefined);
+        for (const [who, p] of [['viewer', fr()], ['phone', phone]]) if (p) await p.locator('#map').screenshot({ path: path.join(shots, `${who}_${last().step}_map.png`), timeout: 4000 }).catch(() => undefined);
       }
     }
   }
+  if (look === null) fail('live data was never looked at'); else await look;
   for (const s of ['fix', 'tunnel', 'offset', 'lost', 'back', 'off', 'silent']) {
     if (!okBy[s]) fail(`${s}: the viewer never showed what the phone's screen shows${badBy[s] || ' (no matching state seen)'}`);
     else console.log(`  ${s}: the same on both, ${okBy[s]} times`);
