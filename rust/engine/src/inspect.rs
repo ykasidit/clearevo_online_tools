@@ -93,8 +93,20 @@ pub struct Pending {
     pub now_ms: u64,
     rows: Vec<Row>,
     vals: Vals,
+    views: Vec<View>,
     cut: Cut,
 }
+
+/// Satellites in view by one signal: a receiver of several bands sends a list for each (NMEA 4.10), and the count a
+/// person means is the longest one's.
+struct View {
+    sys: &'static str,
+    sig: String,
+    n: u32,
+    this_round: bool,
+}
+/// Signals kept (6 systems, a few bands each).
+const VIEWS_MAX: usize = 48;
 
 impl Default for Pending {
     fn default() -> Self {
@@ -102,6 +114,7 @@ impl Default for Pending {
             now_ms: 0,
             rows: Vec::new(),
             vals: no_vals(),
+            views: Vec::new(),
             cut: Cut::default(),
         }
     }
@@ -419,6 +432,7 @@ pub fn qstarz(p: &mut Pending, data: &[u8], out: &str) {
 /// The parser started again (a new link, a caught panic): nothing is known any more.
 pub fn reset(p: &mut Pending) {
     p.cut = Cut::default();
+    p.views.clear();
     let ch = changed(&mut p.vals, no_vals());
     if !ch.is_empty() {
         let mut r = row(
@@ -432,6 +446,45 @@ pub fn reset(p: &mut Pending) {
         r.changes = ch;
         push(p, r);
     }
+}
+
+/// The system's key and its satellites in view after this GSV.
+fn in_view(views: &mut Vec<View>, f: &[&str]) -> Option<(&'static str, u32)> {
+    let sys = match f[0].get(1..3)? {
+        "GP" => "view_GP",
+        "GL" => "view_GL",
+        "GA" => "view_GA",
+        "GB" | "BD" => "view_GB",
+        "GQ" | "QZ" => "view_GQ",
+        "GI" => "view_GI",
+        _ => return None,
+    };
+    let n = f.get(3)?.parse::<u32>().ok()?;
+    if f.get(2)?.parse::<u32>().ok()? == 1 {
+        let sig = if f.len() % 4 == 1 { f[f.len() - 1] } else { "" };
+        if views
+            .iter()
+            .any(|v| v.sys == sys && v.sig == sig && v.this_round)
+        {
+            // the signals came round again: one that did not come since is gone
+            views.retain(|v| v.sys != sys || v.this_round);
+            for v in views.iter_mut().filter(|v| v.sys == sys) {
+                v.this_round = false;
+            }
+        }
+        if let Some(v) = views.iter_mut().find(|v| v.sys == sys && v.sig == sig) {
+            (v.n, v.this_round) = (n, true);
+        } else if views.len() < VIEWS_MAX {
+            views.push(View {
+                sys,
+                sig: sig.to_string(),
+                n,
+                this_round: true,
+            });
+        }
+    }
+    let most = views.iter().filter(|v| v.sys == sys).map(|v| v.n).max();
+    Some((sys, most.unwrap_or(n)))
 }
 
 fn changed(vals: &mut Vals, now: Vals) -> Vec<Change> {
@@ -448,7 +501,7 @@ fn changed(vals: &mut Vals, now: Vals) -> Vec<Change> {
 
 /// The watched values after a sentence was taken: the nmea crate's own state (each sentence sets its part at once; the
 /// app's screen takes them together at the RMC) and the keys kept beside it.
-fn vals_nmea(p: &Pending, line: &str, n: &Nmea, params: &HashMap<String, Value>) -> Vals {
+fn vals_nmea(p: &mut Pending, line: &str, n: &Nmea, params: &HashMap<String, Value>) -> Vals {
     let mut v = p.vals.clone();
     let body = line.rsplit_once('*').map_or(line, |(b, _)| b);
     let f: Vec<&str> = body.split(',').collect();
@@ -522,18 +575,8 @@ fn vals_nmea(p: &Pending, line: &str, n: &Nmea, params: &HashMap<String, Value>)
         "GGA" | "GNS" | "GST" => set("time", text(1)),
         "GSA" => set("mode", text(2)),
         "GSV" => {
-            let sys = match f[0].get(1..3) {
-                Some("BD") => "GB",
-                Some("QZ") => "GQ",
-                Some(t) => t,
-                None => "",
-            };
-            let k = format!("view_{sys}");
-            if let (true, Some(Ok(c))) = (
-                WATCHED.contains(&k.as_str()),
-                f.get(3).map(|s| s.parse::<u32>()),
-            ) {
-                set(&k, json!(c));
+            if let Some((k, c)) = in_view(&mut p.views, &f) {
+                set(k, json!(c));
             }
         }
         _ => {}

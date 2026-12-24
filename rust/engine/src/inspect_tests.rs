@@ -481,3 +481,35 @@ fn a_share_is_bounded_and_says_nothing_of_what_was_sent() {
     assert_eq!(ring_share(&g, last, 40_000)["rows"], json!([]));
     assert_eq!(ring_share(&g, -1, 0)["rows"], json!([]));
 }
+
+#[test]
+fn satellites_in_view_do_not_jump_between_the_bands() {
+    let (mut s, mut g) = (watched(), Ring::default());
+    let gsv = |sys: &str, n: u32, sig: &str| {
+        cs(&format!(
+            "{sys}GSV,1,1,{n:02},02,45,120,40,05,30,200,35{sig}"
+        ))
+    };
+    let view = |g: &Ring| ring_rows(g, i64::MAX, 0, 0)["vals"]["view_GP"].clone();
+    for _ in 0..3 {
+        feed(&mut s, &mut g, gsv("GP", 5, ",1").as_bytes());
+        feed(&mut s, &mut g, gsv("GP", 2, ",8").as_bytes());
+        assert_eq!(view(&g), json!(5));
+    }
+    let seen: usize = ring_rows(&g, -1, 0, 99)["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r[9].as_array().unwrap().len())
+        .sum();
+    assert_eq!(seen, 1, "one change over three rounds");
+    // the longer list stops: within two rounds the other one's count stands
+    for _ in 0..3 {
+        feed(&mut s, &mut g, gsv("GP", 2, ",8").as_bytes());
+    }
+    assert_eq!(view(&g), json!(2));
+    // without a signal id, as before 4.10
+    feed(&mut s, &mut g, gsv("GL", 7, "").as_bytes());
+    feed(&mut s, &mut g, gsv("GL", 6, "").as_bytes());
+    assert_eq!(ring_rows(&g, i64::MAX, 0, 0)["vals"]["view_GL"], json!(6));
+}
