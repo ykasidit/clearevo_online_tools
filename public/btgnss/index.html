@@ -26,7 +26,15 @@
 <meta name="referrer" content="no-referrer">
 <title>Bluetooth GNSS live view by ClearEvo.com</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='13' fill='%230c2035'/><circle cx='32' cy='28' r='12' fill='none' stroke='%232aa9e0' stroke-width='5'/><path d='M32 40 L32 56' stroke='%232aa9e0' stroke-width='5' stroke-linecap='round'/></svg>">
-<link rel="stylesheet" href="app/vendor/maplibre-gl.css">
+<link rel="modulepreload" href="app.js">
+<link rel="modulepreload" href="live-logic.js">
+<link rel="modulepreload" href="sync.js">
+<link rel="modulepreload" href="viewer-logic.js">
+<link rel="modulepreload" href="viewer-text-logic.js">
+<link rel="modulepreload" href="app/sky-logic.js">
+<link rel="modulepreload" href="app/viewer-logic.js">
+<link rel="modulepreload" href="app/trip-logic.js">
+<link rel="modulepreload" href="app/coord-format-logic.js">
 <style>
 /* the app's two looks (app/index.html), as the sharing phone has it */
 :root { color-scheme: dark; --bg: #070f18; --card: #0f1d30; --bar: #12233a; --fg: #cdd9e5; --dim: #a7bccf; --line: #234260; --tonal: #1f3b59; --press: #335679; --btn: #1b75a6; --onbtn: #fff; --ok: #5fd39a; --warn: #ffb74d; --link: #5cc0ea; }
@@ -57,8 +65,23 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 .addrow input { flex: 1 1 200px; min-width: 0; min-height: 48px; box-sizing: border-box; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; font: inherit; }
 #more #addnote { color: var(--warn); font-size: 14px; }
 #body { flex: 1 1 auto; min-height: 0; position: relative; }
-#screen, #map { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); }
-#screen.old { opacity: .6; }
+iframe, #map { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); }
+/* the app's screen is there once it is drawn whole, in one short fade; the placeholder stands behind it */
+iframe { transition: opacity .2s linear; }
+iframe.old { opacity: .6; }
+iframe.wait { opacity: 0; pointer-events: none; }
+iframe.at-once { transition: none; }
+/* where the screen's first cards will stand */
+#opening { position: absolute; inset: 0; box-sizing: border-box; overflow: hidden; padding: 64px 12px 0; visibility: hidden; }
+#opening.on { visibility: visible; }
+#opening.under { transition: visibility 0s .2s; }
+#opening i { display: block; border-radius: 16px; background: var(--card); margin-bottom: 8px; animation: breathe 2.4s ease-in-out infinite alternate; }
+#opening i:nth-of-type(1) { height: 102px; }
+#opening i:nth-of-type(2) { height: 207px; }
+#opening i:nth-of-type(3) { height: 181px; }
+#opening span { position: absolute; left: 0; right: 0; top: 104px; text-align: center; color: var(--dim); font-size: 16px; z-index: 1; }
+@keyframes breathe { from { opacity: 1; } to { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { iframe, #opening.under { transition: none; } #opening i { animation: none; } }
 #panel { padding: 32px 20px; max-width: 46ch; margin: 0 auto; text-align: center; color: var(--dim); }
 #mapnote { position: absolute; left: 12px; top: 12px; margin: 0; padding: 4px 10px; border-radius: 8px; background: var(--card); color: var(--fg); }
 .pin { display: flex; flex-direction: column; align-items: center; }
@@ -68,7 +91,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 </style>
 </head>
 <body>
-<header id="strip"><div id="pname"></div><div id="pstatus" role="status"></div><button id="morebtn" class="text" type="button" aria-expanded="false" aria-controls="more"></button></header>
+<header id="strip"><div id="pname"></div><div id="pstatus" role="status"></div><button id="morebtn" class="text" type="button" aria-expanded="false" aria-controls="more" data-ja="その他">More</button></header>
 <div id="tabs" role="group" hidden></div>
 <section id="more" hidden>
   <div class="addrow">
@@ -82,11 +105,16 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
   <p>Bluetooth GNSS live view by ClearEvo.com, free software: <a href="https://github.com/ykasidit/clearevo_online_tools" rel="noopener">source</a> - &copy; 2026 Kasidit Yusuf, GPL v2 - <a href="/tools/">ClearEvo tools</a></p>
 </section>
 <main id="body">
-  <p id="panel"></p>
-  <iframe id="screen" hidden></iframe>
+  <p id="panel" hidden></p>
+  <div id="opening" class="on"><span role="status" data-ja="開いています...">Opening ...</span><i></i><i></i><i></i></div>
+  <iframe id="screen" class="wait" inert src="app/?n=1"></iframe><!-- asked for with the page, not after the phone's first message -->
   <div id="map" hidden></div><p id="mapnote" hidden></p>
 </main>
-<script src="app/vendor/maplibre-gl.js"></script>
+<script>
+// the words of the first drawing, before the modules are here (app.js: the same choice)
+if (/^ja\b/i.test((navigator.languages && navigator.languages[0]) || navigator.language || ''))
+  document.querySelectorAll('[data-ja]').forEach(function (e) { e.textContent = e.getAttribute('data-ja'); });
+</script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

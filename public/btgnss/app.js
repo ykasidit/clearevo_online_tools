@@ -15,16 +15,16 @@
 // Each phone is one loop (deviceRun, supervised): open the room's viewer socket, serve it (a message, a close, a 2 s
 // tick; a ping every 10 s, dead after 30 s of silence: live-logic.js sigDecision), wait 4 s, again. The socket's
 // callbacks only set a Flag or push a Channel. Decisions are viewer-logic.js. What the phone shows is drawn by the app's
-// own screen (app/, tool/sync_btgnss_app.sh) in a frame: this page opens the sealed messages and posts each state to it
+// own screen (app/, tool/sync_btgnss_app.sh) in a frame, asked for with the page and shown once it is drawn whole: this page opens the sealed messages and posts each state to it
 // (app/viewer-bridge.js answers there as Java does on the phone); the key stays here. The relay is BatRay's (the same API path and protocol).
 import { importKey, sigDecision } from './live-logic.js';
 import { Flag, Channel, sleep, select, isAbort, every } from './sync.js';
-import { ALL, viewerState, devicesFromHref, hrefFor, addDevice, removeDevice, selectDevice, deviceOf, takeEnvelope, deviceStatus, deviceFresh, statusWords, panelOf, shownView, screenId, phoneName, mapPoints, boundsOf, tabModel, openB64 } from './viewer-logic.js';
+import { ALL, viewerState, devicesFromHref, hrefFor, addDevice, removeDevice, selectDevice, deviceOf, takeEnvelope, deviceStatus, deviceFresh, statusWords, panelOf, isOpening, shownView, screenId, frameStep, staysBehind, phoneName, mapPoints, boundsOf, tabModel, openB64 } from './viewer-logic.js';
 import { vt } from './viewer-text-logic.js';
 import { mapStyle, DEFAULT_MAP } from './app/sky-logic.js';
 
 const API = '/batray/api';
-const OPEN_MS = 10000, RETRY_MS = 4000, TICK_MS = 2000;
+const OPEN_MS = 10000, LIB_MS = 60000, RETRY_MS = 4000, TICK_MS = 2000;
 const JA = /^ja\b/i.test((navigator.languages && navigator.languages[0]) || navigator.language || '');
 const T = (en, args) => vt(JA, en, args);
 const $ = (id) => document.getElementById(id);
@@ -34,7 +34,10 @@ const page = new AbortController();
 let map = null;
 const markers = new Map(); // phone id -> { m: maplibregl.Marker, label: HTMLElement }
 let fitted = false;
-const scr = { id: null, n: 0, ready: false, sent: null, paths: -1 };   // the frame: whose screen, what it was last given
+/** The app's screen in a frame: whose, whether it listens and has drawn itself whole, what it was last given. */
+const frameState = (el) => ({ el: /** @type {HTMLIFrameElement} */ (el), whose: /** @type {string|null} */ (null), at: 0, ready: false, drawn: false, sent: /** @type {string|null} */ (null), paths: -1 });
+const scr = { n: 1, cur: /** @type {ReturnType<typeof frameState>|null} */ (null), next: /** @type {ReturnType<typeof frameState>|null} */ (null) };   // cur stands there; next is drawn behind it
+let lib = /** @type {Flag|null} */ (null);                    // the map library's load: only All on a map asks for it here
 const params = new URLSearchParams(location.search);
 const TEST = params.has('test');
 
@@ -102,7 +105,8 @@ async function deviceRun(dev, signal) {
     catch (e) { sock.close(); throw e; }
     if (signal.aborted) { sock.close(); return; }
     if (r.key === 'open') {
-      dev.sig = true; renderAll();
+      dev.sig = true; if (dev.openAt === null) dev.openAt = Date.now();
+      renderAll();
       log(`viewer: socket open (${dev.id.slice(0, 4)})`);
       try { log(`viewer: socket ${await serve(dev, key, sock, signal)}`); } finally { sock.close(); }
     } else sock.close();
@@ -155,48 +159,66 @@ function renderTabs(now) {
   for (const b of have.slice(tabs.length)) b.remove();
 }
 
-/** The app's screen for the selected phone: a new frame per phone, given each state as it comes (and once more when it
- *  stops being this moment's). */
+function makeFrame() {
+  const el = document.createElement('iframe');
+  el.className = 'wait'; el.toggleAttribute('inert', true);
+  el.setAttribute('title', T('The screen of the sharing phone'));
+  el.src = `app/?n=${++scr.n}`;                                  // an element of its own: the browser's Back leaves the page, never goes to an old frame
+  $('body').append(el);
+  return frameState(el);
+}
+function dropFrames() {
+  if (scr.cur === null) return;
+  const el = document.createElement('iframe');
+  el.id = 'screen'; el.hidden = true;
+  scr.cur.el.replaceWith(el);
+  if (scr.next) scr.next.el.remove();
+  scr.cur = null; scr.next = null;
+}
+/** The app's screen for the selected phone, given each state as it comes (and once more when it stops being this
+ *  moment's). True once it stands there whole. */
 function renderScreen(dev, now) {
-  const f = /** @type {HTMLIFrameElement} */ ($('screen'));
-  const on = !!dev && panelOf(dev, now) === 'screen';
-  f.hidden = !on;
-  if (!on) {                                                    // stopped, no receiver, all on a map: the next one is a new screen
-    if (scr.id !== null) { scr.id = null; scr.ready = false; f.contentWindow.location.replace('about:blank'); }
-    return;
+  const step = frameStep(scr.next || scr.cur, dev, now);
+  if (step === 'off') { dropFrames(); return false; }
+  if (step === 'new') {
+    if (scr.next) scr.next.el.remove();
+    scr.next = null;
+    if (staysBehind(scr.cur, dev)) scr.next = makeFrame();
+    else { $('screen').remove(); scr.cur = makeFrame(); scr.cur.el.id = 'screen'; }
   }
-  const id = screenId(dev);
-  if (scr.id !== id) {
-    scr.id = id; scr.ready = false; scr.sent = null; scr.paths = -1; scr.n++;
-    f.contentWindow.location.replace(new URL(`app/?n=${scr.n}`, location.href).href);   // replace: the browser's Back leaves the page, never an old frame
-    return;
+  const f = scr.next || scr.cur;
+  if (dev.view !== null) {
+    if (f.whose === null) f.at = now;
+    f.whose = screenId(dev);
+    const key = `${dev.received} ${deviceFresh(dev, now)}`;
+    if (f.ready && f.sent !== key) { f.sent = key; f.el.contentWindow.postMessage({ k: 'shared', v: shownView(dev, now) }, location.origin); }
+    if (f.ready && dev.track && f.paths !== dev.paths) { f.paths = dev.paths; f.el.contentWindow.postMessage({ k: 'shared_track', rows: dev.track }, location.origin); }
+    scr.cur.el.classList.toggle('old', !deviceFresh(dev, now));
   }
-  if (!scr.ready) return;
-  const key = `${dev.received} ${deviceFresh(dev, now)}`;
-  if (scr.sent !== key) { scr.sent = key; f.contentWindow.postMessage({ k: 'shared', v: shownView(dev, now) }, location.origin); }
-  if (dev.track && scr.paths !== dev.paths) { scr.paths = dev.paths; f.contentWindow.postMessage({ k: 'shared_track', rows: dev.track }, location.origin); }
-  f.classList.toggle('old', !deviceFresh(dev, now));
+  return scr.cur.drawn;
 }
 
 function renderPhone(now) {
   const all = vs.selected === ALL;
   const dev = vs.selected === null || all ? null : deviceOf(vs, vs.selected);
   const panel = all ? '' : panelOf(dev, now);
-  $('panel').hidden = all || panel === 'screen';
-  setText($('panel'), panel === 'screen' ? '' : T(panel));
+  const up = renderScreen(dev, now);
+  const opening = !!dev && !up && (panel === 'screen' || isOpening(dev, now));
+  $('opening').classList.toggle('on', opening); $('opening').classList.toggle('under', up);   // under the screen that fades in
+  $('panel').hidden = all || opening || panel === 'screen';
+  setText($('panel'), $('panel').hidden ? '' : T(panel));
   $('map').hidden = !all || !map;
   $('remove').hidden = !dev;
-  setText($('pname'), all ? T('Phones') : dev ? phoneName(dev) || T('Phone') : 'Bluetooth GNSS');
-  $('pstatus').hidden = !dev;
+  setText($('pname'), all ? T('Phones') : dev ? phoneName(dev) || (opening ? '' : T('Phone')) : 'Bluetooth GNSS');
+  $('pstatus').hidden = !dev || (opening && dev.sig !== false);  // nothing is said that the next second takes back
   if (dev) {
     const [kind, age] = deviceStatus(dev, now);
     const [en, args] = statusWords(kind, age);
     setText($('pstatus'), T(en, args) + (dev.sig === false ? ` - ${T('relay not reached, trying again')}` : ''));
     $('pstatus').className = kind === 'live' ? 'live' : '';
     const look = dev.view && dev.view.x && dev.view.x.look;
-    document.documentElement.dataset.theme = look && look.app_theme === 'light' ? 'light' : 'navy';
+    if (look && !opening) document.documentElement.dataset.theme = look.app_theme === 'light' ? 'light' : 'navy';   // with its screen, not before
   }
-  renderScreen(dev, now);
 }
 
 function renderMap(now) {
@@ -204,6 +226,7 @@ function renderMap(now) {
   if (vs.selected !== ALL) return;                              // made when it is first asked for: one phone has the app's own map
   if (!map) makeMap();
   $('map').hidden = !map;
+  if (!map && lib !== null && !lib.v) return;                    // the library is on its way
   const pts = mapPoints(vs, now);
   setText($('mapnote'), !map ? T('The map is not available in this browser.') : pts.length ? '' : T('No position from any phone yet.'));
   $('mapnote').hidden = !!map && pts.length > 0;
@@ -256,6 +279,7 @@ function onTab(ev) {
   if (!b) return;
   selectDevice(vs, b.getAttribute('data-id'));
   fitted = false;
+  if (lib !== null && lib.v && typeof maplibregl === 'undefined') lib = null;   // it did not load: this tap tries again
   renderAll();
 }
 function onRemove() {
@@ -271,16 +295,38 @@ function onMore() {
   $('morebtn').setAttribute('aria-expanded', String(open));
 }
 
-/** The frame says its screen is up (app/viewer-bridge.js): it gets the state at the next paint. */
+/** A frame (app/viewer-bridge.js) says that it listens: it gets the state at the next paint; or that its screen is drawn
+ *  whole: it is shown, in the place of the one before. */
 function onFrame(ev) {
-  const f = /** @type {HTMLIFrameElement} */ ($('screen'));
-  if (ev.source !== f.contentWindow || ev.origin !== location.origin || !ev.data || ev.data.k !== 'viewer_ready') return;
-  scr.ready = true; scr.sent = null; scr.paths = -1;
+  const f = [scr.cur, scr.next].find((x) => x && ev.source === x.el.contentWindow);
+  if (!f || ev.origin !== location.origin || !ev.data) return;
+  if (ev.data.k === 'viewer_ready') { f.ready = true; f.sent = null; f.paths = -1; }
+  else if (ev.data.k === 'viewer_drawn') {
+    f.drawn = true;
+    if (f === scr.next) { f.el.classList.add('at-once'); scr.cur.el.remove(); f.el.id = 'screen'; scr.cur = f; scr.next = null; }
+    f.el.classList.remove('wait'); f.el.toggleAttribute('inert', false);
+  } else return;
+  renderAll();
+}
+
+/** The map library, when All on a map is first asked for (277 KB: one phone's screen has its own). */
+async function libLoad(signal) {
+  const f = new Flag(false);
+  lib = f;
+  const css = document.createElement('link'), js = document.createElement('script');
+  css.rel = 'stylesheet'; css.href = 'app/vendor/maplibre-gl.css';
+  js.src = 'app/vendor/maplibre-gl.js';
+  js.addEventListener('load', () => f.set(true)); js.addEventListener('error', () => f.set(true));
+  document.head.append(css, js);
+  await f.wait(true, { ms: LIB_MS, signal });
+  f.set(true);
+  signal.throwIfAborted();
   renderAll();
 }
 
 function makeMap() {
-  if (typeof maplibregl === 'undefined' || params.has('nomap')) return;
+  if (params.has('nomap')) return;
+  if (typeof maplibregl === 'undefined') { if (lib === null) void libLoad(page.signal); return; }
   $('map').hidden = false;                                         // it takes its box's size
   try {
     map = new maplibregl.Map({ container: 'map', style: mapStyle(DEFAULT_MAP), center: [0, 20], zoom: 1, attributionControl: { compact: true } });
@@ -297,12 +343,15 @@ function staticWords() {
   setText($('remove'), T('Remove this phone'));
   setText($('about'), T('You see the screen of the sharing phone; nothing here changes anything on it. End-to-end encrypted: the key is in this page\'s address after the #, which the browser never sends to a server, so the relay cannot read what it passes on.'));
   $('tabs').setAttribute('aria-label', T('Phones'));
+  setText($('opening').firstElementChild, T('Opening ...'));
   $('screen').setAttribute('title', T('The screen of the sharing phone'));
 }
 
 function main() {
   staticWords();
   window.addEventListener('message', onFrame);
+  scr.cur = frameState($('screen'));
+  scr.cur.el.contentWindow.postMessage({ k: 'viewer_ask' }, location.origin);   // it may have said that it listens before this page did
   $('morebtn').addEventListener('click', onMore);
   $('add').addEventListener('click', onAdd);
   $('addlink').addEventListener('keydown', (e) => { if (e.key === 'Enter') onAdd(); });

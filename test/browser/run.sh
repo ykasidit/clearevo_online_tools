@@ -16,6 +16,7 @@
 #   batray_histoff.mjs - no location ever (header, zero calls, nothing sent) and the greyed History card when nothing can be kept
 #   batray_tabs.mjs - one store per tab: two tabs store at once, a reopened reader adopts its closed store, Browse lists and deletes every tab's
 #   btgnss_viewer.mjs - the Bluetooth GNSS live viewer over its own fake relay and Chrome: several phones, retained ages, wrong key
+#   btgnss_open.mjs - the live viewer opened from a link, looked at frame by frame: one calm Opening, then the whole screen (--measure: a timeline)
 #   dicom_place.mjs - a place shared as a link and opened by somebody else; one view at a time on a phone
 #   dicom_3d.mjs  - the DICOM viewer's 3D panel: layout (left / alone on a phone), orientation, tap-to-slice, All series,
 #                   Cancel / Continue, the 3D button, a series switch mid-build, not-a-stack
@@ -73,6 +74,7 @@ node batray_push.mjs || rc=1
 node batray_tone.mjs || rc=1
 node batray_histoff.mjs || rc=1
 node btgnss_viewer.mjs || rc=1             # its own server and Chrome (port 9471)
+node btgnss_open.mjs || rc=1               # its own server and browser: what is seen while a link opens
 for t in review_share1_*.mjs review_share2_*.mjs; do node "$t" || rc=1; done   # the live viewer, review rounds 1 and 2
 if [ -f ../../../bluetooth_gnss/panels/viewer-bridge.js ]; then node btgnss_live.mjs --secs=12 || rc=1; fi   # needs the app beside this repo
 fresh_chrome; node batray_tabs.mjs || rc=1

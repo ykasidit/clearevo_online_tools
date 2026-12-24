@@ -17,11 +17,17 @@ part (`#k=<key>&d=<room>.<key>~...`).
 Files:
 - `app/`: the Android app's screen, file by file (bluetooth_gnss `panels/`, GPL v2 or later, its libraries' licences
   in `app/vendor/`). Never edited here: change it in the app and run `tool/sync_btgnss_app.sh`. In a frame it loads its
-  own `viewer-bridge.js`, which answers the screen's questions from the shared state (`app/viewer-logic.js`).
+  own `viewer-bridge.js`, which answers the screen's questions from the shared state (`app/viewer-logic.js`); an import map
+  leaves out what a viewer never shows, and the modules are asked for at once (list: the app's `tool/viewer_preload.mjs`).
 - `app.js` (the shell: one socket loop per phone, the strip, the tabs, the frame, the map of all phones),
   `viewer-logic.js` and `viewer-text-logic.js` (pure, tested in `test/btgnss_viewer.test.js`; English and Japanese).
 
-Tests: `node test/browser/btgnss_viewer.mjs` (its own fake relay and Chrome: several phones, links, old, stopped,
+Opening a link: the frame is asked for with the page and stays invisible until the screen in it says that it is drawn whole
+(`viewer_drawn`); until then one placeholder says "Opening ...". "Nothing has arrived" is said only once the room's socket
+has been open for 3 s. A new session of the same phone is drawn behind the old screen.
+
+Tests: `node test/browser/btgnss_open.mjs` (every drawn frame while a link opens; `--measure [--rtt=150 --kbit=1600
+--cpu=4]`: the timeline), `node test/browser/btgnss_viewer.mjs` (its own fake relay and Chrome: several phones, links, old, stopped,
 wrong key, reconnect) and `node test/browser/btgnss_live.mjs --app=<bluetooth_gnss checkout>`: the app's real service,
 parser and sender on this machine drive a road trip, and what stands on the phone's screen is compared with what stands
 on the viewer's (`--live` runs it against the deployed page and relay).
