@@ -30,6 +30,9 @@ mod status_fields;
 mod pvt_fix;
 #[allow(warnings)] // moved unchanged from bluetooth_gnss (phase 2); its warnings are a later cleanup
 mod gsv_signals;
+pub mod inspect;
+#[cfg(test)]
+mod inspect_tests;
 pub mod view;
 pub mod view_rows;
 pub mod pmtiles;
@@ -72,6 +75,9 @@ impl State {
         self.params.clear();
         self.qstarz_buf.clear();
         self.shapes.clear();
+        if let Some(p) = self.diag.insp.as_mut() {
+            inspect::reset(p);
+        }
     }
 }
 

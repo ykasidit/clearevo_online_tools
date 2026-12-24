@@ -16,6 +16,8 @@ pub struct Diag {
 	pub events_dropped: u64,
 	/// "kind id" pairs already reported as an event this session
 	seen: BTreeSet<String>,
+	/// live data (inspect.rs): rows of the read being parsed; None = nobody looks. Never part of diag_take
+	pub insp: Option<Box<crate::inspect::Pending>>,
 }
 
 pub fn diag_count(d: &mut Diag, kind: &'static str, n: u64) {

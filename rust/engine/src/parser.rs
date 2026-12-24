@@ -37,6 +37,9 @@ fn feed_nmea_ubx_stream(ctx: &mut State, data: &[u8]) -> String {
 /// Mirrors the Java pattern-matching logic from rfcomm_conn_mgr.onCharacteristicChanged.
 fn feed_qstarz_ble_chunk(ctx: &mut State, data: &[u8]) -> String {
     let out = feed_qstarz_ble_chunk_inner(ctx, data);
+    if let Some(p) = ctx.diag.insp.as_mut() {
+        crate::inspect::qstarz(p, data, &out);
+    }
     crate::diag::diag_count(&mut ctx.diag, "qstarz_chunks", 1);
     if out != "[]" {
         crate::diag::diag_count(&mut ctx.diag, "qstarz_ok", 1);

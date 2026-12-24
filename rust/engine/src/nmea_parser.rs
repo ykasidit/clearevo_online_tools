@@ -627,6 +627,11 @@ pub fn parse_nmea_pkt(params: &mut HashMap<String, Value>, parser: &mut Nmea, sh
     if room {
         inc_param(params, talker_id.to_string(), sentence_counter);
     }
+    // before anything reads a field: blank_fields below writes a new checksum, so a damaged line whose
+    // height looked wrong was taken with the rest of its damage
+    if !nmea_checksum_ok(nmea_str) {
+        return Err(anyhow!("Checksum Mismatch"));
+    }
     if !fix_fields_ok(sentence_id, nmea_str) {
         return Err(anyhow!("{sentence_id} field format refused"));
     }

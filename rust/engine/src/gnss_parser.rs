@@ -60,7 +60,15 @@ fn parse_queue_get_next_object(
     //println!("parse_queue_get_next_object0");
     //get next valid nmea or ubx buffer
     let damage = crate::status_fields::damage_sum(diag);
+    let seen: Option<Vec<u8>> = diag.insp.is_some().then(|| buf.iter().copied().collect());
     let gnss_pkt = next_gnss_packet_diag(buf, diag);
+    if let (Some(p), Some(seen)) = (diag.insp.as_mut(), &seen) {
+        let pkt_len = match &gnss_pkt {
+            Some(GnssPacket::Nmea(b)) | Some(GnssPacket::Ubx(b)) => b.len(),
+            None => 0,
+        };
+        crate::inspect::dropped(p, &seen[..seen.len() - buf.len() - pkt_len], gnss_pkt.is_some());
+    }
     // framing damage counts even when no packet came out of this call
     // the packet counts before it is parsed: an RMC's own state includes it
     crate::status_fields::count_packet(params_state, gnss_pkt.is_some(), 0, 0);
@@ -84,6 +92,7 @@ fn parse_framed(
             let sat_panics = shapes.sat_panics;
             let no_fix = crate::diag::no_fix_kind(&nmea_packet, &id);
             let no_checksum = !nmea_packet.contains(&b'*');
+            let looked = diag.insp.is_some().then(|| nmea_packet.clone());
             let res = parse_nmea_pkt(params_state, nmea_parser_state, shapes, nmea_packet);
             if shapes.sat_panics != sat_panics {
                 diag_first(diag, "satellites_over_58", &id);
@@ -100,6 +109,9 @@ fn parse_framed(
                     if shapes.blanked != blanked {
                         diag_first(diag, "field_blanked", &id);
                     }
+                    if let (Some(p), Some(pkt)) = (diag.insp.as_mut(), &looked) {
+                        crate::inspect::sentence(p, pkt, None, shapes.blanked != blanked, nmea_parser_state, params_state);
+                    }
                     Ok(ret)
                 }
                 Err(e) => {
@@ -108,6 +120,10 @@ fn parse_framed(
                         "nmea_unparsed" | "nmea_unsupported" if no_checksum => "nmea_no_checksum",
                         k => k,
                     };
+                    if let (Some(p), Some(pkt)) = (diag.insp.as_mut(), &looked) {
+                        let k = if no_fix.is_some() && (kind == "nmea_unparsed" || kind == "nmea_unsupported") { "nmea_no_fix" } else { kind };
+                        crate::inspect::sentence(p, pkt, Some(k), false, nmea_parser_state, params_state);
+                    }
                     match no_fix {
                         // a valid "no sky" sentence the nmea crate refuses is not a parse failure
                         Some(k) if kind == "nmea_unparsed" || kind == "nmea_unsupported" => diag_count(diag, k, 1),
@@ -119,12 +135,28 @@ fn parse_framed(
         }
         GnssPacket::Ubx(ubx_packet) => {
             let id = format!("{:02X}-{:02X}", ubx_packet[2], ubx_packet[3]);
-            match parse_ubx_pkt(&ubx_packet) {
+            let res = parse_ubx_framed(params_state, shapes, diag, &ubx_packet, &id);
+            if let Some(p) = diag.insp.as_mut() {
+                crate::inspect::ubx(p, &ubx_packet, res.as_ref().ok(), nmea_parser_state);
+            }
+            res
+        }
+    }
+}
+
+fn parse_ubx_framed(
+    params_state: &mut HashMap<String, Value>,
+    shapes: &mut Shapes,
+    diag: &mut Diag,
+    ubx_packet: &Vec<u8>,
+    id: &str,
+) -> Result<Map<String, Value>> {
+            match parse_ubx_pkt(ubx_packet) {
                 Ok(mut ret) => {
                     diag_count(diag, "ubx_ok", 1);
                     crate::status_fields::mon_ver_to_params(params_state, &ret);
                     let now = crate::utils::get_current_time_millis();
-                    crate::pvt_fix::augment(&mut shapes.pvt, &ubx_packet, now, params_state, &mut ret);
+                    crate::pvt_fix::augment(&mut shapes.pvt, ubx_packet, now, params_state, &mut ret);
                     Ok(ret)
                 }
                 Err(e) => {
@@ -132,17 +164,15 @@ fn parse_framed(
                     let mut ret = Map::new();
                     ret.insert("type".into(), Value::from("ubx"));
                     let now = crate::utils::get_current_time_millis();
-                    crate::pvt_fix::augment(&mut shapes.pvt, &ubx_packet, now, params_state, &mut ret);
+                    crate::pvt_fix::augment(&mut shapes.pvt, ubx_packet, now, params_state, &mut ret);
                     if ret.contains_key("pvt_state") || ret.contains_key("pvt_context_only") {
                         diag_count(diag, "ubx_ok", 1);
                         return Ok(ret);
                     }
-                    diag_first(diag, "ubx_unparsed", &id);
+                    diag_first(diag, "ubx_unparsed", id);
                     Err(e)
                 }
             }
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
