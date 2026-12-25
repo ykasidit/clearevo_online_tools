@@ -897,6 +897,8 @@ from Dart sources are frozen in `panels/test/support/frozen_dart.json`. See "Rel
 - Before every release: `cargo test --release` in clearevo_online_tools `rust/engine` at the pinned revision and in `rust/`, Java unit tests (`./gradlew :app:testBtgnssDebugUnitTest` in `android/`; AGP 9 has no release unit-test task; the NTRIP test needs internet or `~/test_ntrip_conn_mgr.properties`), `python3 -m unittest test_next_version` in `tool/`, `:app:lintBtgnssDebug`, the panels' `node --test test/*.test.mjs` and browser checks, then the release build via `./build.sh`. A release build nobody has run on a phone is not released.
 - The Rust suites also run as 32-bit ARM code: `cargo test --release --target armv7-unknown-linux-gnueabihf` with
   `gcc-arm-linux-gnueabihf` as linker and `qemu-arm -L /usr/arm-linux-gnueabihf` as runner (engine and glue).
+  Known there: the view vectors compare every digit, and glibc's 32-bit sin / cos round the last one differently
+  (`fuzz_5` line 429, a trip distance off by 4e-15 m); any other difference is a finding.
 - Google Play (2026-12-25): `node tool/store/check_privacy.mjs` before each submission (a 404 policy page got a release
   rejected); the privacy policy is `privacy.md` + `_pages/th-privacy.md` in the site repo, and anything new that leaves
   the phone or is stored goes into it first. `tool/store/shots.mjs` + `compose.mjs` make the listing's pictures. Play
