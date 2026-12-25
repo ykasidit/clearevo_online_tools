@@ -417,7 +417,7 @@ The rules (the first two bullets) hold for every app; the third is this app's tr
 - Demo/simulated devices must be clearly labeled DEMO/simulated - never look like real hardware data.
 
 #### Truthfulness (store text, README, release notes, commit messages)
-- Every public sentence traces to the owner's words, the code, or a verified record. "Tested" = the owner tested it on a device; everything else is "reported by users". No plausible filler ("trusted by", "many users", "works with all apps"), no 32-bit claims (arm64-v8a only).
+- Every public sentence traces to the owner's words, the code, or a verified record. "Tested" = the owner tested it on a device; everything else is "reported by users". No plausible filler ("trusted by", "many users", "works with all apps"), 32-bit (armeabi-v7a, since 2026.12.250) is "not tried on a real 32-bit device" until the owner says otherwise.
 - Never name an employer, customer, operator or vendor anywhere unless the owner put it there.
 - Disclose Claude co-authorship where Claude wrote code or text. After writing public copy, re-read it once as a hostile fact-checker.
 
@@ -434,7 +434,7 @@ The rules (the first two bullets) hold for every app; the third is this app's tr
 
 - Java code uses snake_case for class names (e.g., `bluetooth_gnss_service`, `rfcomm_conn_mgr`)
 - R8 minification is ON in release builds (since 2026-03). `android/app/proguard-rules.pro` keeps `NativeParser` (JNI), all `com.clearevo.**` (the WebView's `@JavascriptInterface` fallback bridge is an inner class of MainActivity), Gson and Play services (the Flutter keeps went in phase 8). A new JNI entry point, a native callback into Java, or new reflection = a keep rule in the same commit, then check the release APK (`apkanalyzer dex packages`), not the debug one.
-- Target ABI: arm64-v8a only
+- Target ABIs: arm64-v8a and armeabi-v7a in one APK (owner, 2026-12-25; arm64 only before); no x86. A size, offset or handle in Rust is checked before a cast to `usize` (32 bits there).
 - Android Gradle lint: `abortOnError = true`, `warningsAsErrors = true`
 
 **NTRIP reader** (phase 5, 2026-12-19): one loop per stream (`ntrip_conn_mgr` `m_conn_state_watcher`) reads and hands each read to the callbacks; the reader thread + queue + watcher are gone from NTRIP (they lost the last reads at a caster close: `test_bm_ntrip` bm_n3 now runs). Its end line is "ntrip reader loop N ending with exception: ..." (was the queue reader's). The Bluetooth / stream links still use `inputstream_to_queue_reader_thread` / `queue_to_outputstream_writer_thread`.
@@ -555,7 +555,7 @@ External apps (Tasker, Automate, etc.) can trigger connect/disconnect via intent
 - An offset or length crossing to Java is checked for the signed range (`i64::MAX`) before the cast.
 - Rust never panics across JNI: `feed_guarded()` catches, resets the parser and returns `[]`; nmea 0.7 `satellites()` panics past 58 satellites, so it is only called in a `catch_unwind`. No `println!` in parse code (a test refuses it).
 
-**Rust glue** (`rust/src/` in bluetooth_gnss): `lib.rs` = the JNI entry points of `NativeParser` (`feed_bytes`, `reset`, `diag`, `serial_open` / `serial_read` / `serial_write` / `serial_close`) over one `State`; `serial_port.rs` = the serial syscalls (the only `unsafe`; flutter_rust_bridge and its generated code went in phase 8); `golden_tests.rs` runs the phase 0 goldens (`rust/golden/`) against the pinned engine; `glue_tests.rs` keeps it glue. Called from Java via JNI. `crate-type = ["cdylib", "rlib"]`: the app's arm64 .so (built by gradle's `buildRust`, `tool/build_rust_android.sh`, the NDK's clang) and the host build the JVM tests load (`cargo build --release`, `rust/target/release`).
+**Rust glue** (`rust/src/` in bluetooth_gnss): `lib.rs` = the JNI entry points of `NativeParser` (`feed_bytes`, `reset`, `diag`, `serial_open` / `serial_read` / `serial_write` / `serial_close`) over one `State`; `serial_port.rs` = the serial syscalls (the only `unsafe`; flutter_rust_bridge and its generated code went in phase 8); `golden_tests.rs` runs the phase 0 goldens (`rust/golden/`) against the pinned engine; `glue_tests.rs` keeps it glue. Called from Java via JNI. `crate-type = ["cdylib", "rlib"]`: the app's ARM .so files (64 and 32 bit) (built by gradle's `buildRust`, `tool/build_rust_android.sh`, the NDK's clang) and the host build the JVM tests load (`cargo build --release`, `rust/target/release`).
 - The engine is pinned in `rust/Cargo.toml` by git `rev` (a full commit id on GitHub); `cargo test` checks Cargo.lock holds the same revision. To change the engine: commit and push it in clearevo_online_tools, then bump `rev` in bluetooth_gnss and `cargo update -p clearevo_engine`.
 - Side by side work: `rust/.cargo/config.toml` (gitignored) with `[patch."https://github.com/ykasidit/clearevo_online_tools"]` `clearevo_engine = { path = "../../clearevo_online_tools/rust/engine" }`. A lock written under the patch has no git source for the engine: never commit it (the lock test fails).
 
@@ -887,7 +887,7 @@ from Dart sources are frozen in `panels/test/support/frozen_dart.json`. See "Rel
 
 ### Key Build Notes
 
-- Android: AGP 9.3.1, Gradle 9.5.0, minSdk 26, targetSdk 36 (Play minimum since Aug 2026), compileSdk 37 + compileSdkMinor 2, NDK 28.2.13676358 (r28+ = 16 KB page alignment, a Play requirement; NDK 27 gave 4 KB), Java 17. arm64-v8a only: `abiFilters` in `app/build.gradle` (Flutter's `disable-abi-filtering` went in phase 8). `android/gradle.properties`: `nonFinalResIds=true` (R8 resource shrinking), `newDsl/builtInKotlin=false` kept from the Flutter template, heap 4 GB. Direct dependencies: webkit, androidx core + annotation (they came with Flutter's plugins before), Gson, Play services location; JSpecify compile-only.
+- Android: AGP 9.3.1, Gradle 9.5.0, minSdk 26, targetSdk 36 (Play minimum since Aug 2026), compileSdk 37 + compileSdkMinor 2, NDK 28.2.13676358 (r28+ = 16 KB page alignment, a Play requirement; NDK 27 gave 4 KB), Java 17. arm64-v8a and armeabi-v7a: `abiFilters` in `app/build.gradle` (Flutter's `disable-abi-filtering` went in phase 8). `android/gradle.properties`: `nonFinalResIds=true` (R8 resource shrinking), `newDsl/builtInKotlin=false` kept from the Flutter template, heap 4 GB. Direct dependencies: webkit, androidx core + annotation (they came with Flutter's plugins before), Gson, Play services location; JSpecify compile-only.
 - Version format (from Dec 2026): `YYYY.MM.DDN+YYYYMMDDN`, N = release of that day 0-9 (e.g. 2026.12.031+202612031). Set it with `python3 tool/next_version.py --write` (writes `VERSION`); tests in `tool/test_next_version.py`. The name keeps its leading zeros.
 - `push_release.py` creates the GitHub release `v<version>` with `app-release.apk`; `build.sh` also writes `app-release.aab` for Play.
 
@@ -895,6 +895,12 @@ from Dart sources are frozen in `panels/test/support/frozen_dart.json`. See "Rel
 
 #### Release discipline
 - Before every release: `cargo test --release` in clearevo_online_tools `rust/engine` at the pinned revision and in `rust/`, Java unit tests (`./gradlew :app:testBtgnssDebugUnitTest` in `android/`; AGP 9 has no release unit-test task; the NTRIP test needs internet or `~/test_ntrip_conn_mgr.properties`), `python3 -m unittest test_next_version` in `tool/`, `:app:lintBtgnssDebug`, the panels' `node --test test/*.test.mjs` and browser checks, then the release build via `./build.sh`. A release build nobody has run on a phone is not released.
+- The Rust suites also run as 32-bit ARM code: `cargo test --release --target armv7-unknown-linux-gnueabihf` with
+  `gcc-arm-linux-gnueabihf` as linker and `qemu-arm -L /usr/arm-linux-gnueabihf` as runner (engine and glue).
+- Google Play (2026-12-25): `node tool/store/check_privacy.mjs` before each submission (a 404 policy page got a release
+  rejected); the privacy policy is `privacy.md` + `_pages/th-privacy.md` in the site repo, and anything new that leaves
+  the phone or is stored goes into it first. `tool/store/shots.mjs` + `compose.mjs` make the listing's pictures. Play
+  takes the APK (the app is not in Play App Signing, an AAB is refused).
 - Signing: `../key.properties` only; never print, commit or move keys or passwords.
 - Never build or publish `batray`. No staged rollouts or beta tracks unless the owner asks.
 - Store text and README change in the same release as the code they describe.
