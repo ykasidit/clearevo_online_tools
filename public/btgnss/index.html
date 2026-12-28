@@ -92,7 +92,7 @@ iframe.at-once { transition: none; }
 </style>
 </head>
 <body>
-<header id="strip"><div id="pname"></div><div id="pstatus" role="status"></div><button id="morebtn" class="text" type="button" aria-expanded="false" aria-controls="more" data-ja="その他">More</button></header>
+<header id="strip"><div id="pname"></div><div id="pstatus" role="status"></div><button id="morebtn" class="text" type="button" aria-expanded="false" aria-controls="more" data-ja="その他" data-cn="更多" data-hant="更多">More</button></header>
 <div id="tabs" role="group" hidden></div>
 <section id="more" hidden>
   <div class="addrow">
@@ -107,14 +107,18 @@ iframe.at-once { transition: none; }
 </section>
 <main id="body">
   <p id="panel" hidden></p>
-  <div id="opening" class="on"><span role="status" data-ja="開いています...">Opening ...</span><i></i><i></i><i></i></div>
+  <div id="opening" class="on"><span role="status" data-ja="開いています..." data-cn="正在打开..." data-hant="正在開啟...">Opening ...</span><i></i><i></i><i></i></div>
   <iframe id="screen" class="wait" inert src="app/?n=1"></iframe><!-- asked for with the page, not after the phone's first message -->
   <div id="map" hidden></div><p id="mapnote" hidden></p>
 </main>
 <script>
 // the words of the first drawing, before the modules are here (app.js: the same choice)
-if (/^ja\b/i.test((navigator.languages && navigator.languages[0]) || navigator.language || ''))
-  document.querySelectorAll('[data-ja]').forEach(function (e) { e.textContent = e.getAttribute('data-ja'); });
+(function () {
+  var t = ((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase();
+  var k = /^ja\b/.test(t) ? 'data-ja' : !/^(zh|yue|cmn)\b/.test(t) ? '' : /hans|cn/.test(t) || !/hant|tw|hk|mo|yue/.test(t) ? 'data-cn' : 'data-hant';
+  if (k)
+    document.querySelectorAll('[' + k + ']').forEach(function (e) { e.textContent = e.getAttribute(k); });
+})();
 </script>
 <script type="module" src="app.js"></script>
 </body>

@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as V from '../public/btgnss/viewer-logic.js';
-import { vt, WORDS } from '../public/btgnss/viewer-text-logic.js';
+import { pageLang, vt, WORDS } from '../public/btgnss/viewer-text-logic.js';
 import { FRESH_MS } from '../public/batray/live-logic.js';
 
 const A = 'aAaAaAaAaAaAaAaAaAaAa1', B = 'bBbBbBbBbBbBbBbBbBbBb2', K = 'AAECAwQFBgcICQoLDA0ODw', K2 = 'AAAAAAAAAAAAAAAAAAAAAA';
@@ -76,7 +76,7 @@ test('freshness: live under FRESH_MS, then "last seen", in minutes and hours', (
   V.takeEnvelope(d, env(view()), 1000);
   assert.equal(V.deviceStatus(d, 1000 + FRESH_MS - 1)[0], 'live');
   assert.deepEqual(V.deviceStatus(d, 1000 + FRESH_MS), ['old', 15]);
-  const words = (kind, s, ja = false) => vt(ja, ...V.statusWords(kind, s));
+  const words = (kind, s, ja = false) => vt(ja ? 'ja' : 'en', ...V.statusWords(kind, s));
   assert.equal(words('old', 15), 'Last seen 15 s ago');
   assert.equal(words('old', 600), 'Last seen 10 min ago');
   assert.equal(words('old', 7380), 'Last seen 2 h 3 min ago');
@@ -195,8 +195,8 @@ test('every word of the page has its Japanese', () => {
   const src = fs.readFileSync(new URL('../public/btgnss/app.js', import.meta.url), 'utf8') + fs.readFileSync(new URL('../public/btgnss/viewer-logic.js', import.meta.url), 'utf8');
   for (const m of src.matchAll(/\bT\('((?:[^'\\]|\\.)+)'/g)) assert.ok(WORDS.includes(m[1].replaceAll("\\'", "'")), m[1]);
   for (const w of WORDS) assert.ok(src.includes(w.replaceAll("'", "\\'")), `not used: ${w}`);
-  assert.equal(vt(true, 'Phone {n}', { n: 2 }), 'スマートフォン 2');
-  assert.equal(vt(false, 'no such words'), 'no such words');
+  assert.equal(vt('ja', 'Phone {n}', { n: 2 }), 'スマートフォン 2');
+  assert.equal(vt('en', 'no such words'), 'no such words');
 });
 
 test('the viewer\'s copy of the app\'s screen is the app\'s page, file by file (when the app is checked out beside this repo)', (t) => {
@@ -277,9 +277,9 @@ test('the page asks for its modules at once, has the words of its first drawing,
   }
   assert.deepEqual(new Set([...html.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map((m) => m[1])), seen);
   assert.doesNotMatch(html, /maplibre/);
-  const words = [...html.matchAll(/data-ja="([^"]+)">([^<]+)</g)];
+  const words = [...html.matchAll(/data-ja="([^"]+)" data-cn="([^"]+)" data-hant="([^"]+)">([^<]+)</g)];
   assert.equal(words.length, 2);
-  for (const [, ja, en] of words) assert.equal(vt(true, en), ja);
+  for (const [, ja, cn, hant, en] of words) assert.deepEqual(['ja', 'zh-CN', 'zh-TW', 'zh-HK'].map((l) => vt(l, en)), [ja, cn, hant, hant]);
   assert.match(html, /<iframe id="screen" class="wait" inert src="app\/\?n=1">/);
 });
 
@@ -298,4 +298,16 @@ test('live data: the phone is asked while someone looks, with the newest lines f
   assert.equal(V.takeEnvelope(dev, { k: 'live', v: { v: 1, rows: [] } }, 1000, null), 'live');
   for (const v of [undefined, null, 5, {}, { rows: 'x' }]) assert.equal(V.takeEnvelope(dev, { k: 'live', v }, 1000, null), 'ignored');
   assert.equal(dev.view, null, 'lines are not a state');
+});
+
+test('the page speaks Chinese: every word in all three, placeholders kept, the script before the region', () => {
+  const ph = (x) => (x.match(/\{\w+\}/g) || []).sort().join();
+  for (const l of ['zh-CN', 'zh-TW', 'zh-HK'])
+    for (const w of WORDS) {
+      assert.ok(/[\u4e00-\u9fff]/.test(vt(l, w)), `${l}: ${w}`);
+      assert.equal(ph(vt(l, w)), ph(w), `${l}: ${w}`);
+    }
+  const want = { 'zh-CN': 'zh-CN', zh: 'zh-CN', 'zh-SG': 'zh-CN', 'zh-Hans-HK': 'zh-CN', 'yue-Hans-CN': 'zh-CN', 'zh-TW': 'zh-TW', 'zh-Hant': 'zh-TW', 'zh-Hant-TW': 'zh-TW',
+    'zh-HK': 'zh-HK', 'zh-Hant-MO': 'zh-HK', 'zh_Hant_HK': 'zh-HK', yue: 'zh-HK', 'yue-Hant-HK': 'zh-HK', ja: 'ja', 'ja-JP': 'ja', en: 'en', de: 'en', '': 'en', zha: 'en' };
+  for (const [t, l] of Object.entries(want)) assert.equal(pageLang(t), l, t);
 });

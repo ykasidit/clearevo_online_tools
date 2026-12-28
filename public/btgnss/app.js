@@ -20,13 +20,13 @@
 import { importKey, sigDecision } from './live-logic.js';
 import { Flag, Channel, sleep, select, isAbort, every } from './sync.js';
 import { ALL, viewerState, devicesFromHref, hrefFor, addDevice, removeDevice, selectDevice, deviceOf, takeEnvelope, liveAsk, deviceStatus, deviceFresh, statusWords, panelOf, isOpening, shownView, screenId, frameStep, staysBehind, phoneName, mapPoints, boundsOf, tabModel, openB64 } from './viewer-logic.js';
-import { vt } from './viewer-text-logic.js';
+import { pageLang, vt } from './viewer-text-logic.js';
 import { mapStyle, DEFAULT_MAP } from './app/sky-logic.js';
 
 const API = '/batray/api';
 const OPEN_MS = 10000, LIB_MS = 60000, RETRY_MS = 4000, TICK_MS = 2000;
-const JA = /^ja\b/i.test((navigator.languages && navigator.languages[0]) || navigator.language || '');
-const T = (en, args) => vt(JA, en, args);
+const LANG = pageLang((navigator.languages && navigator.languages[0]) || navigator.language || '');
+const T = (en, args) => vt(LANG, en, args);
 const $ = (id) => document.getElementById(id);
 const vs = viewerState();
 const loops = new Map(); // phone id -> AbortController of its loop
@@ -354,7 +354,7 @@ function makeMap() {
 }
 
 function staticWords() {
-  document.documentElement.lang = JA ? 'ja' : 'en';
+  document.documentElement.lang = LANG;
   setText($('morebtn'), T('More'));
   setText($('addlabel'), T('Add another phone: paste its full share link'));
   setText($('add'), T('Add'));
