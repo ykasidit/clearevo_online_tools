@@ -25,7 +25,7 @@ import { mapStyle, DEFAULT_MAP } from './app/sky-logic.js';
 
 const API = '/batray/api';
 const OPEN_MS = 10000, LIB_MS = 60000, RETRY_MS = 4000, TICK_MS = 2000;
-const LANG = pageLang((navigator.languages && navigator.languages[0]) || navigator.language || '');
+const LANG = pageLang(navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || '']);
 const T = (en, args) => vt(LANG, en, args);
 const $ = (id) => document.getElementById(id);
 const vs = viewerState();

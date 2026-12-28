@@ -84,15 +84,24 @@ const ZH = {
 };
 const ZH_AT = { 'zh-CN': 0, 'zh-TW': 1, 'zh-HK': 2 };
 
-/** The page's language for the reader's first browser language: en, ja, zh-CN, zh-TW or zh-HK (the app's rule: i18n-logic.js
- *  langOfTag). @param {string} tag */
-export function pageLang(tag) {
+/** The app's rule for one browser language (i18n-logic.js langOfTag), or null. @param {string} tag */
+function langOfTag(tag) {
   const p = String(tag).toLowerCase().split(/[-_]/);
-  if (p[0] === 'ja') return 'ja';
-  if (p[0] !== 'zh' && p[0] !== 'yue' && p[0] !== 'cmn') return 'en';
-  if (p.includes('hans') || p.includes('cn')) return 'zh-CN';
+  if (p[0] === 'ja' || p[0] === 'en') return p[0];
+  if (p[0] !== 'zh' && p[0] !== 'yue' && p[0] !== 'cmn') return null;
+  if (p.includes('hans') || p.includes('cn') && !p.includes('hant')) return 'zh-CN';
   if (p.includes('hk') || p.includes('mo') || p[0] === 'yue') return 'zh-HK';
   return p.includes('tw') || p.includes('hant') ? 'zh-TW' : 'zh-CN';
+}
+
+/** The page's language: the first of the reader's browser languages it has, as the app's screen inside it: en, ja,
+ *  zh-CN, zh-TW or zh-HK. @param {string|readonly string[]} tags */
+export function pageLang(tags) {
+  for (const t of typeof tags === 'string' ? [tags] : tags) {
+    const l = langOfTag(t);
+    if (l !== null) return l;
+  }
+  return 'en';
 }
 
 /** @param {string} lang @param {string} en @param {Record<string, string|number>} [args] */

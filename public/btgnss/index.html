@@ -114,8 +114,12 @@ iframe.at-once { transition: none; }
 <script>
 // the words of the first drawing, before the modules are here (app.js: the same choice)
 (function () {
-  var t = ((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase();
-  var k = /^ja\b/.test(t) ? 'data-ja' : !/^(zh|yue|cmn)\b/.test(t) ? '' : /hans|cn/.test(t) || !/hant|tw|hk|mo|yue/.test(t) ? 'data-cn' : 'data-hant';
+  var l = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+  var t = '', k;
+  for (var i = 0; i < l.length && !t; i++)
+    if (/^(en|ja|zh|yue|cmn)([-_]|$)/i.test(l[i]))
+      t = l[i].toLowerCase();
+  k = /^ja/.test(t) ? 'data-ja' : !/^(zh|yue|cmn)/.test(t) ? '' : /hans/.test(t) || !/hant|tw|hk|mo|yue/.test(t) || /cn/.test(t) && !/hant/.test(t) ? 'data-cn' : 'data-hant';
   if (k)
     document.querySelectorAll('[' + k + ']').forEach(function (e) { e.textContent = e.getAttribute(k); });
 })();
