@@ -67,10 +67,7 @@ fn corrupt(e: &Err) -> bool {
     ) || rules::is_corrupt(&e.to_string())
 }
 fn full(e: &Err) -> bool {
-    matches!(
-        sqlite_code(e),
-        Some(rusqlite::ErrorCode::DiskFull | rusqlite::ErrorCode::SystemIoFailure)
-    )
+    matches!(sqlite_code(e), Some(rusqlite::ErrorCode::DiskFull))
 }
 
 /// The day files. One connection stays open: the day written to.
@@ -80,6 +77,8 @@ struct Days {
     demo: Option<Connection>,
     /// facts of closed days, until something writes them
     facts: HashMap<String, Value>,
+    /// damaged past days that were deleted, until the next flush tells
+    lost: Vec<String>,
 }
 
 impl Days {
@@ -169,6 +168,26 @@ impl Days {
         }
         Ok(i)
     }
+    /// A damaged past day goes, as the page does when it meets one: it would hold up every day behind it.
+    fn drop_damaged(&mut self, e: Err, day: &str) -> R<()> {
+        if !corrupt(&e) {
+            return Err(e);
+        }
+        self.drop_day(day)?;
+        self.lost.push(day.into());
+        Ok(())
+    }
+    /// What can be sent to a viewer: every day that can be read.
+    fn list_good(&mut self) -> R<Vec<Value>> {
+        let mut out = Vec::new();
+        for day in self.on_disk() {
+            match self.info(&day) {
+                Ok(i) => out.push(i),
+                Err(e) => self.drop_damaged(e, &day)?,
+            }
+        }
+        Ok(out)
+    }
     /// Every stored day; one that cannot be read is told, not hidden.
     fn list(&mut self) -> R<Vec<Value>> {
         let days = self.on_disk();
@@ -196,6 +215,8 @@ struct Queue {
     rows: Vec<(String, Value)>,
     last: HashMap<String, f64>,
     dropped: u64,
+    /// a day was deleted for room and that did not help: no more until something can be written
+    no_help: bool,
 }
 
 /// Viewers' requests: the newest of each, what is to be sent, the messages of the piece being sent.
@@ -229,6 +250,7 @@ impl Store {
                 open: None,
                 demo: None,
                 facts: HashMap::new(),
+                lost: Vec::new(),
             }),
             q: Mutex::default(),
             asks: Mutex::default(),
@@ -294,11 +316,11 @@ impl Store {
         let mut row = rules::row(name, d, t);
         row["id"] = q.next.into();
         q.next += 1;
-        self.reserve(&mut q)?; // before the id leaves
-        q.rows.push((day, row.clone()));
+        q.rows.push((day, row.clone())); // it waits, whatever comes of the mark
         let over = q.rows.len().saturating_sub(PENDING_MAX);
         q.rows.drain(..over);
         q.dropped += over as u64;
+        self.reserve(&mut q)?; // before the id leaves: without the mark it goes to nobody
         Ok(row)
     }
 
@@ -313,7 +335,8 @@ impl Store {
         for (day, r) in q.rows.drain(..) {
             by.entry(day).or_default().push(r);
         }
-        let (mut stored, mut renewed, mut freed, mut fail) = (0, Vec::new(), Vec::new(), None);
+        let (mut stored, mut renewed, mut freed, mut fail) =
+            (0, std::mem::take(&mut d.lost), Vec::new(), None);
         for (day, rows) in by {
             let mut left = 2;
             loop {
@@ -322,6 +345,7 @@ impl Store {
                     Ok(r) => {
                         stored += r.map_or(0, |r| at(&r, "inserted").as_i64().unwrap_or(0));
                         d.facts.remove(&day);
+                        q.no_help = false;
                         break;
                     }
                     Err(e) if left > 0 && corrupt(&e) => {
@@ -329,10 +353,12 @@ impl Store {
                         renewed.push(day.clone());
                     }
                     Err(e) if left > 0 && full(&e) => {
-                        let list =
-                            Value::Array(d.on_disk().iter().map(|x| json!({ "day": x })).collect());
+                        let mut old = d.on_disk();
+                        old.truncate(old.len().saturating_sub(KEEP_DAYS)); // as tidy: never the newest two weeks
+                        let list = Value::Array(old.iter().map(|x| json!({ "day": x })).collect());
                         let old = rules::quota(&list, &day);
-                        if s(&old, "action") == "delete" {
+                        if !q.no_help && s(&old, "action") == "delete" {
+                            q.no_help = true;
                             d.drop_day(s(&old, "day"))?;
                             freed.push(s(&old, "day").to_string());
                         } else {
@@ -372,7 +398,8 @@ impl Store {
                 .and_then(|x| x.to_str())
                 .unwrap_or("")
                 .to_string();
-            if d.path(&day).is_file() {
+            let copied = d.on(&day, false, |c| Ok(db::meta(c, "csv")?)); // the mark comes after the last row
+            if copied.is_ok_and(|m| m.flatten().is_some()) {
                 free += f.metadata()?.len() as f64;
                 fs::remove_file(&f)?;
                 gone.push(format!("{day}.csv"));
@@ -484,8 +511,8 @@ impl Store {
                 a.asked.retain(|_, t| now - *t < 3_600_000.0);
             }
             a.asked.insert(from.clone(), now);
-            self.flush()?;
-            let mine = Value::Array(lock(&self.days).list()?);
+            let _ = self.flush(); // what cannot be written now waits; the days that are there can go
+            let mine = Value::Array(lock(&self.days).list_good()?);
             let mut plan = rules::transfer_plan(&mine, &have, rules::XFER_MAX_ROWS);
             for x in plan.as_array_mut().into_iter().flatten() {
                 x["to"] = from.as_str().into();
@@ -497,12 +524,18 @@ impl Store {
                 s(&x, "day").to_string(),
                 at(&x, "after").as_i64().unwrap_or(0),
             );
-            let rows = lock(&self.days)
-                .on(&day, false, |c| {
+            let rows = {
+                let mut d = lock(&self.days);
+                match d.on(&day, false, |c| {
                     Ok(db::rows_after(c, after, rules::XFER_ROWS)?)
-                })
-                .map_err(|e| in_day(e, &day))?
-                .unwrap_or_default();
+                }) {
+                    Ok(r) => r.unwrap_or_default(),
+                    Err(e) => {
+                        d.drop_damaged(e, &day)?;
+                        Vec::new()
+                    }
+                }
+            };
             if (rows.len() as i64) < rules::XFER_ROWS {
                 if let Some(q) = a.queue.as_array_mut() {
                     q.remove(0);
@@ -648,7 +681,7 @@ impl Store {
                 .on(DEMO, true, |c| Ok(db::insert(c, list(at(a, "rows")))?))?
                 .unwrap_or(Value::Null),
             "days" => {
-                self.flush()?;
+                let _ = self.flush(); // what cannot be written now waits
                 json!({"days": lock(&self.days).list()?})
             }
             "info" => lock(&self.days).info(day).map_err(|e| in_day(e, day))?,
@@ -659,7 +692,7 @@ impl Store {
                 json!({"rows": lock(&self.days).on(day, false, |c| Ok(db::last_rows(c, s(a, "p"), n("n", 1.0) as i64)?))?.unwrap_or_default()})
             }
             "query" => {
-                self.flush()?;
+                let _ = self.flush(); // what cannot be written now waits
                 let (mut parts, mut up, mut down, mut span) =
                     (Vec::new(), 0.0, 0.0, Span::default());
                 let l = days(&lock(&self.days));
@@ -700,7 +733,7 @@ impl Store {
                 json!({"first": sp.first, "last": sp.last, "n": sp.n})
             }
             "cutDays" => {
-                self.flush()?;
+                let _ = self.flush(); // what cannot be written now waits
                 let k: Vec<f64> = list(at(a, "k")).iter().filter_map(Value::as_f64).collect();
                 let mut out = Vec::new();
                 for day in list(at(a, "days")).iter().filter_map(Value::as_str) {
@@ -717,11 +750,11 @@ impl Store {
                 json!({ "days": out })
             }
             "remove" => {
-                self.flush()?;
+                let _ = self.flush(); // what cannot be written now waits
                 json!({"removed": lock(&self.days).drop_day(day)?})
             }
             "clear" => {
-                self.flush()?;
+                let _ = self.flush(); // what cannot be written now waits
                 let mut d = lock(&self.days);
                 let l = d.on_disk();
                 for day in &l {
