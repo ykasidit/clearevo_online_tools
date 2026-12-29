@@ -97,6 +97,8 @@ async function open(viewport, over = {}) {
 }
 const txt = (p, sel) => p.locator(sel).innerText();
 const did = (p, name) => p.evaluate((n) => window.calls.filter((c) => c[0] === n).map((c) => c[1]), name);
+/** A row of the menu, as a person taps it. */
+async function menu(p, row) { await p.click('#menuBtn'); await p.waitForTimeout(350); await p.locator(row).click(); await p.waitForTimeout(350); }
 const PHONE = { width: 390, height: 800 };
 
 
@@ -123,7 +125,7 @@ try {
   // the phone, under a name no battery has (and watcher.sync ends the Bluetooth link and makes a new one for it).
   // Renaming is the app's own feature: a JK BMS calls itself JK_B2A8S20P, a person calls it "Hut".
   p = await open(PHONE);
-  await p.locator('[data-tab-btn=history]').tap(); await p.waitForTimeout(2500);
+  await menu(p, '[data-go^=trendCard]'); await p.waitForTimeout(2500);
   const before = await txt(p, '#trendEnergy');
   check(await p.locator('#trendCard').isVisible() && /charged \d+(\.\d+)? kWh/.test(before), 'premise: five hours of readings are drawn', before);
   await p.evaluate(() => window.batrayBack()); await p.waitForTimeout(300);
@@ -132,7 +134,7 @@ try {
   for (let i = 20; i >= 0; i--) await store({ op: 'reading', name: 'Sea hut', d: real, t: Date.now() - i * 3000 });   // the service goes on, under the battery's first name
   await store({ op: 'flush' });
   await p.evaluate(() => sessionStorage.setItem('pretend', JSON.stringify(window.st))); await p.reload(); await p.waitForTimeout(1500);   // the app opened again
-  await p.locator('[data-tab-btn=history]').tap(); await p.waitForTimeout(3000);
+  await menu(p, '[data-go^=trendCard]'); await p.waitForTimeout(3000);
   const after = await p.locator('#trendCard').isVisible() ? await txt(p, '#trendEnergy') : `(no chart) ${(await txt(p, '#trendWait').catch(() => '')).trim()}`;
   check(/charged \d+(\.\d+)? kWh/.test(after), 'R5-5: a renamed battery still shows the readings from before its new name', { before, after });
   check(p.errors.length === 0, 'no error', p.errors);

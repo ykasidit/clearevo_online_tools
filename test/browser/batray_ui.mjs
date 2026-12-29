@@ -47,7 +47,7 @@ await send('Page.navigate', { url: `${BASE}/batray/?test&demo` }); await sleep(3
 const audit = await evalJs(`(() => {
   const small = [];
   for (const el of document.querySelectorAll('button, .linkbtn, .pchip, summary, .optbtn')) {
-    if (el.closest('.title-bar-controls')) continue;                       // A- / A+ / About: 40 px in the fixed title bar (UI_GUIDELINES.md exception)
+    if (el.id === 'fMinus' || el.id === 'fPlus') continue;                    // two 48 x 40 px buttons in a 48 px row
     const r = el.getBoundingClientRect(); if (!r.width || !r.height) continue;   // hidden
     if (r.height < 48) small.push(\`\${el.id || el.className || el.tagName}:\${Math.round(r.height)}\`);
   }
@@ -55,17 +55,19 @@ const audit = await evalJs(`(() => {
 })()`);
 check('every visible control on the reader is at least 48 px tall, and there is no <select>', audit.small.length === 0 && audit.selects === 0 && audit.sheetHidden, audit);
 
-const rt = await evalJs(`({ bar: !document.getElementById('tabs').hidden, tabbed: document.body.classList.contains('tabbed'), btns: [...document.querySelectorAll('[data-tab-btn]')].map((b) => b.dataset.tabBtn), cellsShown: getComputedStyle(document.getElementById('cellsCard')).display !== 'none', notesShown: getComputedStyle(document.getElementById('notesCard')).display !== 'none', waitHiddenOnNow: getComputedStyle(document.getElementById('trendWait')).display === 'none' })`);
-check('the reader has the same two tabs as the viewer: Now shows the picture, cells and notes; History is its own tab', rt.bar && rt.tabbed && rt.btns.join(',') === 'now,history' && rt.cellsShown && rt.notesShown && rt.waitHiddenOnNow, rt);
+const rt = await evalJs(`(() => { const top = (id) => { const e = document.getElementById(id); return e.offsetParent ? e.getBoundingClientRect().top : null; }; return { tabs: !!document.querySelector('.tabbar'), y: ['flowCard', 'cellsCard', 'trendWait', 'moreCard', 'notesCard', 'alertsCard', 'debug'].map(top), foot: document.getElementById('main').contains(document.querySelector('.status-bar')) }; })()`);
+check('one page that scrolls: the picture, the cells, the history, the values, the notes, the alerts, the footer, in that order, and no tabs (owner, 2026-12-30)', !rt.tabs && rt.foot && rt.y.every((y, i) => y !== null && (!i || y > rt.y[i - 1])), rt);
+const dm = await evalJs(`(() => { const r = (id) => document.getElementById(id).getBoundingClientRect(); return [r('packBar').bottom, r('demoBadge').top]; })()`);
+check('the DEMO strip stands under the battery buttons, not over them', dm[1] >= dm[0] - 0.5, dm);
 const fn = await evalJs(`(() => { const e = document.getElementById('frontNote'); return { shown: !e.hidden && getComputedStyle(e).display !== 'none', txt: e.textContent }; })()`);
 check('a connected reader says plainly: keep this tab in front with the screen on, BatRay only reads, Disconnect or close the tab before using the JK app (owner, 2026-11-30)', fn.shown && /Keep this tab in front and the screen on\./.test(fn.txt) && /can stop the readings/.test(fn.txt) && /quiet tone in Notes is for/.test(fn.txt) && /only reads/.test(fn.txt) && /Disconnect or close this tab/.test(fn.txt), fn);
 const nf = await evalJs(`(() => { const e = document.getElementById('frontNotif'); return { perm: Notification.permission, shown: !e.hidden && getComputedStyle(e).display !== 'none', txt: e.textContent }; })()`);
 check('notifications not allowed: the reader is told no background notice can come and where to allow it (Fable r105 F4)', nf.perm !== 'granted' && nf.shown && /cannot tell you when it is in the background/.test(nf.txt) && /Chrome notifications/.test(nf.txt), nf);
-await evalJs(`document.querySelector('[data-tab-btn=history]').click(); 1`); await sleep(200);
+await evalJs(`document.querySelector('[data-go^=trendCard]').click(); 1`); await sleep(200);
 const tw = await evalJs(`({ shown: getComputedStyle(document.getElementById('trendWait')).display !== 'none', txt: document.getElementById('trendWaitTxt').textContent, w: document.getElementById('trendWaitBar').style.width })`);
 check('the trend placeholder counts the seconds collected with a bar', tw.shown && /\d+ s of 30 s/.test(tw.txt) && parseInt(tw.w, 10) > 0, tw);
-await evalJs(`history.back(); 1`); await sleep(300);
-check('Back on the reader\'s History tab returns to Now', await evalJs(`document.body.dataset.tab`) === 'now', 'still on history');
+const bk = await evalJs(`(async () => { const w = (ms) => new Promise((r) => { setTimeout(r, ms); }); document.getElementById('menuBtn').click(); await w(300); const open = document.getElementById('menu').classList.contains('open'), st = history.state; history.back(); await w(300); return { open, st, now: document.getElementById('menu').classList.contains('open') }; })()`);
+check('the menu opens, and Back closes it', bk.open && bk.st && bk.st.menu && !bk.now, bk);
 await evalJs(`document.getElementById('gBatt').dispatchEvent(new Event('click', { bubbles: true })); 1`); await sleep(250);
 let sh = await evalJs(`({ shown: !document.getElementById('sheet').hidden, title: document.getElementById('sheetTitle').textContent, lead: document.getElementById('sheetLead').textContent, rows: document.querySelectorAll('#sheetRows .k').length, state: history.state, ui: window.__batrayTest.uiState() })`);
 check('tapping the battery opens a sheet: plain sentence with the time to go, technical rows below, a history entry', sh.shown && sh.title === 'Battery' && /% full\./.test(sh.lead) && sh.rows >= 3 && sh.state && sh.state.sheet === 'soc' && sh.ui.sheet && sh.ui.sheet.kind === 'soc', sh);
@@ -89,7 +91,7 @@ await evalJs(`document.getElementById('langBtn').click(); 1`); await sleep(250);
 sh = await evalJs(`({ opts: [...document.querySelectorAll('#sheetOpts [data-opt]')].map((b) => [b.dataset.opt, b.classList.contains('on')]) })`);
 check('the language sheet lists EN and ไทย and marks the current one', sh.opts.length === 2 && sh.opts[0][0] === 'en' && sh.opts[0][1] === true, sh);
 await evalJs(`document.querySelector('#sheetOpts [data-opt="th"]').click(); 1`); await sleep(400);
-sh = await evalJs(`({ lang: document.documentElement.lang, lbl: document.getElementById('langLbl').textContent, tab: document.querySelector('[data-tab-btn=now] span').textContent, saved: localStorage.getItem('batray_lang'), sheetHidden: document.getElementById('sheet').hidden })`);
+sh = await evalJs(`({ lang: document.documentElement.lang, lbl: document.getElementById('langLbl').textContent, tab: document.querySelector('[data-go=flowCard] span').textContent, saved: localStorage.getItem('batray_lang'), sheetHidden: document.getElementById('sheet').hidden })`);
 check('picking ไทย switches the page and is remembered', sh.lang === 'th' && sh.lbl === 'TH' && sh.tab === 'ตอนนี้' && sh.saved === 'th' && sh.sheetHidden, sh);
 await evalJs(`document.getElementById('langBtn').click(); 1`); await sleep(200); await evalJs(`document.querySelector('#sheetOpts [data-opt="en"]').click(); 1`); await sleep(300);
 await evalJs(`document.getElementById('keepAwake').click(); 1`); await sleep(200);
@@ -122,29 +124,22 @@ sh = await evalJs(`({ cls: document.body.classList.contains('lowpower'), saved: 
 check('low power stops the flow animation and is remembered', sh.cls && sh.saved === '1' && sh.anim === 'none' && sh.ui === true, sh);
 await evalJs(`document.getElementById('lowPower').click(); 1`); await sleep(100);
 
-// ---- Viewer at phone width: bottom tabs and Back ----
+// ---- Viewer at phone width ----
 await evalJs(`localStorage.removeItem('batray_lang'); 1`);
 await send('Page.navigate', { url: `${BASE}/batray/?view=AbCdEfGhIjKlMnOpQrStUv&test#k=AbCdEfGhIjKlMnOpQrStUv` }); await sleep(2500);
 const kv = await evalJs(`({ row: document.getElementById('keepAwakeRow').hidden, mode: window.__batrayTest.wakeState().mode })`);
 check('a viewer has no keep-awake video control (it never plays the video)', kv.row === true, kv);
-let vw = await evalJs(`({ tabs: !document.getElementById('tabs').hidden, tab: document.body.dataset.tab, role: window.__batrayTest.uiState().role, view: document.body.classList.contains('view'), small: [...document.querySelectorAll('[data-tab-btn]')].filter((b) => b.getBoundingClientRect().height < 48).length })`);
+const vw = await evalJs(`({ tabs: !!document.querySelector('.tabbar'), role: window.__batrayTest.uiState().role, view: document.body.classList.contains('view') })`);
 check('a viewer does not get the reader\'s keep-in-front note', await evalJs(`document.getElementById('frontNote').hidden`), 'shown on a viewer');
 check('a viewer does not get the notifications line either', await evalJs(`document.getElementById('frontNotif').hidden`), 'shown on a viewer');
 check('a viewer has no quiet tone: the Notes row is hidden and nothing plays', await evalJs(`document.getElementById('toneRow').hidden && !document.getElementById('toneAudio')`), 'tone on a viewer');
-check('the viewer shows the bottom tab bar on Now, with 48 px tabs', vw.tabs && vw.tab === 'now' && vw.role === 'viewer' && vw.view && vw.small === 0, vw);
-const top = await evalJs(`({ btNote: getComputedStyle(document.getElementById('btNote')).display, rows: document.querySelector('.toolbar').getBoundingClientRect().height, packBar: document.getElementById('packBar').hidden, tbrowScrolls: getComputedStyle(document.querySelector('.tbrow')).overflowX })`);
-check('the viewer top is compact: no Bluetooth note, one scrolling icon row, no pack bar for a lone pack', top.btNote === 'none' && top.rows < 90 && top.packBar && top.tbrowScrolls === 'auto', top);
+check('the viewer has the same page: the viewer role, no tabs', !vw.tabs && vw.role === 'viewer' && vw.view, vw);
+const top = await evalJs(`({ btNote: getComputedStyle(document.getElementById('btNote')).display, bar: document.querySelector('.appbar').getBoundingClientRect().height, packBar: document.getElementById('packBar').hidden, gone: ['disconnect', 'share', 'menuSetup'].every((id) => document.getElementById(id).hidden) && !document.getElementById('autoRe').offsetParent })`);
+check('the viewer top is compact: no Bluetooth note, one bar without the reader\'s buttons, no pack bar for a lone pack', top.btNote === 'none' && top.bar >= 56 && top.bar < 74 && top.packBar && top.gone, top);
 await evalJs(`document.getElementById('viewTxt').click(); 1`); await sleep(250);
 const lv = await evalJs(`({ title: document.getElementById('sheetTitle').textContent, lead: document.getElementById('sheetLead').textContent, chip: document.getElementById('viewTxt').textContent })`);
 check('tapping the live chip opens a sheet with its full text', lv.title === 'Live link' && lv.lead === lv.chip && lv.lead.length > 5, lv);
 await evalJs(`window.__batrayTest.closeSheet(null, 'test'); 1`); await sleep(300);
-await evalJs(`document.querySelector('[data-tab-btn=history]').click(); 1`); await sleep(200);
-vw = await evalJs(`({ tab: document.body.dataset.tab, state: history.state, on: document.querySelector('[data-tab-btn].on').dataset.tabBtn, btns: [...document.querySelectorAll('[data-tab-btn]')].map((b) => b.dataset.tabBtn), flowHidden: getComputedStyle(document.getElementById('flowCard')).display === 'none', notesHidden: getComputedStyle(document.getElementById('notesCard')).display === 'none' })`);
-check('two tabs; History hides the picture and the detail cards, one history entry', vw.tab === 'history' && vw.state && vw.state.tab === 'history' && vw.on === 'history' && vw.btns.join(',') === 'now,history' && vw.flowHidden && vw.notesHidden, vw);
-await evalJs(`history.back(); 1`); await sleep(400);
-vw = await evalJs(`({ tab: document.body.dataset.tab, on: document.querySelector('[data-tab-btn].on').dataset.tabBtn, notesShown: getComputedStyle(document.getElementById('notesCard')).display !== 'none', alertsShown: getComputedStyle(document.getElementById('alertsCard')).display !== 'none' })`);
-check('Back returns to Now once; Now carries what More held (notes, alerts)', vw.tab === 'now' && vw.on === 'now' && vw.notesShown && vw.alertsShown, vw);
-await evalJs(`document.querySelector('[data-tab-btn=history]').click(); 1`); await sleep(200);
 const hw = await evalJs(`({ waitShown: getComputedStyle(document.getElementById('trendWait')).display !== 'none', txt: document.getElementById('trendWaitTxt').textContent, cardHidden: document.getElementById('trendCard').hidden })`);
 check('History never shows blank: without readings it says the trend starts once they arrive', hw.waitShown && /once readings arrive/.test(hw.txt) && hw.cardHidden, hw);
 
@@ -173,11 +168,11 @@ const wide = await evalJs(`(async () => {
   await new Promise((r) => { setTimeout(r, 6500); });                   // the stored span is re-read at most every 5 s
   await T.storeReceived({ day, after: 0, b64: btoa(bs) });               // a second delivery draws with that span known
   await new Promise((r) => { setTimeout(r, 2500); });
-  return { tab: document.body.dataset.tab, drawn: window.__batrayTest.histState().series };
+  return { drawn: window.__batrayTest.histState().series };
 })()`);
-await evalJs(`document.querySelector('[data-tab-btn=history]').click(); 1`); await sleep(800);
+await evalJs(`document.querySelector('[data-go^=trendCard]').click(); 1`); await sleep(800);
 const cw = await evalJs(`({ canvas: (document.querySelector('#trend canvas') || {}).clientWidth || 0, box: document.getElementById('trend').clientWidth, shown: !document.getElementById('trendCard').hidden })`);
-check('a desktop viewer: the chart drawn while on Now fills its card once History opens', wide.tab === 'now' && wide.drawn > 0 && cw.shown && cw.box > 900 && Math.abs(cw.canvas - cw.box) <= 2, { wide, cw });
+check('a desktop viewer: the chart fills its card beside the menu', wide.drawn > 0 && cw.shown && cw.box > 700 && Math.abs(cw.canvas - cw.box) <= 2, { wide, cw });
 
 const thrown = events.filter((e) => e.method === 'Runtime.exceptionThrown').map((e) => e.params.exceptionDetails.exception?.description || e.params.exceptionDetails.text);
 check('no page exceptions', thrown.length === 0, thrown);

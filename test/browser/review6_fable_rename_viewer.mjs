@@ -47,7 +47,7 @@ export async function run(h) {
   const t0 = Date.now();
   for (let i = 100; i >= 0; i--) await read(t0 - i * 3000);                  // five minutes the viewer was there for
   await v.waitForTimeout(1500); await Tst(v, 'flushHistory');
-  await v.evaluate(() => { document.querySelector('[data-tab-btn=history]').click(); }); await v.waitForTimeout(2500);
+  await v.evaluate(() => { document.querySelector('[data-go^=trendCard],[data-tab-btn=history]').click(); }); await v.waitForTimeout(2500);
   const before = await drawn(v);
   check(before.label === 'JK_B2A8S20P' && before.rows === 101 && await v.evaluate(() => !document.getElementById('trendCard').hidden), 'premise: the viewer holds five minutes of the battery and draws them', before);
 
@@ -59,7 +59,7 @@ export async function run(h) {
   check(after.label === 'Hut', 'premise: the viewer shows the battery under its new name', after);
   check(after.rows === 103, 'R6-2: a viewer that held a copy still has the battery\'s earlier readings to draw after it was renamed', { before, after });
   await v.reload(); await v.waitForTimeout(3500);
-  await v.evaluate(() => { document.querySelector('[data-tab-btn=history]').click(); }); await v.waitForTimeout(2500);
+  await v.evaluate(() => { document.querySelector('[data-go^=trendCard],[data-tab-btn=history]').click(); }); await v.waitForTimeout(2500);
   check(await v.evaluate(() => !document.getElementById('trendCard').hidden), 'R6-2: ... and its History chart is still there when the page is opened again', await v.evaluate(() => document.getElementById('trendWaitTxt').textContent));
   check(v.errors.length === 0, 'no error', v.errors);
 }

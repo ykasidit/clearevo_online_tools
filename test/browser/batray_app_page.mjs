@@ -100,6 +100,8 @@ async function open(viewport, over = {}) {
 const shot = async (p, name) => { if (shots) await p.screenshot({ path: path.join(shots, `${name}.png`) }); };
 const txt = (p, sel) => p.locator(sel).innerText();
 const did = (p, name) => p.evaluate((n) => window.calls.filter((c) => c[0] === n).map((c) => c[1]), name);
+/** A row of the menu, as a person taps it. */
+async function menu(p, row) { await p.click('#menuBtn'); await p.waitForTimeout(350); await p.locator(row).click(); await p.waitForTimeout(350); }
 const PHONE = { width: 390, height: 800 };
 
 try {
@@ -120,7 +122,7 @@ try {
 
   // ---- 2. two batteries, one of them lost
   p = await open(PHONE);
-  check(/BatRay by ClearEvo.com v1.0.0/.test(await txt(p, '#titleText').catch(() => p.locator('#titleText').textContent())), 'the app\'s version in the title', await p.locator('#titleText').textContent());
+  check(/BatRay by ClearEvo.com v1.0.0/.test(await p.locator('#titleText').textContent()), 'the app\'s version in the title', await p.locator('#titleText').textContent());
   check(await txt(p, '.pchip.on .pn') === 'Sea hut' && (await p.locator('#fSoc').textContent()).startsWith(String(real.soc)), 'opens on the battery that is read', await txt(p, '#packBar'));
   check(await p.locator('#cells > *').count() >= real.cells.length && /4/.test(await txt(p, '#secondary')), 'cells and details are the page\'s own', await txt(p, '#secondary'));
   check(await p.locator('#settingsCard').isVisible() && await p.locator('#device').isVisible(), 'device facts and BMS settings are shown', null);
@@ -142,7 +144,7 @@ try {
 
   // ---- 3. history from the app's store
   await p.locator('.pchip', { hasText: 'Sea hut' }).tap();
-  await p.locator('[data-tab-btn=history]').tap(); await p.waitForTimeout(2000);
+  await menu(p, '[data-go^=trendCard]'); await p.waitForTimeout(2000);
   check(await p.locator('#trendCard').isVisible() && await p.locator('#trend canvas').count() > 0 && /kWh|Wh/.test(await txt(p, '#trendEnergy')), 'the chart draws the app\'s stored readings', await txt(p, '#main'));
   check(await p.locator('#histOff').isHidden() && /days?|MB|KB/.test(await txt(p, '#stHistSize')), 'the storage box counts them', await txt(p, '#storage'));
   await shot(p, '5-history');
@@ -199,13 +201,13 @@ try {
   check(await p.locator('.pchip[data-pack]').count() === 1, 'and removed', await txt(p, '#packBar'));
 
   // ---- 6. the log, Thai, DEMO
-  await p.click('#debugBtn'); await p.waitForTimeout(200);
+  await menu(p, '#debugBtn'); await p.waitForTimeout(200);
   check(/Every 15 minutes/.test(await txt(p, '#sheetLead')), 'sending the log is asked first', await txt(p, '#sheet'));
   await p.locator('[data-act=ok]').click(); await p.waitForTimeout(600);
   check((await did(p, 'debug')).at(-1).on === true && await p.locator('#debugBtn').getAttribute('aria-pressed') === 'true', 'and then on', await did(p, 'debug'));
-  await p.click('#upload'); await p.waitForTimeout(200); await p.locator('[data-act=ok]').click(); await p.waitForTimeout(1700);
+  await menu(p, '#upload'); await p.waitForTimeout(200); await p.locator('[data-act=ok]').click(); await p.waitForTimeout(1700);
   check(/abc123/.test(await txt(p, '#toast')), 'an upload tells its id', await txt(p, '#toast'));
-  await p.click('#langBtn'); await p.locator('[data-opt=th]').click(); await p.waitForTimeout(700);
+  await menu(p, '#langBtn'); await p.locator('[data-opt=th]').click(); await p.waitForTimeout(700);
   check((await did(p, 'lang')).at(-1).v === 'th' && /มือถือเครื่องนี้/.test(await txt(p, '#appCard')), 'Thai everywhere, also in the app\'s notifications', await txt(p, '#appCard'));
   await p.locator('#appCard').scrollIntoViewIfNeeded(); await shot(p, '10-thai');
   check(p.outside.filter((u) => process.env.PAGE || !/googletagmanager/.test(u)).length === 0, 'nothing is asked from outside', p.outside);
@@ -257,6 +259,38 @@ try {
   check(/Google Play services/.test(await txt(p, '#sheetLead')) && await p.locator('#sheetItems .item').count() === 0, 'a phone without the cast library says so', await txt(p, '#sheet'));
   await p.locator('[data-act=cancel]').click(); await p.waitForTimeout(400);
   check(p.errors.length === 0, 'no error while casting', p.errors);
+  await p.context().close();
+
+  // ---- 9. the bar and the menu (owner, 2026-12-30): one Android bar, everything under it one page that scrolls
+  for (const [w, h] of [[320, 640], [360, 740]]) {
+    p = await open({ width: w, height: h });
+    const lay = await p.evaluate(() => {
+      const r = (id) => document.getElementById(id).getBoundingClientRect(), bar = document.querySelector('.appbar'), kids = [...bar.children].filter((e) => !e.hidden).map((e) => e.getBoundingClientRect()), m = document.getElementById('main');
+      return { bar: bar.getBoundingClientRect().height, over: kids.some((k, i) => i && k.left < kids[i - 1].right - 1), wide: document.documentElement.scrollWidth, main: r('main').bottom, inside: ['packBar', 'flowCard', 'trendCard', 'alertsCard', 'debug'].every((id) => m.contains(document.getElementById(id))), foot: m.contains(document.querySelector('.status-bar')), more: m.scrollHeight > m.clientHeight * 2 };
+    });
+    check(lay.bar >= 56 && lay.bar <= 72 && !lay.over && lay.wide <= w && Math.abs(lay.main - h) <= 1 && lay.inside && lay.foot && lay.more, `${w} px: one bar, and all the rest scrolls under it`, lay);
+    await p.click('#menuBtn'); await p.waitForTimeout(400);
+    if (w === 360) await shot(p, '13-menu');
+    const rows = await p.evaluate(() => { const M = document.getElementById('menu').getBoundingClientRect(); return { left: M.left, small: [...document.querySelectorAll('#menu .mi:not([hidden])')].filter((e) => e.getBoundingClientRect().height < 48 || !e.textContent.trim()).map((e) => e.id || e.dataset.go), go: [...document.querySelectorAll('[data-go]:not([hidden])')].map((e) => e.dataset.go), wide: [...document.querySelectorAll('#menu .mi:not([hidden])')].some((e) => e.scrollWidth > e.clientWidth + 1) }; });
+    check(rows.left === 0 && rows.small.length === 0 && !rows.wide && ['flowCard', 'cellsCard', 'alertsCard', 'appCard', 'debug'].every((g) => rows.go.includes(g)), `${w} px: the menu's rows are whole and big enough for a finger`, rows);
+    check(await p.evaluate(() => window.batrayBack()) === true, 'Android\'s Back is taken by the open menu', null); await p.waitForTimeout(400);
+    check(!(await p.locator('#menu').isVisible()) && await p.evaluate(() => window.batrayBack()) === false, '... closes it, and leaves the app at the next one', null);
+    await p.click('#menuBtn'); await p.waitForTimeout(400); await p.mouse.click(w - 8, h / 2); await p.waitForTimeout(400);
+    check(!(await p.locator('#menu').isVisible()), 'a tap beside the menu closes it', null);
+    await menu(p, '[data-go=alertsCard]'); await p.waitForTimeout(900);
+    const at = await p.evaluate(() => { const e = document.getElementById('alertsCard'), b = e.getBoundingClientRect(), m = document.getElementById('main'); return { open: e.open, top: b.top, end: m.scrollTop + m.clientHeight >= m.scrollHeight - 2, h: m.clientHeight }; });
+    check(at.open && at.top < 120, 'a row of the menu goes to its part of the page and opens it', at);
+    await menu(p, '#langBtn'); check(await p.locator('#sheet').isVisible(), 'a row that asks something opens its sheet', null);
+    await p.evaluate(() => window.batrayBack()); await p.waitForTimeout(400);
+    check(!(await p.locator('#sheet').isVisible()) && !(await p.locator('#menu').isVisible()) && await p.evaluate(() => window.batrayBack()) === false, '... which Back closes, with nothing left behind it', await p.evaluate(() => history.state));
+    check(p.errors.length === 0, 'no error', p.errors);
+    await p.context().close();
+  }
+  p = await open({ width: 1280, height: 800 });
+  const side = await p.evaluate(() => ({ menu: document.getElementById('menu').getBoundingClientRect().width, page: document.getElementById('page').getBoundingClientRect().left, btn: getComputedStyle(document.getElementById('menuBtn')).display }));
+  check(side.menu === 280 && side.page === 280 && side.btn === 'none' && await p.locator('#menu').isVisible(), 'on a wide screen the menu stands beside the page', side);
+  await p.click('[data-go=debug]'); await p.waitForTimeout(900); check(await p.locator('#log').isVisible(), '... and works there', null);
+  await shot(p, '14-wide');
 } finally { await browser.close(); srv.close(); cli.stdin.end(); cli.kill(); fs.rmSync(dir, { recursive: true, force: true }); }
 console.log(fails ? `${fails} FAILED` : 'batray app page ok');
 process.exit(fails ? 1 : 0);

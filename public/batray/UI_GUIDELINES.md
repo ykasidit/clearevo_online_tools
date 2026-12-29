@@ -12,11 +12,10 @@ The app already knows its role at startup (`?view=` in the URL or not):
 
 - **Reader** - the old phone next to the battery, 24/7. Its job is to never
   fall over: big picture, big numbers, the honesty lines, the reconnect
-  countdown, and nothing that costs battery or CPU. One screen, no tabs, no
-  charts to browse, no decorative motion beyond the flow line (and none in
+  countdown, and nothing that costs battery or CPU. No decorative motion beyond the flow line (and none in
   low-power mode).
 - **Viewer** - the main phone, or anyone with the link. The messenger-style
-  app: bottom tabs, bottom sheets, gestures, history. It gets its data over
+  app: bottom sheets, gestures, history. It gets its data over
   Share live, and later from stored history.
 
 Same code, same state objects, same view models (see README, "functional
@@ -45,10 +44,7 @@ core"). The role is a layout decision, not a fork.
 ## Hard rules
 
 - Mobile-first; every touch target at least 48 px on touch and narrow screens
-  (checked by `test/browser/batray_ui.mjs`). Known exception until the title
-  bar is redesigned: the About / A- / A+ trio in the fixed title bar is 34 px
-  on phones. The toolbar is one scrolling row of icons on phones, debug
-  buttons (bug icons) last; the status line sits under it.
+  (checked by `test/browser/batray_ui.mjs`).
 - Icon-first for controls. Visible text stays for exactly four things:
   numbers with units, the DEMO badge, the "not encrypted on the TV path" note,
   and "keep Bluetooth on". A hidden disclosure is no disclosure.
@@ -94,13 +90,15 @@ core"). The role is a layout decision, not a fork.
 
 ## Layout
 
-- Reader and viewer: the same bottom tab bar with two icons (owner, 2026-11-28:
-  "merge More into Now so it looks like the reader"). Now = the picture
-  (tappable), chips, cells, exact values, BMS settings, notes, alerts, debug,
-  in the reader's order; History = chart, ranges, lines, storage. The reader
-  shows the bar once it has readings (History lives in the readings block).
-  Verified at 500 x 900 and 1440 x 900 before every deploy (house rule).
-  Settings and sharing controls live in sheets, never a hamburger.
+- One Android-style bar and one page under it that scrolls, the same in Chrome and in the Android app, for the reader and
+  the viewer (owner, 2026-12-30: "top menubar can be more android app style with stuff in the menu bar and all stuff scroll
+  down, more like Bluetooth gnss layout"). The bar never scrolls: menu, name with the status under it, Bluetooth, Share.
+  The menu (a drawer; beside the page from 1000 px) jumps to the parts of the page that are there and holds everything
+  else: Show on TV, debug log, setup, reconnect, language, text size, how-to, About, Exit app. Back closes it. No tabs,
+  no fixed footer. Order: picture, cells, history, all values, BMS settings, options, this phone, alerts, debug.
+  Tested in `batray_app_page.mjs` part 9 (320, 360, 1280 px) and `batray_ui.mjs`.
+- On / off is a switch at the row's right end; headings are 15 px, body text at least 12 px in the phone's own font.
+  Monospace is for the picture and the log.
 
 ## Text policy
 

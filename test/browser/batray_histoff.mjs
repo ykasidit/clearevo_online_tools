@@ -75,7 +75,7 @@ check('memory-only: no rows queued, nothing pending in RAM', st.h.backend === 'm
 check('the History card shows, greyed, with the reason (reload: storage did not start)', st.off.off && st.off.grey && st.off.cardShown && /did not start in this tab\. Reload the page/.test(st.off.text), st.off);
 check('the debug log keeps nothing in memory either (the ring buffer is all)', st.log.pending === 0, st.log.pending);
 check('the log says readings are not kept', (await logs('/history: no file storage in this tab - readings are shown but not kept/')).length === 1);
-await evalJs(`(() => { const b = document.querySelector('[data-tab-btn=history]'); if (b) b.click(); return 1; })()`); await sleep(300);   // the reason is on the History tab (two tabs since 0.9.101)
+await evalJs(`(() => { const b = document.querySelector('[data-go^=trendCard]'); if (b) b.click(); return 1; })()`); await sleep(300);   // the reason is on the History tab (two tabs since 0.9.101)
 for (const [w, h] of [[500, 900], [1440, 900]]) {
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 700 }); await sleep(400);
   const r = await evalJs(`(() => { const b = document.getElementById('histOff').getBoundingClientRect(); return { w: b.width, right: b.right, vw: innerWidth, h: b.height }; })()`);

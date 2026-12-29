@@ -48,7 +48,7 @@ export async function run(h) {
   const v1 = await V1.open(view(V1)), v2 = await V2.open(view(V2));
   await read(r, 2); await v1.waitForTimeout(2500);
   const d0 = await days(r), ids0 = await todayIds(r), ls0 = await lsOf(r);
-  check(/^0\.9\.112/.test(oldVer) && d0.startsWith(`${yday}:720:720 ${today}:`) && ids0.at(-1) === ids0.length && ls0.batray_cutoff_pct === '23' && JSON.parse(ls0.batray_alerts).rules.socLow.value === 33,
+  check(/^0\.9\.\d+/.test(oldVer) && d0.startsWith(`${yday}:720:720 ${today}:`) && ids0.at(-1) === ids0.length && ls0.batray_cutoff_pct === '23' && JSON.parse(ls0.batray_alerts).rules.socLow.value === 33,
     'premise: the deployed build reads, keeps two days, its settings and shares', { oldVer, d0, ls0 });
   check(await days(v1) === d0 && await days(v2) === d0 && /viewing n11 live/.test(await stat(v1)) && /viewing n11 live/.test(await stat(v2)), 'premise: both viewers on the deployed build are live and hold the reader\'s days', [await days(v1), await days(v2), await stat(v1)]);
 
@@ -63,7 +63,7 @@ export async function run(h) {
   check(await days(v1) === d1 && same(await todayIds(v1), await todayIds(r)), 'new viewer, old reader: the copy it held is kept and goes on, row for row', [await days(v1), d1]);
   check((await logs(v1, /receiving .* after id 0 /)).length === 0, 'new viewer, old reader: no day is fetched again from its first row', await logs(v1, /history: (receiving|got|asked)/));
   check((await bad(v1)).length === 0, 'new viewer, old reader: nothing refused or failed in the viewer\'s log', await bad(v1));
-  await v1.evaluate(() => { document.querySelector('[data-tab-btn=history]').click(); }); await v1.waitForTimeout(2500);
+  await v1.evaluate(() => { document.querySelector('[data-go^=trendCard],[data-tab-btn=history]').click(); }); await v1.waitForTimeout(2500);
   check(await v1.evaluate(() => !document.getElementById('trendCard').hidden && !!document.querySelector('#trend canvas')), 'new viewer: the History chart is drawn from the copy it held', await v1.evaluate(() => document.getElementById('trendWaitTxt').textContent));
 
   check(same(await tvAsk(v1, r), ['on', true]), 'new viewer, old reader: Show on TV is made by the reader when the viewer asks', [await Tst(v1, 'tvUiState'), (await logs(v1, /tv:/)).slice(-5), (await logs(r, /tv:/)).slice(-5)]);

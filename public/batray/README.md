@@ -141,6 +141,11 @@ No store library or framework: the app has no build step beyond content
 hashing, and explicit `render…()` calls after each decision keep it obvious
 when the screen repaints.
 
+## 0.9.114 (2026-12-30): an Android bar and a menu
+
+The toolbar, the title buttons, the bottom tabs and the fixed footer are gone: one bar, a menu, one page that scrolls
+(UI_GUIDELINES.md, Layout). `uiS.menu` + `menuSet` / `backDecision` in ui-logic.js, `openMenu` / `closeMenu` / `goTo` in app.js.
+
 ## 0.9.113 (2026-12-29): one core, and the Android app's screen
 
 The rules a reader needs (alarm names, joining the Bluetooth pieces, when to ask or reconnect, the status for viewers, the

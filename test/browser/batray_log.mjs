@@ -161,8 +161,8 @@ const on = await evalJs(`({ pref: localStorage.getItem('batray_debuglog'), btn: 
 check('pressed once more: on again, Upload log back, the Debug card buttons with their own titles', on.pref === '1' && on.btn.pressed === 'true' && on.btn.upload && !on.btn.copy2 && on.cardTitles.every((t) => !/Debug log button/.test(t)), on);
 for (const [w, h] of [[500, 900], [1440, 900]]) {
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 700 }); await sleep(300);
-  const r = await evalJs(`(() => { const b = document.getElementById('debugBtn').getBoundingClientRect(), u = document.getElementById('upload').getBoundingClientRect(); return { bw: b.width, bh: b.height, uw: u.width, overlap: !(b.right <= u.left || u.right <= b.left), sw: document.documentElement.scrollWidth, vw: innerWidth }; })()`);
-  check(`${w}px: the Debug log button and Upload log are both in the toolbar, not overlapping, page not wider than the screen`, r.bw > 20 && r.bh >= 30 && r.uw > 20 && !r.overlap && r.sw <= r.vw, r);
+  const r = await evalJs(`(() => { document.getElementById('menuBtn').click(); const b = document.getElementById('debugBtn').getBoundingClientRect(), u = document.getElementById('upload').getBoundingClientRect(); return { bw: b.width, bh: b.height, uw: u.width, overlap: !(b.bottom <= u.top + 0.5 || u.bottom <= b.top + 0.5), sw: document.documentElement.scrollWidth, vw: innerWidth }; })()`); await evalJs(`document.getElementById('scrim').click(); 1`); await sleep(200);
+  check(`${w}px: the Debug log button and Upload log are both in the menu, not overlapping, page not wider than the screen`, r.bw > 20 && r.bh >= 30 && r.uw > 20 && !r.overlap && r.sw <= r.vw, r);
 }
 await send('Emulation.clearDeviceMetricsOverride');
 // download = a .tar of gzipped log files; delete through a sheet
