@@ -95,6 +95,12 @@ export default {
         assert.equal(cb.length, 2, cb.join('\n'));
         assert.ok(/down\.set\(true\)/.test(cb[0]) && !/_emit|await|this\.\w+\(/.test(cb[0].replace(/this\.down\.set\(true\)/, '')), `the disconnect callback only sets the Flag: ${cb[0]}`);
       });
+      test('no module that a worker imports the usual way waits at its top level: the messages sent meanwhile were lost and the history never opened (2026-12-29)', () => {
+        const seen = new Set(), walk = (f) => { if (seen.has(f)) return; seen.add(f); const src = h.strip(h.read(f)); for (const m of src.matchAll(/^(?:import|export)[^;]*?from '\.\/([\w-]+\.js)'/gm)) walk(m[1]); };
+        walk('history-worker.js');
+        assert.ok(seen.has('sync.js'), [...seen].join(' '));
+        for (const f of seen) if (f !== 'sqlite3.js') assert.ok(!/^(?:const|let|await)[^\n]*\bawait /m.test(h.strip(h.read(f))) && !/^await /m.test(h.strip(h.read(f))), `${f} has a top-level await`);
+      });
       test('a channel arm of select() only waits (ready) and the loop takes the item after it won - next() inside a select loses the item whenever another arm wins the same turn (review 2026-11-01)', () => {
         for (const f of ['app.js', 'live.js', 'conn.js', 'tv.js']) {
           const src = h.strip(h.read(f));

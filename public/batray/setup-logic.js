@@ -23,13 +23,14 @@ import { toneCheck } from './tone-logic.js';
 
 export const SETUP_DONE_KEY = 'batray_setup_done';      // localStorage: JSON array of the manual items confirmed
 export const MANUAL = ['chromeUpdate', 'chromeBattery'];
+export const APP_MANUAL = ['app_maker'];                    // the Android app's own (native-logic.js setupOf)
 export const ITEMS = ['compat', 'bluetooth', 'remember', 'known', 'notify', 'push', 'persist', 'history', 'wake', 'tone', 'charging', 'resume', ...MANUAL];
 
 export function parseDone(raw) {
-  try { const a = JSON.parse(raw || '[]'); return Array.isArray(a) ? a.filter((x) => MANUAL.includes(x)) : []; } catch { return []; }
+  try { const a = JSON.parse(raw || '[]'); return Array.isArray(a) ? a.filter((x) => MANUAL.includes(x) || APP_MANUAL.includes(x)) : []; } catch { return []; }
 }
 /** Toggle one manual item; returns the new list. */
-export function toggleDone(done, id) { return !MANUAL.includes(id) ? done : done.includes(id) ? done.filter((x) => x !== id) : [...done, id]; }
+export function toggleDone(done, id) { return !MANUAL.includes(id) && !APP_MANUAL.includes(id) ? done : done.includes(id) ? done.filter((x) => x !== id) : [...done, id]; }
 
 const tri = (v) => (v === true ? 'ok' : v === false ? 'missing' : 'unknown');
 /** The checklist. Each input is what the page could find out; null = it cannot tell (shown as such, never as ok).

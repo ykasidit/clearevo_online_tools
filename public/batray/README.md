@@ -141,6 +141,18 @@ No store library or framework: the app has no build step beyond content
 hashing, and explicit `render…()` calls after each decision keep it obvious
 when the screen repaints.
 
+## 0.9.113 (2026-12-29): one core, and the Android app's screen
+
+The rules a reader needs (alarm names, joining the Bluetooth pieces, when to ask or reconnect, the status for viewers, the
+alerts, the history's row numbers and transfers, the cut-off) are Rust, once: `rust/batray_core`, here as WebAssembly
+(`core.js`), in the Android app compiled in. SQLite is the same library in both; the app's half is `rust/batray_store`.
+
+This page is also the app's screen. `native.js` is null in a browser; in the app (`window.shell`) it stands where Web Bluetooth,
+the history worker, the share socket and the notifications stand, and asks the app's service. `native-logic.js` is its pure
+half. The app's own words are `I18N.<lang>.app`, laid over the page's (`words()`). Test: `test/browser/batray_app_page.mjs`.
+
+A worker must not import the usual way what waits at its top level (`core.js` does): messages sent meanwhile are lost.
+
 ## 0.9.111 (2026-12-03): weak Bluetooth link, said on the reader and the viewers
 
 The n11 reader at the sea hut dropped its Bluetooth link 55 times in a day (313 failed reconnects, 81 min without

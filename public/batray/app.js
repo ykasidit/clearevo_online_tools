@@ -42,10 +42,11 @@ import { HistoryStore } from './history.js';
 import { settingsSnapshot, settingsBytes, settingsFileName, settingsFile, settingsRestorePlan, storageModel, browseItems, memoryModel, memoryParts, MEM_LOG_MS, MEM_UI_MS, MEM_MEASURE_MS } from './storage-logic.js';
 import { logState, logQueue, flushPlan, logTake, logUntake, flushDone, logRetention, logSummary, uploadBody, debugButtons, autoUploadState, autoUploadPlan, autoUploadDone, AUTO_UPLOAD_MS, logReqState, logReqDecision, logReqDone, logNonceOk, readerLogLine, READER_LOG_WAIT_MS, lastRunRecord, lastRunReport, bootReport, LOG_FLUSH_MS, LOG_UPLOAD_MAX, LOG_KEY, logKeepOn } from './log-logic.js';
 import { makeChart, drawChart } from './history-chart.js';
+import { nativeApp } from './native.js';
 import { TvStream } from './tv.js';
 import { drawTvFrame } from './tv-draw.js';
 
-export const APP_VERSION = '0.9.112';
+export const APP_VERSION = '0.9.113';
 
 // The boot trail (0.9.71): the inline script in index.html wrote stage 'html' before any module loaded; each later
 // stage is added here, so the next start can tell a page load that never finished (the owner's two blank tabs of
@@ -54,6 +55,13 @@ const bootMark = (stage) => { try { if (typeof window.__batrayBoot === 'function
 window.__batrayStarted = true;
 bootMark('module');
 const startedAt = Date.now();
+
+// In the Android app this page is the screen of a service that reads the batteries, keeps the history, shares and
+// alerts with the screen off (native.js). APP is null in a browser; what a browser page does for itself is skipped there.
+const APP = nativeApp(window.shell);
+if (APP) APP.loadSettings();
+const findS = { rows: [], why: '', perm: false }, appS = { name: '', adopted: false, setup: '', card: '' };   // the app's own sheets and card (startApp)
+const SHOWN_VERSION = APP ? `${APP.version}` : APP_VERSION;
 
 /** @returns {any} */
 const $ = (id) => document.getElementById(id);
@@ -123,7 +131,7 @@ async function holdReaderLock() {
   if (r === true || r === TIMEOUT) { readerBusyShown(false); return true; }  // it was this tab's own page leaving (a reload)
   return false;
 }
-if (!viewMode && !(await holdReaderLock())) {
+if (!viewMode && !APP && !(await holdReaderLock())) {
   window.__batrayStarted = true; bootMark('reader-busy');
   readerBusyShown(true);
   try { new BroadcastChannel('batray').postMessage({ kind: 'reader-busy', at: Date.now() }); } catch { /* no channel: the running reader is not told */ }
@@ -154,7 +162,7 @@ async function pickTab() {
   }
   return { ...chooseTab({ live, role, room, records: [] }), role, room, others: records };
 }
-const TAB = await pickTab();
+const TAB = APP ? { id: 'app', how: 'same', from: null, why: 'the Android app', role: 'reader', room: null, others: [] } : await pickTab();
 const tk = (name) => tabKey(TAB.id, name);
 /** Settle this tab's per-tab state: the legacy keys (taken with the legacy store), the boot trail the inline script
  *  wrote before the id was known, and the tab's record. */
@@ -180,9 +188,9 @@ writeTabMeta();
 /** Remove another tab's per-tab state (its store was deleted). */
 function forgetTab(id) { try { const ks = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && (k === metaKey(id) || k.startsWith(`${metaKey(id)}:`))) ks.push(k); } for (const k of ks) localStorage.removeItem(k); } catch { /* no storage */ } }
 
-$('titleText').textContent = `BatRay by ClearEvo.com v${APP_VERSION}`;
-$('aboutVer').textContent = `v${APP_VERSION}`;
-$('sbVer').textContent = `v${APP_VERSION}`;
+$('titleText').textContent = `BatRay by ClearEvo.com v${SHOWN_VERSION}`;
+$('aboutVer').textContent = `v${SHOWN_VERSION}`;
+$('sbVer').textContent = `v${SHOWN_VERSION}`;
 
 // The log is meant to debug any device from the log alone - no ADB, no
 // remote inspector: a header of facts about the browser and device, every
@@ -190,7 +198,9 @@ $('sbVer').textContent = `v${APP_VERSION}`;
 const MAX_LOG_LINES = 4000;
 const logLines = [];
 let logSeq = 0;                                       // lines logged this page load: the auto upload's cursor
-let T = I18N.en;
+/** The words of a language; the app has its own for what is different there. */
+function words(code) { const t = I18N[code] || I18N.en; return APP ? { ...t, ...t.app, alerts: { ...t.alerts, ...t.app.alerts } } : t; }
+let T = words('en');
 let statusThunk = () => T.ready, statusKind = '';
 let logRaf = 0;
 function renderLog() {
@@ -201,7 +211,7 @@ function renderLog() {
 // The stored debug log (owner ask 2026-09-23): every line also goes to a session file in the browser's private
 // storage (10 MB per file, rolled with the same session id, the newest 10 files kept), once the person ticks
 // "keep debug logs" in the History card (off until then, 0.9.75). Decisions in the log logic module over `logS`; the history worker writes.
-let logKeepPref = false; try { logKeepPref = logKeepOn(localStorage.getItem(LOG_KEY)); } catch {}
+let logKeepPref = false; try { logKeepPref = APP ? !!(APP.state.log && APP.state.log.on) : logKeepOn(localStorage.getItem(LOG_KEY)); } catch {}
 const logS = logState(logKeepPref);
 const autoUp = autoUploadState();                     // the auto upload's cursor and counters (0.9.88)
 /** A periodic job's failure: logged once per run, the loop goes on (setInterval used to throw it as UNHANDLED). */
@@ -221,7 +231,7 @@ function log(msg) {
   const line = `${new Date().toISOString().slice(11, 23)}  ${msg}`;
   logLines.push(line); logSeq++;
   if (logLines.length > MAX_LOG_LINES) logLines.shift();
-  logQueue(logS, line);
+  if (APP) APP.log(msg); else logQueue(logS, line);                          // the app has one log, the service's
   if (!logRaf) logRaf = requestAnimationFrame(() => { logRaf = 0; renderLog(); });
 }
 $('debug').addEventListener('toggle', renderLog);
@@ -302,11 +312,12 @@ const NO_CONN = Object.freeze(connState());                  // a remote pack's 
 // can run a simulated day's drops, refusals and countdowns in a few real seconds; the default is the real 1000 ms
 const CONN_OPTS = (() => { const q = new URLSearchParams(location.search), ms = Number(q.get('connsec')); return q.has('test') && ms > 0 ? { secMs: ms, gapMs: Math.round(1.5 * ms) } : {}; })();   // gapMs: the 1.5 s gap between tries, scaled alike
 class Pack {
-  constructor(id, name, { remote = false } = {}) {
+  constructor(id, name, { remote = false, native = false } = {}) {
     this.id = id; this.name = name; this.remote = remote;
     this.bms = remote ? null : new JkBms();
     this.device = null; this.info = null; this.settings = null; this.data = null; this.lastFrameAt = null;
-    this.conn = remote ? null : new BleConn(this.bms, connHooks(this), CONN_OPTS);   // the connection: one loop per pack (conn.js), started by the first tap
+    this.native = native; this.counts = null;                       // read by the app's service: the drops and failures it counted
+    this.conn = remote ? null : native ? APP.conn(id) : new BleConn(this.bms, connHooks(this), CONN_OPTS);   // the connection: one loop per pack (conn.js), started by the first tap
     this.demo = null; this.fresh = false; this.pubAt = null;          // pubAt: the last reading sent to the relay (dataPublishDue)
     this.offlineThunk = null; this.loadThunk = null; this.countThunk = null; this.dumped = false;
     this.remoteLive = false; this.lastRowAt = null;              // last stored row: readings closer than MIN_ROW_MS apart are shown, not stored
@@ -316,7 +327,7 @@ class Pack {
     if (this.bms) this.wire();
   }
   /** Connected = the loop serves the link (a link still being set up is 'connecting', whatever gatt.connected says). */
-  get connected() { return this.remote ? this.remoteLive : (!!this.demo || (!!this.bms && this.bms.connected && this.cs.phase === 'connected')); }
+  get connected() { return this.remote ? this.remoteLive : this.native ? this.cs.phase === 'connected' : (!!this.demo || (!!this.bms && this.bms.connected && this.cs.phase === 'connected')); }
   /** The connection state the loop writes; read-only here (a remote pack has none). */
   get cs() { return this.conn ? this.conn.cs : NO_CONN; }
   get label() { return this.demo ? 'DEMO' : (this.device && (this.device.name || this.device.id)) || this.name; }
@@ -410,7 +421,7 @@ function setActive(pack) {
   if (pack.info) renderDevice(pack.info); else els.device.hidden = true;
   if (pack.settings) renderSettings(pack.settings); else els.settingsCard.hidden = true;
   if (pack.data) render(pack.data, true); else clearReadouts();
-  $('oneApp').hidden = !(pack.bms && pack.connected); $('btNote').hidden = !(pack.bms && pack.connected); showFrontNote(!!(pack.bms && pack.connected));
+  $('oneApp').hidden = !(pack.bms && pack.connected); $('btNote').hidden = !!APP || !(pack.bms && pack.connected); showFrontNote(!!(pack.bms && pack.connected));
   if (pack.demo) setStatus(() => T.demoStatus, 'demo');
   else if (pack.remote) setRemoteStatus(pack);
   else if (pack.connected) setStatus(() => T.connectedTo(pack.label), 'good');
@@ -471,7 +482,7 @@ function renderPackBar() {
 
 // ---- language (EN / ไทย): static text via data-i18n, live text re-rendered ----
 function applyLang(code) {
-  T = I18N[code] || I18N.en;
+  T = words(code); if (APP) APP.lang(code);
   document.documentElement.lang = code;
   langCode = code; $('langLbl').textContent = code.toUpperCase();
   $('keepAwake').textContent = T[{ auto: 'keepAwakeAuto', always: 'keepAwakeAlways', never: 'keepAwakeNever' }[wakeS.mode]] || wakeS.mode;
@@ -486,7 +497,7 @@ function applyLang(code) {
   if (active) { if (active.info) renderDevice(active.info); if (active.settings) renderSettings(active.settings); if (active.data) render(active.data, true); }
   refreshCard(); renderPackBar(); renderLiveChip(); renderViewChip(); renderConnButton();
   if (alerts) alerts.rerender();
-  if (!navigator.bluetooth) for (const id of ['connectBig', 'connectAgain']) $(id).textContent = T.noWebBtBtn;
+  if (!navigator.bluetooth && !APP) for (const id of ['connectBig', 'connectAgain']) $(id).textContent = T.noWebBtBtn;
   tickAge();
 }
 
@@ -521,6 +532,7 @@ onTap($('keepAwake'), 'keep awake', pickKeepAwake);
 async function pickKeepAwake() { const m = await openSheet('keepAwake'); if (m) setKeepAwake(m); }
 /** Look at the wake lock again (something that wants it changed, the tab came to the front, the minute watchdog). */
 function syncWake() {
+  if (APP) { APP.awake(tvS.phase === 'on' || tvS.phase === 'starting'); return; }   // the service reads with the screen off; only the TV picture is drawn by this page
   wakeKick.push({ kind: 'sync' });
   if (wakeTask === null) wakeTask = wakeRun();
   syncTone();                                       // the same changes decide the quiet tone
@@ -615,6 +627,7 @@ function toneWantNow() {
 function tonePlaying() { return !!toneEl && !toneEl.paused; }
 function toneNow() { return toneWord(toneS, { on: toneOnNow, want: toneWantNow().want, playing: tonePlaying() }); }
 function syncTone() {
+  if (APP) return;
   toneKick.push({ kind: 'sync' });
   if (toneTask === null) toneTask = toneRun();
 }
@@ -821,6 +834,7 @@ function cutChanged(next) {
     if (viewMode) { viewOwn[viewMode.room] = c; localStorage.setItem('batray_cutoff_view', JSON.stringify(viewOwn)); }
     else { ownCut = c; localStorage.setItem('batray_cutoff_pct', c.pct); localStorage.setItem('batray_cutoff_mode', c.mode); if (c.v !== null) localStorage.setItem('batray_cutoff_v', c.v); else localStorage.removeItem('batray_cutoff_v'); }
   } catch {}
+  if (APP) APP.pushSettings();
   log(`cutoff: ${cutDesc(c)}${viewMode ? ' (this viewer)' : ''}`);
   for (const p of packs.values()) { p.learnAt = 0; p.cutCache = null; p.learn = null; }   // learn again, every stored day, with the setting in force
   cutRefresh();
@@ -923,7 +937,8 @@ function renderCellsStat(d) { $('cellsStat').textContent = cellsStat(d, T); }
 // counts them, this block queues, flushes, keeps the day's id counter, draws
 // from bucket queries and logs what happened. ----
 const histS = historyState();
-const hist = new HistoryStore({ log, store: TAB.id });
+const hist = new HistoryStore(APP ? { log, backend: APP.backend, backendName: 'opfs' } : { log, store: TAB.id });
+if (APP) hist.persistent = true;
 hist.onBackend = (name) => { histS.backend = name; renderStorage(); if (name === 'memory') dropMemoryRows(); renderHistOff(); if (name === 'opfs') { histMem.ready = false; if (viewer) saveDone({}); void initHistory(); void initLogStore(); } };   // memory-only after a locked pool: the Storage box says so; the store back on a later try: today's counters and the stored log again
 const histMem = { ready: false, inflight: null, failAt: 0, dropped: 0, dropLogAt: 0, pending: new Map(), plot: null, plotParams: '', cursorIdx: null, series: null, drawAt: 0, drawing: false, redraw: false, spanAt: 0, demoId: 0 };
 const utf8 = new TextEncoder();
@@ -957,6 +972,7 @@ function recordRow(p, d, t, remoteRow = null) {
   if (p.demo) {                                                          // a demo trend from every frame, in the worker's memory database: never a file that looks like a real bank
     const row = rowFromReading(p.label, d, t); row.id = ++histMem.demoId; queueRow(row, 'demo'); return null;
   }
+  if (APP) return null;                                                  // the service stores the readings itself
   if (histS.backend === 'memory') return null;                          // no file storage: nothing is kept in RAM either (0.9.74, the card says why)
   const day = dayKey(t);
   if (!histMem.ready) {                                                  // the store is still opening: ids come once today's file says where it stands
@@ -1103,6 +1119,7 @@ async function dropOrphans(lowSpace) {
   return n;
 }
 async function maintainHistory() {
+  if (APP) { await lookHistory(); return; }                                // the service keeps the store in order
   try {
     let est = await hist.estimate();
     if (histS.backend === 'opfs' && await dropOrphans(est.quota > 0 && est.quota - est.usage < HEADROOM_BYTES)) est = await hist.estimate();
@@ -1113,6 +1130,16 @@ async function maintainHistory() {
     if (d.delete.length) { const e2 = await hist.estimate(); histS.usage = e2.usage; histS.quota = e2.quota; }
   } catch (e) { if (isCorrupt(e)) await corruptDb(e, 'history read'); /* else the store logged it */ }
   // eslint-disable-next-line house/ui-after-await -- paints histS as it stands after maintenance (single writer)
+  renderHistNote();
+}
+/** The app: what its store holds now (the service writes it). */
+async function lookHistory() {
+  try {
+    const est = await hist.estimate(); histS.usage = est.usage; histS.quota = est.quota;
+    histS.day = dayKey(Date.now()); histS.days = await hist.days();
+    const d = histS.days.find((x) => x.day === histS.day); histS.todayRows = d ? d.rows : 0;
+  } catch (e) { if (isCorrupt(e)) await corruptDb(e, 'history read'); /* else the store logged it */ }
+  // eslint-disable-next-line house/ui-after-await -- paints the listing just read
   renderHistNote();
 }
 /** Start: today's counters come from its database, so ids continue exactly where the last session stopped. */
@@ -1186,6 +1213,7 @@ async function initHistoryOnce() {
 // ---- backup: one .tar of the day databases (7-Zip / Windows 11 / tar open the tar, DB Browser for SQLite, Python
 // or DuckDB open each .sqlite); restore merges every day in the archive into this device's copy ----
 async function backupHistory() {
+  if (APP) { const r = await APP.backup(); if (!r || !r.ok) toast(T.histNothing, 5000); return null; }
   await flushHistory();
   const files = [];
   for (const d of await hist.days()) { const bytes = await hist.exportDay(d.day); if (bytes) files.push({ day: d.day, bytes }); }
@@ -1194,10 +1222,15 @@ async function backupHistory() {
   if (tar.length > BACKUP_MAX_BYTES) { toast(T.histTooBig(fmtSize(BACKUP_MAX_BYTES)), 9000); log(`history: backup too big (${tar.length} B)`); return null; }
   const name = backupName(dayKey(Date.now()));
   log(`history: backup ${name}: ${files.length} days, ${tar.length} B`);
-  const url = URL.createObjectURL(new Blob([tar], { type: 'application/x-tar' }));
+  offerFile(name, tar, 'application/x-tar');
+  return { name, bytes: tar.length, days: files.length };
+}
+/** A file the page made: a download in a browser, Android's share sheet in the app. */
+function offerFile(name, bytes, type) {
+  if (APP) { APP.save(name, bytes).catch((e) => log(`save ${name}: ${e.message}`)); return; }
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  return { name, bytes: tar.length, days: files.length };
 }
 async function restoreHistory(bytes, from = 'file') {
   let days;
@@ -1219,7 +1252,17 @@ async function restoreHistory(bytes, from = 'file') {
   return { written, skipped: 0, failed };
 }
 $('histBackup').addEventListener('click', () => backupHistory().catch((e) => { log(`history: backup failed: ${e.message}`); toast(T.histRestoreBad, 6000); }));
-$('histRestore').addEventListener('click', () => $('histFile').click());
+onTap($('histRestore'), 'history restore', pickHistoryFile);
+async function pickHistoryFile() {
+  if (!APP) { $('histFile').click(); return; }
+  const a = await APP.restore();
+  if (a.none) return;                                                      // no file was picked
+  const r = a.ok && a.r;
+  log(`history: restore: ${r ? `${r.days} days, ${r.rows} rows, ${r.bad} not readable` : 'failed'}`);
+  toast(r && r.days ? T.histRestored(r.days, r.bad) : T.histRestoreBad, 8000);
+  cutStale(); await lookHistory();
+  histMem.series = null; if (active) renderTrend(active);
+}
 onTap($('histFile'), 'history restore', restoreHistoryFile, 'change');
 async function restoreHistoryFile() {
   const f = $('histFile').files[0]; $('histFile').value = '';
@@ -1244,7 +1287,7 @@ async function flushLog() {
   try { await logFlush; } finally { logFlush = null; }
 }
 async function flushLogOnce() {
-  if (histS.backend === 'none') return;
+  if (histS.backend === 'none' || APP) return;
   if (histS.backend === 'memory') { logS.pending = []; logS.pendBytes = 0; return; }   // no file storage: the 4000-line ring buffer is all (Copy / Upload send it)
   const plan = flushPlan(logS, Date.now()); if (plan.action !== 'write') return;
   const { lines } = logTake(logS), text = (plan.roll ? logHeaderLines().join('\n') + '\n---\n' : '') + lines.join('\n') + '\n';
@@ -1264,6 +1307,7 @@ window.addEventListener('pageshow', (e) => { if (e.persisted) { log('page shown 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void flushLog(); });
 async function initLogStore() {
   await hist.ready;
+  if (APP) { logS.backend = hist.backend; renderLogNote(); renderDebugButtons(); return; }
   logS.backend = hist.backend;
   try { logS.files = await hist.logList(); } catch { logS.files = []; }
   const sum = logSummary(logS.files);
@@ -1279,7 +1323,8 @@ logCookie(logS.on);                                          // a cookie from an
 /** The Debug log button in the toolbar (0.9.79, owner: "same bug button, pressed means debug on" - it works before
  *  any BMS is connected, so a person who cannot connect can still keep and upload a log). `tapped`: say what changed. */
 function setLogKeep(on, tapped = false) {
-  logS.on = !!on; try { localStorage.setItem(LOG_KEY, on ? '1' : '0'); } catch {}
+  logS.on = !!on; if (APP) APP.set('debug', !!on);
+  try { localStorage.setItem(LOG_KEY, on ? '1' : '0'); } catch {}
   logCookie(on);
   if (on) autoUp.sent = logSeq;                               // the auto upload starts at the moment of the tap, not before it
   if (!on) { logS.pending = []; logS.pendBytes = 0; }
@@ -1295,15 +1340,14 @@ function renderDebugButtons() {
   for (const id of ['upload', 'copy2', 'upload2']) { const el = $(id); if (!el) continue; el.disabled = b.disabled; el.title = b.disabled ? T.debugOffTitle : (el.dataset.title || el.title); if (!el.dataset.title && !b.disabled) el.dataset.title = el.title; }
 }
 async function downloadLogs() {
+  if (APP) { await APP.logFile(); return null; }
   await flushLog();
   const files = await hist.logAllGz();
   if (!files.length) { toast(T.logNothing, 5000); return null; }
   const tar = tarPack(files.map((f) => ({ name: `batray-logs/${f.name}`, bytes: f.bytes })));
   const name = `batray-logs-${dayKey(Date.now())}.tar`;
   log(`debug log: download ${name}: ${files.length} files, ${tar.length} B`);
-  const url = URL.createObjectURL(new Blob([tar], { type: 'application/x-tar' }));
-  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  offerFile(name, tar, 'application/x-tar');
   return { name, files: files.length, bytes: tar.length };
 }
 async function clearLogs() {
@@ -1357,7 +1401,7 @@ function memTick() {
   renderMemory(m);
   if (m) log(`mem: used=${Math.round(m.used / 1048576)}MB total=${Math.round(m.total / 1048576)}MB limit=${Math.round(m.limit / 1048576)}MB pct=${m.pct}${m.near ? ' NEAR THE LIMIT' : ''} rows=${pendingRows()} log=${logLines.length} precise=${m.precise ? 'yes' : 'no'}${m.parts ? ` measured=${Math.round(m.used / 1048576)}MB(${Object.entries(m.parts).filter(([, v]) => v > 0).map(([k, v]) => `${k} ${Math.round(v / 1048576)}`).join(', ')}MB)` : ''}`);
 }
-void every(MEM_LOG_MS, memTick, { onError: jobError('memory') });
+if (!APP) void every(MEM_LOG_MS, memTick, { onError: jobError('memory') });
 // once a minute: the store's files are still there (review round 3 - a wiped site storage is otherwise noticed only by
 // a failing log write, and inserts into a deleted file answer ok); a vanished storage makes the store start over
 const STORE_ALIVE_MS = 60000;
@@ -1366,8 +1410,8 @@ async function storeAlive() {
   try { await hist.alive(); } catch { /* logged by the store; a vanished storage reopens it (storageGone) */ }
 }
 void every(STORE_ALIVE_MS, storeAlive, { onError: jobError('store check') });
-void every(MEM_UI_MS, () => renderMemory(memModel()), { onError: jobError('memory line') });
-void every(MEM_MEASURE_MS, memMeasure, { first: 3000, onError: jobError('memory measure') });   // takes ~10 s: a loop never runs two at once
+if (!APP) void every(MEM_UI_MS, () => renderMemory(memModel()), { onError: jobError('memory line') });
+if (!APP) void every(MEM_MEASURE_MS, memMeasure, { first: 3000, onError: jobError('memory measure') });   // takes ~10 s: a loop never runs two at once
 window.addEventListener('pagehide', () => { if (!(window.__batrayTest && window.__batrayTest.skipLastRun)) writeLastRun(true); });
 /** Right after the header lines: what the previous run last reported, then this run's first record. */
 function logLastRun() {
@@ -1401,6 +1445,7 @@ function renderStorage() {
   $('histBackup').hidden = !h.canBackup; $('histRestore').hidden = !h.canRestore; $('histClear').hidden = !h.canDelete;
   $('setBackup').hidden = !st.canBackup; $('setReset').hidden = !st.canDelete;
   $('logDownload').hidden = !lg.canBackup; $('logClear').hidden = !lg.canDelete;
+  if (APP) { const l = APP.state.log || {}; $('stLogSize').textContent = fmtSize(l.bytes || 0); $('logDownload').hidden = false; $('logClear').hidden = true; $('logBrowse').hidden = true; }
   $('histNote').textContent = T.histNote(Math.round(HEADROOM_BYTES / 1048576));
 }
 const renderHistNote = renderStorage, renderLogNote = renderStorage;
@@ -1411,9 +1456,7 @@ function backupSettings() {
   const name = settingsFileName(dayKey(Date.now()));
   const text = JSON.stringify(settingsFile(snap, APP_VERSION, new Date().toISOString()), null, 1);
   log(`settings: backup ${name}: ${Object.keys(snap).length} values`);
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  offerFile(name, utf8.encode(text), 'application/json');
   return { name, count: Object.keys(snap).length };
 }
 async function restoreSettings(text, from = 'file') {
@@ -1423,6 +1466,7 @@ async function restoreSettings(text, from = 'file') {
   try { for (const [k, v] of Object.entries(plan.apply)) localStorage.setItem(k, v); } catch (e) { log(`settings: restore failed: ${e.message}`); return null; }
   const n = Object.keys(plan.apply).length;
   log(`settings: restored ${n} values (${plan.skipped} skipped) - reloading`);
+  if (APP) APP.pushSettings();
   toast(T.setRestored(n), 4000);
   if (!window.__batrayTest) setTimeout(() => location.reload(), 1500);
   return { restored: n, skipped: plan.skipped };
@@ -1431,6 +1475,7 @@ async function resetSettings() {
   const snap = settingsSnapshot(settingsEntries());
   try { for (const k of Object.keys(snap)) localStorage.removeItem(k); } catch { /* */ }
   log(`settings: reset ${Object.keys(snap).length} values - reloading`);
+  if (APP) APP.pushSettings();
   toast(T.setReset, 4000);
   if (!window.__batrayTest) setTimeout(() => location.reload(), 1500);
   return Object.keys(snap).length;
@@ -1857,6 +1902,7 @@ let compatS = null;                                                  // the fail
 const compatAccepted = new Set();                                    // roles the user chose to try anyway, this page load
 /** true = go on: the check passed, or the user tapped "Connect anyway" / "Open anyway" (asked once per role per load). */
 async function compatGate(role) {
+  if (APP) return true;
   const check = compatCheck(role, browserInfo, compatFeatures());
   if (check.ok || compatAccepted.has(role)) return true;
   compatS = { role, browser: browserInfo, check, help: updateHelp(browserInfo, check) };
@@ -1872,8 +1918,9 @@ async function compatGate(role) {
 // the page is hidden, frozen or unloaded. It goes to the viewers encrypted (the room keeps the newest), into the log
 // when it changes, and into the last-run record for the next start.
 const statusS = { last: null, sent: null, sentAt: 0, logged: null, loggedAt: 0, prevRun: null };
+const qualityOf = (p) => p.counts || linkQuality(p.lq, performance.now());   // the app's service counts its own
 function readerPacks() {
-  return [...packs.values()].filter((p) => !p.remote && !p.demo).map((p) => ({ name: p.label, connected: !!p.connected, at: p.lastFrameAt, soc: p.data ? p.data.soc : null, v: p.data && typeof p.data.packV === 'number' ? Math.round(p.data.packV * 100) / 100 : null, a: p.data && typeof p.data.current === 'number' ? Math.round(p.data.current * 100) / 100 : null, ...((q) => ({ drops: q.drops, fails: q.fails }))(linkQuality(p.lq, performance.now())) }));
+  return [...packs.values()].filter((p) => !p.remote && !p.demo).map((p) => ({ name: p.label, connected: !!p.connected, at: p.lastFrameAt, soc: p.data ? p.data.soc : null, v: p.data && typeof p.data.packV === 'number' ? Math.round(p.data.packV * 100) / 100 : null, a: p.data && typeof p.data.current === 'number' ? Math.round(p.data.current * 100) / 100 : null, ...((q) => ({ drops: q.drops, fails: q.fails }))(qualityOf(p)) }));
 }
 function statusNow(why) {
   const ls = logSummary(logS.files), c = navigator.connection || {};
@@ -1887,7 +1934,7 @@ function statusNow(why) {
 }
 /** Build the status; log it when it changed (or as last words, or every 10 min); send it while sharing when due. */
 function statusTick(why = 'tick') {
-  if (viewMode) return;
+  if (viewMode || APP) return;                                         // the app's service sends its own
   const s = statusNow(why); statusS.last = s;
   if (why !== 'tick' || statusChanged(statusS.logged, s) || s.t - statusS.loggedAt >= 600000) { statusS.logged = s; statusS.loggedAt = s.t; log(`status: ${statusLine(s)}`); }
   if (!publisher) return;
@@ -1907,7 +1954,7 @@ document.addEventListener('visibilitychange', () => statusTick(document.visibili
 function freezeLinks() {
   if (publisher) { log('freeze: closing the share socket (4004 frozen); it reopens on resume'); publisher.suspend(); }
   if (viewer) { log('freeze: leaving the room (4004 frozen); it comes back on resume'); viewer.suspend(); }
-  for (const p of packs.values()) if (p.conn && p.bms && p.cs.phase === 'connected') p.bms.drop('the page is being frozen; it reconnects after the resume');
+  for (const p of packs.values()) if (p.conn && p.bms && !p.native && p.cs.phase === 'connected') p.bms.drop('the page is being frozen; it reconnects after the resume');
 }
 // ---- the reader in the background (owner's reader 2026-11-29: a search tab came to the front, Chrome froze BatRay
 // 60 s later and the readings stopped for the night). The service worker shows "BatRay is in the background - tap to
@@ -1915,12 +1962,15 @@ function freezeLinks() {
 // stopped; a tap brings this very tab to the front. A reader page that starts in front clears what an earlier
 // document left (a discarded tab, a reload). ----
 const awayS = { sw: null, since: null, test: new URLSearchParams(location.search).has('test') };   // the worker holding the notification; when this page went hidden; test pages skip the worker's visibility check
-function showFrontNote(on) {                   // the in-front rule, plus why no notification would come when notifications are off
+function showFrontNote(on) {
+  if (APP) on = false;                              // the readings go on without the page
+  // the in-front rule, plus why no notification would come when notifications are off
   $('frontNote').hidden = !on;
   $('frontNotif').hidden = !(on && typeof Notification !== 'undefined' && Notification.permission !== 'granted');
   renderTone();                                     // and whether the quiet tone is off or waiting for a tap
 }
 async function awayHidden() {
+  if (APP) return;
   const { reading, reconnecting } = ownPacks();     // reconnecting: countdown / connecting / choosing - frozen mid-reconnect all the same
   let sw = null;
   try { const r = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration('/batray/') : null; sw = r && r.active ? r.active : null; } catch { /* none */ }
@@ -1957,7 +2007,7 @@ window.addEventListener('pagehide', () => statusTick('pagehide'));
 // counts down RESUME_S, then shares again and reconnects what Chrome still allows without a tap.
 let intentNow = (() => { try { return parseIntent(localStorage.getItem(tk('resume'))); } catch { return parseIntent(null); } })();
 function intentNote(ev, inp = {}) {
-  if (viewMode) return;
+  if (viewMode || APP) return;
   intentNow = intentEvent(intentNow, ev, { ...inp, stableIds: !!(navigator.bluetooth && typeof navigator.bluetooth.getDevices === 'function') });
   try { localStorage.setItem(tk('resume'), JSON.stringify(intentNow)); } catch { /* no storage */ }
   log(`resume intent: ${ev}${inp.name ? ` ${inp.name}` : ''} -> share ${intentNow.share ? 'on' : 'off'}, packs ${intentNow.packs.map((x) => x.name || x.id).join(', ') || 'none'}`);
@@ -2026,6 +2076,7 @@ async function doResume(plan) {
 const setupS = { done: (() => { try { return parseDone(localStorage.getItem(SETUP_DONE_KEY)); } catch { return []; } })(), ack: false, permitted: null, items: null, line: '', mode: 'view' };
 { const q = new URLSearchParams(location.search); setupS.ack = q.has('test') && !q.has('setupgate'); }   // the browser tests tap Connect without it
 function setupCheck() {
+  if (APP) { setupS.items = APP.setup(setupS.done); return setupS.items; }
   const saved = savedDevice();
   const items = checklist({
     compatOk: compatCheck('reader', browserInfo, compatFeatures()).ok, bluetooth: !!(navigator.bluetooth && typeof navigator.bluetooth.requestDevice === 'function'),
@@ -2100,7 +2151,7 @@ function syncPush(why) {
 }
 async function pushRun(why) { try { await pushSetup(why); } finally { pushTask = null; } }
 async function pushSetup(why) {
-  if (viewMode) return;
+  if (viewMode || APP) return;
   const d = pushDecision({ supported: 'serviceWorker' in navigator && typeof PushManager !== 'undefined', permission: typeof Notification === 'undefined' ? 'none' : Notification.permission, sharing: !!(publisher && publisher.room), room: publisher ? publisher.room : null, subscribedRoom: pushS.room, failedAt: pushS.failedAt, now: Date.now() });
   if (d.action !== 'subscribe') { if (d.why !== pushS.lastWhy && d.why !== 'set up') { pushS.lastWhy = d.why; log(`push: not set up (${d.why})`); } return; }
   const pub = publisher;
@@ -2132,6 +2183,7 @@ if (new URLSearchParams(location.search).get('from') === 'push') log('start: ope
 
 // Connect a BMS: into `p` (reconnect of a known pack) or a new pack (+ Add BMS).
 async function startConnect(p) {
+  if (APP) { if (p) p.conn.tell('connect'); else await openFind(); return; }
   if (!(await compatGate('reader'))) return;
   if (!(await setupGate())) return;
   if (!p) { p = new Pack(`bt-${++packSeq}`, `BMS ${packs.size + 1 - (packs.size && [...packs.values()].some((x) => x.demo) ? 1 : 0)}`); p.fresh = true; }
@@ -2174,7 +2226,7 @@ async function startKnown() {
   p.conn.tell('known');
 }
 $('connectKnown').addEventListener('click', () => { startKnown().catch((e) => log(`known device: ${e.message}`)); });
-if (!viewMode && navigator.bluetooth) renderKnown().catch(() => {});
+if (!viewMode && !APP && navigator.bluetooth) renderKnown().catch(() => {});
 $('connectAgain').addEventListener('click', () => { void startConnect(active && !active.remote && !active.demo ? active : null); });
 els.disconnect.dataset.title = els.disconnect.title;
 els.disconnect.addEventListener('click', () => {
@@ -2212,10 +2264,12 @@ function renderLiveChip() {
   els.liveChip.hidden = false; $('liveNote').hidden = false;
   els.liveTxt.textContent = liveText(s, T, T.liveChip);
   els.shareLink.value = publisher.link || '';
+  $('shareSend').hidden = !APP; if (APP) $('shareSend').textContent = T.app.sendLink;
 }
+async function copyText(t) { if (APP) APP.copy(t); else await navigator.clipboard.writeText(t); }
 async function copyShareLink() {
   const link = publisher.link;
-  try { await navigator.clipboard.writeText(link); toast(T.linkCopied, 7000); }
+  try { await copyText(link); toast(T.linkCopied, 7000); }
   catch { els.shareLink.hidden = false; els.shareLink.select(); toast(T.linkCopyManual, 9000); }
 }
 // The share link as a QR code, so the other phone just points its camera at
@@ -2240,9 +2294,9 @@ function showQr(show) {
 if (new URLSearchParams(location.search).has('test')) window.__batrayTest = { renderQr };
 // Share setup: a name the viewers see, and whether to keep the earlier link
 // (room + key saved on this device, so a restart does not orphan bookmarks).
-const savedShare = () => { try { return parseSavedShare(localStorage.getItem(tk('share_last'))); } catch { return null; } };
+const savedShare = () => { if (APP) return APP.state.share && APP.state.share.link ? { room: '', pub: '', key: '', at: NaN } : null; try { return parseSavedShare(localStorage.getItem(tk('share_last'))); } catch { return null; } };
 function openSharePanel() {
-  let savedName = ''; try { savedName = localStorage.getItem(tk('share_name')) || ''; } catch {}
+  let savedName = ''; try { savedName = (APP ? (APP.state.share || {}).name : localStorage.getItem(tk('share_name'))) || ''; } catch {}
   const m = shareSetupModel({ savedName, deviceName: active && !active.remote && !active.demo ? active.label : '', saved: savedShare(), now: Date.now(), suggest: suggestChannelName });
   $('shareName').value = m.name;
   const cb = $('shareReuse'); cb.disabled = !m.reuseEnabled; cb.checked = m.reuseChecked;
@@ -2259,22 +2313,24 @@ function shareTap() {
   else if (d.action === 'cancel') cancelShare();
   else if (d.action === 'setup') openSharePanel();
 }
-async function beginShare() {
-  const b = shareBegin(shareS, { typedName: $('shareName').value, reuseChecked: $('shareReuse').checked, saved: savedShare(), suggest: suggestChannelName });
+async function beginShare(adopt = null) {
+  const b = shareBegin(shareS, { typedName: adopt ? adopt.name : $('shareName').value, reuseChecked: adopt ? true : $('shareReuse').checked, saved: savedShare(), suggest: suggestChannelName });
   if (b.action !== 'start') { log(`share: start -> ${b.action} (${b.why})`); return; }
   try { localStorage.setItem(tk('share_name'), b.name); tabChannel = b.name; writeTabMeta(); } catch {}
   log(`share: name "${b.name}", ${b.reuse ? `reusing room ${b.reuse.room}` : 'new room'}`);
   $('sharePanel').hidden = true;
   renderLiveChip(); syncWake();
   let wasLive = false;
-  publisher = new Publisher({ log, onState: (s) => {
+  const hooks = { log, onState: (s) => {
     renderLiveChip(); syncWake(); watchReach(s);
     if (s.live && !wasLive) { statusS.sent = null; statusTick('online'); void syncPush('share'); tvInfoLast = null; void publishTv(); }   // a TV stream already running is announced on every socket up   // each time the socket comes up (first open, every reopen): the room gets a fresh status, and the push endpoint
     wasLive = s.live;
     const v = viewersChange(shareS, s.viewers);
     if (v && alerts) alerts.notify('viewers', v.joined ? T.evViewerJoined : T.evViewerLeft, T.evWatching(v.viewers));
-  }, onRequest: (m) => histAsk(m), onLogRequest: (m) => { void readerLogRequest(m); }, onTvRequest: (v, from) => { void tvRequest(v, from); } });
+  }, onRequest: (m) => histAsk(m), onLogRequest: (m) => { void readerLogRequest(m); }, onTvRequest: (v, from) => { void tvRequest(v, from); } };
+  publisher = APP ? APP.share({ ...hooks, name: b.name }) : new Publisher(hooks);
   const pub = publisher;
+  if (adopt) { shareStarted(shareS, { link: pub.link, reused: true }); renderChannelName(); renderLiveChip(); return; }   // the app's service was sharing before this page opened
   try {
     await pub.start(b.reuse);
     if (publisher !== pub) { void pub.stop(); return; }               // cancelled from the toolbar meanwhile: a loop started anyway must go
@@ -2289,7 +2345,7 @@ async function beginShare() {
     // (connected flags) is resent every 10 s, the rest goes out when it changes
     if (snapAc) snapAc.abort();
     snapAc = new AbortController();
-    void every(10000, sendSnapshots, { first: 0, signal: snapAc.signal, onError: jobError('snapshots') }).catch(() => {});   // ends with the share (abort)
+    if (!APP) void every(10000, sendSnapshots, { first: 0, signal: snapAc.signal, onError: jobError('snapshots') }).catch(() => {});   // ends with the share (abort)
   } catch (err) {
     if (publisher !== pub) return;                                    // cancelled: its own toast already said so
     log(`share failed: ${err.message}`);
@@ -2405,6 +2461,7 @@ $('shareName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.p
 $('viewStop').addEventListener('click', () => { if (viewer) { viewer.stop(); setStatus(() => T.viewStopped, 'bad'); $('viewStop').hidden = true; els.viewTxt.textContent = T.viewStopped; } });
 els.liveStop.addEventListener('click', () => stopShare('chip'));
 $('shareCopy').addEventListener('click', copyShareLink);
+$('shareSend').addEventListener('click', () => { if (APP) APP.sendLink(); });
 $('qrCopy').addEventListener('click', copyShareLink);
 $('qrHide').addEventListener('click', () => showQr(false));
 $('qrShow').addEventListener('click', () => showQr(true));
@@ -2565,7 +2622,7 @@ function renderLinkWarn() {
   const el = $('linkWarn'); if (!el) return;
   let w = null;
   if (active && !active.demo) {
-    if (!viewMode && !active.remote) w = linkWarn(linkQuality(active.lq, performance.now()));
+    if (!viewMode && !active.remote) w = linkWarn(qualityOf(active));
     else if (viewMode && !(viewer && viewer.state.reader === false)) {
       const st = readerS.status, e = st && Array.isArray(st.packs) ? st.packs.find((x) => x && x.name === active.label) : null;
       w = linkWarn(e);
@@ -3315,7 +3372,7 @@ async function tellReaderStop(of) {
   $('tvCastOverlay').addEventListener('click', () => castToTv());          // the same icon on the preview itself
   $('tvCastTest').addEventListener('click', () => castToTv({ test: true }));
   onTap($('tvCopy'), 'tv copy link', copyTvLink);
-  async function copyTvLink() { const n = tvNow(); if (!n) return; try { await navigator.clipboard.writeText(n.url); toast(T.linkCopied, 6000); } catch { toast(T.linkCopyManual, 8000); } }
+  async function copyTvLink() { const n = tvNow(); if (!n) return; try { await copyText(n.url); toast(T.linkCopied, 6000); } catch { toast(T.linkCopyManual, 8000); } }
   $('tvQrBtn').addEventListener('click', () => { const c = $('tvQr'), n = tvNow(); if (!n) return; if (c.hidden) { renderQr(n.url, c); c.hidden = false; } else c.hidden = true; });
   window.addEventListener('pagehide', () => { if (tv) { const t = tv; tv = null; tvStopped(tvS); t.stop(); } });
 })();
@@ -3336,7 +3393,7 @@ function endSheet(result) { const e = sheetEnd; sheetEnd = null; if (e) { e.resu
 async function sheetResult(e) { await e.flag.wait(true); return e.result; }
 function sheetCtx() {
   const p = active;
-  return { resume: resumeS.plan ? { plan: resumeS.plan, left: resumeS.left } : null, setup: { items: setupS.items || setupCheck(), mode: setupS.mode, facts: { browser: `${browserInfo.name} ${fmtVersion(browserInfo.version)} (${browserInfo.engine})`, os: browserInfo.os, getDevices: !!(navigator.bluetooth && typeof navigator.bluetooth.getDevices === 'function'), ver: APP_VERSION } }, reader: viewMode ? { model: readerModel(), status: readerS.status, live: !!(viewer && viewer.state.reader !== false) } : null, compat: compatS, d: p ? p.data : null, settings: p ? p.settings : null, iEmaV: p && p.iEma ? p.iEma.v : null, cutoffPct: cutFor(p).pct, cutoffV: cutFor(p).mode === 'v' ? cutFor(p).v : null, upload: uploadS, cast: castSheetCtx(), browse: browseS, logFiles: logSummary(logS.files).files, logSize: fmtSize(logSummary(logS.files).bytes), setCount: Object.keys(settingsSnapshot(settingsEntries())).length, label: p ? p.label : '', lang: langCode, liveText: viewer ? els.viewTxt.textContent : (publisher ? els.liveTxt.textContent : ''), langs: Object.keys(I18N).map((k) => ({ code: k, name: I18N[k].langName })), res: $('tvRes').dataset.value, mode: wakeS.mode, histDays: histSum().days, histSize: fmtSize(histSum().bytes) };
+  return { app: APP ? { version: APP.version, android: APP.android, find: findS, name: appS.name } : null, resume: resumeS.plan ? { plan: resumeS.plan, left: resumeS.left } : null, setup: { items: setupS.items || setupCheck(), mode: setupS.mode, facts: { browser: `${browserInfo.name} ${fmtVersion(browserInfo.version)} (${browserInfo.engine})`, os: browserInfo.os, getDevices: !!(navigator.bluetooth && typeof navigator.bluetooth.getDevices === 'function'), ver: APP_VERSION } }, reader: viewMode ? { model: readerModel(), status: readerS.status, live: !!(viewer && viewer.state.reader !== false) } : null, compat: compatS, d: p ? p.data : null, settings: p ? p.settings : null, iEmaV: p && p.iEma ? p.iEma.v : null, cutoffPct: cutFor(p).pct, cutoffV: cutFor(p).mode === 'v' ? cutFor(p).v : null, upload: uploadS, cast: castSheetCtx(), browse: browseS, logFiles: logSummary(logS.files).files, logSize: fmtSize(logSummary(logS.files).bytes), setCount: Object.keys(settingsSnapshot(settingsEntries())).length, label: p ? p.label : '', lang: langCode, liveText: viewer ? els.viewTxt.textContent : (publisher ? els.liveTxt.textContent : ''), langs: Object.keys(I18N).map((k) => ({ code: k, name: I18N[k].langName })), res: $('tvRes').dataset.value, mode: wakeS.mode, histDays: histSum().days, histSize: fmtSize(histSum().bytes) };
 }
 /** Opens a sheet; resolves with the chosen option / action id, or null when dismissed. */
 /** @returns {Promise<any>} the answer when the sheet closes (null = dismissed) */
@@ -3346,6 +3403,7 @@ function openSheet(kind) {
   const m = sheetModel(kind, sheetCtx(), T), d = sheetOpen(uiS, kind);
   $('sheetTitle').textContent = m.title;
   const lead = $('sheetLead'); lead.textContent = m.lead || ''; lead.className = 'lead' + (m.tone ? ' ' + m.tone : ''); lead.hidden = !m.lead;
+  const inp = $('sheetInput'); inp.hidden = m.input === undefined; if (!inp.hidden) { inp.value = m.input; inp.setAttribute('aria-label', m.title); }
   renderSheetProgress(m); renderSheetItems(m);
   $('sheetRows').innerHTML = m.rows.map(([k, v]) => `<div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>`).join('');
   $('sheetOpts').innerHTML = m.options.map((o) => `<button type="button" data-opt="${esc(o.id)}"${o.on ? ' class="on"' : ''}>${esc(o.label)}</button>`).join('');
@@ -3359,8 +3417,9 @@ function openSheet(kind) {
 function renderSheetProgress(m) { const p = $('sheetProg'); p.hidden = m.progress === undefined; if (!p.hidden) $('sheetBar').style.width = `${m.progress}%`; }
 function renderSheetItems(m) {
   const el = $('sheetItems'); const items = m.items || []; el.hidden = !items.length;
-  if (items.length && items[0].kind === 'check') { renderCheckItems(el, items); return; }
-  el.innerHTML = items.map((i) => `<div class="item"><span class="nm">${esc(i.name)}</span><span class="sz">${esc(i.size)}</span>${i.up ? `<button type="button" class="stBtn" data-up="${esc(i.id)}">${esc(T.browseUpload)}</button>` : ''}${i.del ? `<button type="button" class="stBtn danger" data-del="${esc(i.id)}">${esc(T.browseDel)}</button>` : ''}</div>`).join('');
+  if (items.length && items[0].kind === 'check') { delete el.dataset.html; renderCheckItems(el, items); return; }
+  const html = items.map((i) => `<div class="item"><span class="nm">${esc(i.name)}</span><span class="sz">${esc(i.size)}</span>${i.up ? `<button type="button" class="stBtn" data-up="${esc(i.id)}">${esc(T.browseUpload)}</button>` : ''}${i.del ? `<button type="button" class="stBtn danger" data-del="${esc(i.id)}">${esc(T.browseDel)}</button>` : ''}${i.add ? `<button type="button" class="stBtn" data-add="${esc(i.id)}">${esc(T.app.findAdd)}</button>` : ''}</div>`).join('');
+  if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }   // a row drawn anew under a finger loses the tap
 }
 /** The checklist rows, built as nodes: a mark, the item, its state and how to fix it, and Done for a manual step. */
 function renderCheckItems(el, items) {
@@ -3374,6 +3433,7 @@ function renderCheckItems(el, items) {
     if (i.hint) { const h = document.createElement('div'); h.className = 'ch'; h.textContent = i.hint; body.append(h); }
     row.append(mark, body);
     if (i.tog) { const b = document.createElement('button'); b.type = 'button'; b.className = 'stBtn'; b.dataset.tog = i.id; b.textContent = i.togLabel; row.append(b); }
+    if (i.fix) { const b = document.createElement('button'); b.type = 'button'; b.className = 'stBtn'; b.dataset.fix = i.id; b.textContent = i.fixLabel; row.append(b); }
     return row;
   }));
 }
@@ -3406,6 +3466,8 @@ function closeSheet(result = null, why = 'dismiss') {
     const b = e.target.closest('[data-del]'); if (b) { browseDelete(b.dataset.del).catch((err) => log(`browse: delete failed: ${err.message}`)); return; }
     const u = e.target.closest('[data-up]'); if (u) { const f = u.getAttribute('data-up'); log(`browse: upload ${f}`); void uploadLog(null, f); return; }   // any stored session, not only this one (0.9.71)
     const g = e.target.closest('[data-tog]'); if (g) setupToggle(g.getAttribute('data-tog'));
+    const x = e.target.closest('[data-fix]'); if (x) { log(`setup: open ${x.getAttribute('data-fix')}`); APP.fix(x.getAttribute('data-fix')); }
+    const n = e.target.closest('[data-add]'); if (n) addFound(n.getAttribute('data-add'));
   });
   // drag down to dismiss, like a messenger's sheet
   const box = $('sheetBox'); let y0 = null, dy = 0;
@@ -3464,12 +3526,18 @@ function renderTabs() {
 async function copyLog(btn) {
   const lbl = btn.querySelector('.lbl');
   try {
-    await navigator.clipboard.writeText(logLines.join('\n'));
-    lbl.textContent = T.copied; toast(T.copiedLog(logLines.length), 6000);
+    const text = APP ? await APP.logText() : logLines.join('\n');
+    await copyText(text);
+    lbl.textContent = T.copied; toast(T.copiedLog(text.split('\n').length), 6000);
     setTimeout(() => (lbl.textContent = T.copyLog), 1500);
   } catch { els.debug.open = true; log(T.clipBlocked); }
 }
-els.debugBtn.addEventListener('click', () => { log(`ui: Debug log button -> ${logS.on ? 'off' : 'on'}`); setLogKeep(!logS.on, true); });
+onTap(els.debugBtn, 'debug log', debugTap);
+async function debugTap() {
+  log(`ui: Debug log button -> ${logS.on ? 'off' : 'on'}`);
+  if (APP && !logS.on && (await openSheet('debugOn')) !== 'ok') return;   // the app sends it from then on with the page closed: asked, not only told
+  setLogKeep(!logS.on, true);
+}
 // Upload: the same log to clearevo.com, only after the warning is accepted.
 // The relay stores it for 90 days for the owner to read; the id is the handle.
 // The upload shows its progress in a sheet with a Cancel (owner ask 2026-09-23): XMLHttpRequest because fetch
@@ -3478,6 +3546,11 @@ const uploadS = { loaded: 0, total: 0, xhr: null };
 const UPLOAD_MS = 120000;
 async function uploadLog(btn, file = null) {
   if ((await openSheet('upload')) !== 'ok') { log('log upload: declined at the warning'); return; }
+  if (APP) {
+    toast(T.uploading, 60000);
+    try { const id = await APP.sendLog(); if (!id) throw new Error('no answer'); $('uploadId').textContent = T.uploadedId(id); $('uploadId').hidden = false; toast(T.uploadDone(id), 14000); } catch (e) { toast(T.uploadFailed(e.message), 10000); }
+    return;
+  }
   if (uploadS.xhr) { log('log upload: one is already running'); return; }
   const readerId = file ? null : await askReaderLog();                     // a viewer's own upload carries the reader's id (0.9.89)
   await flushLog();
@@ -3534,7 +3607,7 @@ async function uploadLog(btn, file = null) {
 // (a log line, no toast); a failure keeps the lines for the next run. One loop for the page; it checks the switch each run.
 const AUTO_UPLOAD_CALL_MS = 60000;
 async function autoUpload() {
-  if (!logS.on) return null;
+  if (!logS.on || APP) return null;
   const plan = autoUploadPlan(autoUp, { seq: logSeq, ring: logLines, header: logHeaderLines(), sid: logS.sid, limit: LOG_UPLOAD_MAX / 2 });
   if (!plan) return null;
   let id = null, why = '';
@@ -3599,7 +3672,8 @@ $('about').addEventListener('click', (e) => { if (e.target === $('about')) $('ab
 (function () {
   const cb = $('autoRe');
   try { const v = localStorage.getItem('batray_auto_reconnect'); if (v !== null) cb.checked = v === '1'; } catch {}
-  cb.addEventListener('change', () => { try { localStorage.setItem('batray_auto_reconnect', cb.checked ? '1' : '0'); } catch {} if (!cb.checked) for (const p of packs.values()) if (p.conn && p.conn.running) p.conn.tell('auto-off'); });
+  if (APP) cb.checked = !!APP.state.auto_connect;
+  cb.addEventListener('change', () => { if (APP) { APP.set('auto_connect', cb.checked); return; } try { localStorage.setItem('batray_auto_reconnect', cb.checked ? '1' : '0'); } catch {} if (!cb.checked) for (const p of packs.values()) if (p.conn && p.conn.running) p.conn.tell('auto-off'); });
 })();
 (function () {
   let z = +localStorage.getItem('ce_zoom') || 100;
@@ -3611,7 +3685,7 @@ $('about').addEventListener('click', (e) => { if (e.target === $('about')) $('ab
 
 for (const line of logHeaderLines()) log(line);     // typeof-guarded inside: a missing BluetoothDevice global must not abort startup
 log(`tab: store ${TAB.id} (${TAB.role}${TAB.room ? ` of room ${TAB.room.slice(0, 6)}…` : ''}) - ${TAB.why}; ${TAB.others.length} other tab record${TAB.others.length === 1 ? '' : 's'} on this device`);
-logLastRun();
+if (!APP) logLastRun();
 if (logS.on) toast(T.debugOnStart, 10000);              // the person sees at every start that the log is kept and uploaded
 // a second reader page tells this one (it waits until this page closes): say so, it explains a page the person sees
 if (!viewMode && typeof BroadcastChannel === 'function') {
@@ -3620,6 +3694,7 @@ if (!viewMode && typeof BroadcastChannel === 'function') {
 void logEnvAsync();
 // one line a minute with everything that matters, so a log of a whole night reads as a timeline
 void every(60000, () => {
+  if (APP) { void lookHistory(); return; }            // the service has its own minute line
   const p = active;
   const age = p && p.lastFrameAt ? Math.round((Date.now() - p.lastFrameAt) / 1000) : null;
   const pub = publisher ? `pub(live=${publisher.state.live} viewers=${publisher.state.viewers} sent=${publisher.state.sent} dropped=${publisher.state.dropped} sig=${publisher.state.sig})` : '';
@@ -3639,19 +3714,136 @@ async function pickLang() { const code = await openSheet('lang'); if (code && I1
 
 // The Connect buttons stay enabled without Web Bluetooth: a tap opens the compat sheet saying why and what to use
 // (owner, 2026-10-05) - a disabled button explained nothing.
-if (!navigator.bluetooth && !viewMode) setStatus(() => T.noWebBt, 'bad');
+if (!navigator.bluetooth && !viewMode && !APP) setStatus(() => T.noWebBt, 'bad');
 applyLang(detectLang());
 // Alerts (thresholds -> Chrome notifications; ntfy and the relay watchdog stay off behind NTFY_ENABLED).
 // Started after the language is set so the first render has strings.
 void awayStartClear();
 alerts = initAlerts({
-  log, T: () => T, getPacks: () => [...packs.values()], viewMode, toast,
+  app: APP, log, T: () => T, getPacks: () => [...packs.values()], viewMode, toast,
   onStatus: (st) => {
     const el = $('alertNote'); if (!el) return;
     el.hidden = !st.channels.length;
     $('alertTxt').textContent = T.alertNote(st.channels.join(' + ') + (st.watchdog ? ' + ' + T.alertWatch : ''));
   },
 });
+
+// ---- the Android app: the service's batteries, share and setup on this page ----
+/** The service's view of one battery onto its pack: a new reading, the BMS's facts, the connection. */
+function seeBattery(x) {
+  let p = packs.get(x.id);
+  if (!p) { p = new Pack(x.id, x.name, { native: true }); packs.set(p.id, p); }
+  p.device = { id: x.id, name: x.name }; p.counts = { drops: x.drops, fails: x.fails };
+  const changed = APP.follow(x) || p.shownWhy !== x.why || p.shownName !== x.name;
+  p.shownWhy = x.why; p.shownName = x.name;
+  if (x.info && JSON.stringify(x.info) !== p.infoText) { p.infoText = JSON.stringify(x.info); p.onInfo(x.info); }
+  if (x.settings && JSON.stringify(x.settings) !== p.settingsText) { p.settingsText = JSON.stringify(x.settings); p.onSettings(x.settings); }
+  if (x.reading && x.at && x.at !== p.seenAt) {
+    p.seenAt = x.at; p.take(x.reading, null, null, Date.now() - x.age_ms);
+    if (p.isActive) scheduleRender(p);
+    schedulePackBar();
+  }
+  return changed ? p : null;
+}
+function showBattery(p) {
+  const ph = p.cs.phase;
+  p.loadThunk = () => T.loading(p.label);
+  p.offlineThunk = () => (p.shownWhy ? T.disconnectedFromWhy(p.label, p.shownWhy) : T.disconnectedFrom(p.label));
+  connChanged(p);
+  if (!p.isActive) return;
+  if (ph === 'connected') setStatus(() => T.connectedTo(p.label), 'good');
+  else if (ph !== 'connecting') setStatus(p.offlineThunk, 'bad');
+  $('oneApp').hidden = ph !== 'connected';
+}
+/** Every half second: what the service says now. */
+function seeState(s) {
+  const changed = s.packs.map(seeBattery).filter(Boolean), ids = new Set(s.packs.map((x) => x.id));
+  for (const p of [...packs.values()]) if (p.native && !ids.has(p.id)) { APP.forget(p.id); removePack(p); }
+  if (!active && s.packs.length) setActive(packs.get((s.packs.find((x) => x.reading && x.phase === 'reading') || s.packs[0]).id));
+  for (const p of changed) showBattery(p);
+  const h = s.share || {};
+  if (h.on && !publisher && shareS.phase === 'off') void beginShare({ name: h.name });
+  else if (!h.on && publisher && shareS.phase === 'on') void stopShare('service');
+  if (logS.on !== !!(s.log && s.log.on)) { logS.on = !!(s.log && s.log.on); renderDebugButtons(); }
+  if ($('autoRe').checked !== !!s.auto_connect) $('autoRe').checked = !!s.auto_connect;
+  renderLinkWarn(); renderAppCard(s);
+  const setup = JSON.stringify(s.setup);
+  if (setup !== appS.setup) { appS.setup = setup; setupCheck(); renderSetupWarn(); updateSheet('checklist'); if (alerts) alerts.permission(); }
+}
+/** The card of the phone itself; drawn anew only when something on it changed (a control under a finger stays). */
+function renderAppCard(s) {
+  const h = s.share || {}, todo = checklistSummary(APP.setup(setupS.done)), un = h.on && h.unproven ? T.app.unproven(h.unproven) : '';
+  const key = JSON.stringify([langCode, s.packs.map((x) => [x.id, x.name]), s.watch, un, todo, s.auto_start, s.can_reset, s.bt_reset]);
+  if (key === appS.card) return;
+  appS.card = key;
+  $('appCard').hidden = false; $('appIdle').hidden = !!s.watch || !s.packs.length;
+  $('appUnproven').hidden = !un; $('appUnproven').textContent = un;
+  $('appAuto').checked = !!s.auto_start; $('appBtRow').hidden = !s.can_reset; $('appBt').checked = !!s.bt_reset;
+  $('appSetup').textContent = T.app.setupLine(todo.missing.length + todo.todo.length);
+  $('appPacks').hidden = !s.packs.length;
+  $('appPacks').replaceChildren(...s.packs.map((x) => {
+    const row = document.createElement('div'); row.className = 'stRow';
+    const nm = document.createElement('div'); nm.className = 'stName'; nm.textContent = x.name;
+    const bs = document.createElement('div'); bs.className = 'stBtns';
+    for (const [what, label] of [['rename', T.app.rename], ['remove', T.app.remove]]) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = `stBtn${what === 'remove' ? ' danger' : ''}`; b.textContent = label; b.setAttribute('aria-label', `${label}: ${x.name}`);
+      onTap(b, `battery ${what}`, () => editBattery(what, x));
+      bs.append(b);
+    }
+    row.append(nm, bs);
+    return row;
+  }));
+}
+async function editBattery(what, x) {
+  appS.name = x.name;
+  if (await openSheet(what === 'rename' ? 'renameBat' : 'removeBat') !== 'ok') return;
+  if (what === 'remove') { APP.remove(x.id); return; }
+  const n = $('sheetInput').value.trim();
+  if (n) APP.rename(x.id, n);
+}
+/** The search for a battery: this app's device chooser. */
+async function openFind() {
+  findS.rows = []; findS.why = '';
+  findS.perm = APP.lacks('app_near');
+  if (findS.perm) {
+    if (await openSheet('find') !== 'allow') return;
+    APP.fix('app_near');
+    for (let i = 0; i < 120 && APP.lacks('app_near'); i++) await sleep(500);   // Android's own question is on the screen
+    if (APP.lacks('app_near')) return;
+    findS.perm = false;
+  }
+  const closed = new AbortController(), shut = openSheet('find');
+  void shut.finally(() => closed.abort());
+  try {
+    await every(1000, () => { const f = APP.find(); findS.rows = f.rows; findS.why = f.why; updateSheet('find'); }, { first: 0, signal: closed.signal, onError: jobError('find') });
+  } catch (e) { if (!isAbort(e)) throw e; } finally { APP.findStop(); }
+}
+function addFound(addr) {
+  const x = findS.rows.find((f) => f.id === addr); if (!x) return;
+  if (!APP.add(x.name || `JK ${x.last}`, addr)) { toast(T.app.findFull, 6000); return; }
+  userPickedPack = true; closeSheet('added', 'added');
+}
+function startApp() {
+  for (const id of ['tvCastOverlay', 'tvCastRow', 'tvCastTest', 'gaNote', 'toneRow', 'keepAwakeRow', 'emptyWhyNone', 'memUse']) { const el = $(id); if (el) el.hidden = true; }
+  $('autoResume').closest('label').hidden = true; $('demoBtn').hidden = false; $('emptyWhy').hidden = false;
+  $('appAuto').addEventListener('change', () => APP.set('auto_start', $('appAuto').checked));
+  $('appBt').addEventListener('change', () => APP.set('bt_reset', $('appBt').checked));
+  $('appStart').addEventListener('click', () => APP.watch());
+  $('appSetup').addEventListener('click', openChecklist);
+  onTap($('appExit'), 'exit', askExit);
+  // Android's Back: a sheet, then the History tab, then out of the app
+  window.batrayBack = () => { if (!uiS.sheet && uiS.tab === 'now') return false; history.back(); return true; };
+  APP.pushSettings();
+  if (APP.state.packs) seeState(APP.state);
+  void APP.run(seeState, (e) => log(`ERROR state: ${e.stack || e.message}`));
+  if (APP.crashed) void askCrash();
+}
+async function askExit() { if (await openSheet('exitApp') === 'ok') APP.exit(); }
+async function askCrash() {
+  if (await openSheet('crashed') !== 'ok') return;
+  try { const id = await APP.sendLog(); toast(T.uploadDone(id), 14000); } catch (e) { toast(T.uploadFailed(e.message), 10000); }
+}
+
 void startStore();
 async function startStore() { await initHistory(); await initLogStore(); }
 log(compatLogLine(viewMode ? 'viewer' : 'reader', browserInfo, compatCheck(viewMode ? 'viewer' : 'reader', browserInfo, compatFeatures())));
@@ -3659,4 +3851,5 @@ if (viewMode) void startView();
 else if (new URLSearchParams(location.search).has('demo')) runDemo();
 statusTick('start');
 bootMark('ready');
-if (!viewMode) { void refreshPermitted(); void startResume(); }
+if (APP) startApp();
+else if (!viewMode) { void refreshPermitted(); void startResume(); }

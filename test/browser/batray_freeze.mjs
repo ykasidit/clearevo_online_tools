@@ -22,7 +22,7 @@
 // serves public/ on 8077), or: BASE=... node batray_freeze.mjs
 import { OWNER_32S_CELL, AIO_32S_DEV } from '../batray_frames.js';
 
-const PORT = 8077, CDP = 9333;
+const PORT = +(process.env.PORT || 8077), CDP = +(process.env.CDP || 9333);
 const BASE = process.env.BASE || `http://127.0.0.1:${PORT}`;
 const STALE_MS = 12000;                       // must match jkbms.js
 

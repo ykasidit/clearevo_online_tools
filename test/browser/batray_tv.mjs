@@ -22,7 +22,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const PORT = 8077, CDP = 9333;
+const PORT = +(process.env.PORT || 8077), CDP = +(process.env.CDP || 9333);
 const BASE = process.env.BASE || `http://127.0.0.1:${PORT}`;
 // A full ffmpeg (with the mov demuxer and a VP9 decoder) is needed for the decode
 // check; Playwright's bundled one has neither. `pip install imageio-ffmpeg` provides one.

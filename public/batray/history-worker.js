@@ -30,10 +30,18 @@
 // site deploy rule; this note also gives the file a new hash so browsers fetch it again instead of reusing the
 // year-long cached copy that had no header.
 import sqlite3InitModule from './sqlite3.js';
-import { isCorruptError } from './history-logic.js';
-import { ensureSchema, insertRows, rowsAfter, lastRows, buckets, energyWh, cutDay, span, dayInfo, dayCount, dbBytes, mergeFrom, looksLikeDayDb } from './history-sql.js';
 import { storeDirs, storeOfDir, storeOfLogDir, validTabId } from './tab-logic.js';
 import { sleep } from './sync.js';
+
+// The rules (core.js) load with a top-level await. Imported the usual way they held back this whole module, and the
+// messages the page had sent meanwhile found no handler and were lost: the store never opened. So they load beside it,
+// and every call waits for them (in order: `config` stays first).
+let isCorruptError, ensureSchema, insertRows, rowsAfter, lastRows, buckets, energyWh, cutDay, span, dayInfo, dayCount, dbBytes, mergeFrom, looksLikeDayDb;
+const rules = loadRules();
+async function loadRules() {
+  ({ isCorruptError } = await import('./history-logic.js'));
+  ({ ensureSchema, insertRows, rowsAfter, lastRows, buckets, energyWh, cutDay, span, dayInfo, dayCount, dbBytes, mergeFrom, looksLikeDayDb } = await import('./history-sql.js'));
+}
 
 const DIR = 'batray-history';           // text files: one logs directory per store (and old day files from before 0.9.40, unread)
 // One store per tab (0.9.77): the page names its store first ('config'); the SQLite pool's directory and the debug-log
@@ -357,11 +365,12 @@ self.onmessage = (ev) => { void runOp(ev.data || {}); };
 /** One op: its reply (or its error) goes back with its id; the page's call waits on that. */
 async function runOp({ id, op, args }) {
   try {
+    await rules;
     if (!ops[op]) throw new Error('unknown op ' + op);
     const r = await ops[op](args || {});
     self.postMessage({ id, ok: true, r });
   } catch (e) {
-    if (isCorruptError(e)) {                                                // the file is damaged: close it, name the day, raise
+    if (isCorruptError && isCorruptError(e)) {                                                // the file is damaged: close it, name the day, raise
       const day = (args && args.day) || touching; close(day);
       const msg = `${day} database is corrupt (${op}): ${(e && e.message) || e}`; wlog(msg);
       self.postMessage({ id, ok: false, error: msg, name: 'CorruptError', data: { day, op } }); return;

@@ -15,6 +15,9 @@ interface Performance {
 }
 interface Document { wasDiscarded: boolean; }
 interface Window {
+  shell: any;
+  batrayBack: any;
+  batrayAnswer: any;
   __batrayTest: any;
   __onGCastApiAvailable: any;
   __batrayBoot: any;

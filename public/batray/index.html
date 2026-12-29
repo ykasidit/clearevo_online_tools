@@ -133,7 +133,7 @@ pre#log{background:#050b12;border:1px solid #1c3550;border-radius:6px;padding:10
 .demobtn:disabled{background:#183350;border-color:#26476a;color:#7f97ad;cursor:default;box-shadow:none}
 #empty[hidden]{display:none}
 #empty{display:flex;flex-direction:column;align-items:center;text-align:center;color:#9fb3c8;gap:12px;padding:26px 16px 10px}
-#empty svg{width:88px;height:88px;filter:drop-shadow(0 2px 6px rgba(0,0,0,.5))}
+#empty>svg{width:88px;height:88px;filter:drop-shadow(0 2px 6px rgba(0,0,0,.5))}
 #emptyTxt{font:14px Tahoma,'Segoe UI',sans-serif;max-width:520px;line-height:1.5}
 #emptyWhy{font:12px Tahoma,'Segoe UI',sans-serif;max-width:520px;line-height:1.5;color:#7f97ad}
 #loading{display:none;position:sticky;top:0;z-index:4;margin:-12px -14px 10px;background:#0d1f33;border-bottom:1px solid #1c3550;color:#8fd8ff;font:600 11px Tahoma,sans-serif;padding:6px 12px 7px;align-items:center;gap:10px}
@@ -296,7 +296,7 @@ body.lowpower #fDash.chg,body.lowpower #fDash.dis,body.lowpower .chipbar .dot,bo
     </div>
     <span id="stat">ready</span>
   </div>
-  <div id="liveChip" class="chipbar" hidden><span class="dot"></span><span id="liveTxt"></span><button id="shareCopy" type="button" class="linkbtn" data-i18n="copyLink">copy link</button><button id="qrShow" type="button" class="linkbtn" hidden data-i18n="qrShow">show QR</button><input id="shareLink" readonly hidden><button id="liveStop" type="button" class="linkbtn" data-i18n="shareStop">stop sharing</button></div>
+  <div id="liveChip" class="chipbar" hidden><span class="dot"></span><span id="liveTxt"></span><button id="shareCopy" type="button" class="linkbtn" data-i18n="copyLink">copy link</button><button id="shareSend" type="button" class="linkbtn" hidden></button><button id="qrShow" type="button" class="linkbtn" hidden data-i18n="qrShow">show QR</button><input id="shareLink" readonly hidden><button id="liveStop" type="button" class="linkbtn" data-i18n="shareStop">stop sharing</button></div>
   <div id="viewChip" class="chipbar" hidden><span class="dot"></span><span id="viewTxt"></span><button id="viewStop" type="button" class="linkbtn" hidden data-i18n="cancel">Cancel</button></div>
   <div class="serverNote" id="serverNote" hidden></div>
   <div id="packBar" hidden></div>
@@ -474,6 +474,15 @@ body.lowpower #fDash.chg,body.lowpower #fDash.dis,body.lowpower .chipbar .dot,bo
           <video id="keepVideo" loop playsinline preload="none" width="16" height="16" aria-hidden="true" tabindex="-1" style="position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:0.02;pointer-events:none"></video>
         </div>
       </div>
+      <div class="card" id="appCard" data-tab="now" hidden>
+        <h2><span data-i18n="cardH"></span> <span class="note" data-i18n="cardNote"></span></h2>
+        <div class="check warn" id="appIdle" role="status" hidden><span data-i18n="notWatching"></span> <button type="button" id="appStart" class="stBtn" data-i18n="start"></button></div>
+        <div class="check warn" id="appUnproven" hidden></div>
+        <div class="storage" id="appPacks"></div>
+        <div class="check"><label class="chk"><input type="checkbox" id="appAuto"> <span data-i18n="autoStart"></span></label></div>
+        <div class="check" id="appBtRow" hidden><label class="chk"><input type="checkbox" id="appBt"> <span data-i18n="btReset"></span></label></div>
+        <div class="check"><button type="button" id="appSetup" class="stBtn"></button> <button type="button" id="appExit" class="stBtn" data-i18n="exit"></button></div>
+      </div>
       <details class="card" id="alertsCard" data-tab="now">
         <summary><span data-i18n="alertsH">Alerts</span> <span class="note" data-i18n="alertsNote">Chrome notifications when the battery needs you</span></summary>
         <div id="alertsBody"></div>
@@ -490,9 +499,9 @@ body.lowpower #fDash.chg,body.lowpower #fDash.dis,body.lowpower .chipbar .dot,bo
     <button type="button" data-tab-btn="now" class="on"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 1h4M8 12h8"/></svg><span data-i18n="tabNow">Now</span></button>
     <button type="button" data-tab-btn="history"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 5-8 4 5"/><path d="M3 21h18"/></svg><span data-i18n="tabHistory">History</span></button>
   </nav>
-  <div class="status-bar"><p><span data-i18n="privacy">Runs in your browser - battery data stays on this device unless you turn on Share live or Show on TV</span> (Google Analytics: visit stats only - <a href="/tools-privacy/" target="_blank" rel="noopener" data-i18n="verify">verify</a>) - <a href="/blog/2026/09/11/how_to_monitor_your_jk_bms_battery_in_your_browser/" target="_blank" rel="noopener" data-i18n="howto">how to use</a> - <a href="/tools/" target="_blank" rel="noopener" data-i18n="tools">tools</a> - <a href="https://www.clearevo.com/">clearevo</a> - © 2026 Kasidit Yusuf, GPL v2 - <span id="sbVer"></span><span id="wake" hidden> - ☀ <span data-i18n="wakeOn">screen kept awake while connected</span></span><span id="wakeVideo" hidden> - 🎞 <span data-i18n="wakeVideo">a silent video keeps the screen on</span></span><span id="alertNote" hidden> - 🔔 <span id="alertTxt"></span></span><span id="tvNote" hidden> - 📺 <span data-i18n="tvNote">showing on TV: the picture goes through clearevo.com unencrypted</span></span><span id="liveNote" hidden> - 🔒 <span data-i18n="liveNote">sharing live: readings are encrypted on this device with a key that exists only in the share link</span></span></p></div>
+  <div class="status-bar"><p><span data-i18n="privacy">Runs in your browser - battery data stays on this device unless you turn on Share live or Show on TV</span> <span id="gaNote">(Google Analytics: visit stats only - <a href="/tools-privacy/" target="_blank" rel="noopener" data-i18n="verify">verify</a>)</span> - <a href="/blog/2026/09/11/how_to_monitor_your_jk_bms_battery_in_your_browser/" target="_blank" rel="noopener" data-i18n="howto">how to use</a> - <a href="/tools/" target="_blank" rel="noopener" data-i18n="tools">tools</a> - <a href="https://www.clearevo.com/">clearevo</a> - © 2026 Kasidit Yusuf, GPL v2 - <span id="sbVer"></span><span id="wake" hidden> - ☀ <span data-i18n="wakeOn">screen kept awake while connected</span></span><span id="wakeVideo" hidden> - 🎞 <span data-i18n="wakeVideo">a silent video keeps the screen on</span></span><span id="alertNote" hidden> - 🔔 <span id="alertTxt"></span></span><span id="tvNote" hidden> - 📺 <span data-i18n="tvNote">showing on TV: the picture goes through clearevo.com unencrypted</span></span><span id="liveNote" hidden> - 🔒 <span data-i18n="liveNote">sharing live: readings are encrypted on this device with a key that exists only in the share link</span></span></p></div>
 </div>
-<div id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetTitle"><div class="sheetBack" id="sheetBack"></div><div class="sheetBox" id="sheetBox"><div class="grab"></div><h3 id="sheetTitle"></h3><p class="lead" id="sheetLead"></p><div class="prog" id="sheetProg" hidden><div class="bar" id="sheetBar" style="width:0%"></div></div><div class="rows" id="sheetRows"></div><div class="items" id="sheetItems"></div><div class="opts" id="sheetOpts"></div><div class="acts" id="sheetActs"></div></div></div>
+<div id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetTitle"><div class="sheetBack" id="sheetBack"></div><div class="sheetBox" id="sheetBox"><div class="grab"></div><h3 id="sheetTitle"></h3><p class="lead" id="sheetLead"></p><div class="prog" id="sheetProg" hidden><div class="bar" id="sheetBar" style="width:0%"></div></div><input type="text" id="sheetInput" maxlength="32" autocomplete="off" hidden><div class="rows" id="sheetRows"></div><div class="items" id="sheetItems"></div><div class="opts" id="sheetOpts"></div><div class="acts" id="sheetActs"></div></div></div>
 <div id="toast" hidden></div>
 <div id="about">
   <div class="box">

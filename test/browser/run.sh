@@ -73,6 +73,7 @@ fresh_chrome; node batray_resume.mjs || rc=1
 node batray_push.mjs || rc=1
 node batray_tone.mjs || rc=1
 node batray_histoff.mjs || rc=1
+node batray_app_page.mjs || rc=1          # the page as the Android app's screen: its own server and browser
 node btgnss_viewer.mjs || rc=1             # its own server and Chrome (port 9471)
 node btgnss_open.mjs || rc=1               # its own server and browser: what is seen while a link opens
 for t in review_share1_*.mjs review_share2_*.mjs; do node "$t" || rc=1; done   # the live viewer, review rounds 1 and 2

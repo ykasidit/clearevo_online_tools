@@ -14,7 +14,7 @@
 //
 // The debug log must carry everything needed to debug from the log alone, and
 // Upload log must ask first, then send header + lines to the relay.
-const PORT = 8077, CDP = 9333;
+const PORT = +(process.env.PORT || 8077), CDP = +(process.env.CDP || 9333);
 const BASE = process.env.BASE || `http://127.0.0.1:${PORT}`;
 const targets = await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json();
 const page = targets.find((t) => t.type === 'page');

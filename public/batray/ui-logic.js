@@ -167,9 +167,10 @@ export function sheetModel(kind, ctx, T) {
       const sum = checklistSummary(c.items);
       m.title = T.setupTitle;
       m.lead = `${T.setupLead(sum.ready, sum.total)}${c.mode === 'connect' && !sum.ok ? ` ${T.setupContinueNote}` : ''}`;
-      m.items = c.items.map((i) => ({ id: i.id, kind: 'check', state: i.state, name: T.setupItem[i.id] || i.id, size: T.setupState[i.state], hint: i.state === 'ok' || i.state === 'done' || i.state === 'off' ? '' : (T.setupHow[i.id] || ''), tog: !!i.manual, togLabel: i.state === 'done' ? T.setupUndo : T.setupMark }));
+      m.items = c.items.map((i) => ({ id: i.id, kind: 'check', state: i.state, name: T.setupItem[i.id] || i.id, size: T.setupState[i.state], hint: i.state === 'ok' || i.state === 'done' || i.state === 'off' ? '' : (i.maker ? T.app.maker[i.maker] : T.setupHow[i.id] || ''), tog: !!i.manual, togLabel: i.state === 'done' ? T.setupUndo : T.setupMark, fix: !!i.fix, fixLabel: T.app.fix }));
       const f = c.facts || {};
-      m.rows.push([T.rsBrowser, `${f.browser || '?'}${f.os ? ` · ${OS_LABEL[f.os] || f.os}` : ''}`], [T.setupFlag, f.getDevices ? T.setupFlagOn : T.setupFlagOff], [T.rsVersion, `BatRay ${f.ver || ''}`]);
+      if (ctx.app) m.rows.push([T.app.android, String(ctx.app.android)], [T.rsVersion, `BatRay ${ctx.app.version}`]);
+      else m.rows.push([T.rsBrowser, `${f.browser || '?'}${f.os ? ` · ${OS_LABEL[f.os] || f.os}` : ''}`], [T.setupFlag, f.getDevices ? T.setupFlagOn : T.setupFlagOff], [T.rsVersion, `BatRay ${f.ver || ''}`]);
       m.actions = c.mode === 'connect'
         ? [{ id: 'go', label: sum.ok ? T.btConnect : T.setupAnyway, primary: true }, { id: 'cancel', label: T.cancel, primary: false }]
         : [{ id: 'ok', label: T.close, primary: true }];
@@ -224,6 +225,20 @@ export function sheetModel(kind, ctx, T) {
       m.actions.push(anyway ? { id: 'cancel', label: T.cancel, primary: false } : { id: 'ok', label: T.close, primary: !c.help.url });
       break;
     }
+    // the Android app's own sheets (native.js): what a browser's device chooser, tab or settings do there
+    case 'find': {
+      const f = ctx.app.find;
+      m.title = T.app.findTitle;
+      m.lead = f.perm ? T.app.findPerm : f.why || (f.rows.length ? T.app.findLooking : `${T.app.findLooking} ${T.app.findNone}`);
+      m.items = f.perm ? [] : f.rows.map((x) => ({ id: x.id, name: x.name || T.app.findName, size: `${x.jk ? 'JK · ' : ''}…${x.last} · ${T.app.sig[x.signal]}`, add: true }));
+      m.actions = f.perm ? [{ id: 'allow', label: T.app.findAllow, primary: true }, { id: 'cancel', label: T.cancel, primary: false }] : [{ id: 'cancel', label: T.cancel, primary: false }];
+      break;
+    }
+    case 'renameBat': m.title = T.app.renameTitle(ctx.app.name); m.input = ctx.app.name; m.actions = [{ id: 'cancel', label: T.cancel, primary: false }, { id: 'ok', label: T.app.save, primary: true }]; break;
+    case 'removeBat': m.title = T.app.removeTitle(ctx.app.name); m.lead = T.app.removeBody; m.actions = [{ id: 'cancel', label: T.cancel, primary: false }, { id: 'ok', label: T.app.remove, primary: true }]; break;
+    case 'exitApp': m.title = T.app.exitTitle; m.lead = T.app.exitBody; m.actions = [{ id: 'cancel', label: T.cancel, primary: false }, { id: 'ok', label: T.app.exit, primary: true }]; break;
+    case 'crashed': m.title = T.app.crashTitle; m.lead = T.app.crashBody; m.actions = [{ id: 'cancel', label: T.cancel, primary: false }, { id: 'ok', label: T.app.debugGo, primary: true }]; break;
+    case 'debugOn': m.title = T.debugLog; m.lead = T.app.debugAsk; m.actions = [{ id: 'cancel', label: T.cancel, primary: false }, { id: 'ok', label: T.app.debugGo, primary: true }]; break;
     case 'resetSettings':
       m.title = T.resetTitle; m.lead = T.resetBody(ctx.setCount || 0); m.tone = 'act';
       m.actions = [{ id: 'cancel', label: T.cancel, primary: false }, { id: 'ok', label: T.resetGo, primary: true }];

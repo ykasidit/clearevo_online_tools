@@ -30,7 +30,8 @@ const TICK_MS = 5000, HEARTBEAT_MS = 60000, NTFY_MS = 10000;
 // account). Chrome notifications only, until a delivery path is settled.
 export const NTFY_ENABLED = false;
 
-export function initAlerts({ log, T, getPacks, viewMode, onStatus, toast = (_msg) => {} }) {
+export function initAlerts({ log, T, getPacks, viewMode, onStatus, toast = (_msg) => {}, app = null }) {
+  const ntfyOn = NTFY_ENABLED || !!app;                         // the app posts from the phone's own address: ntfy takes that
   let settings;
   try { settings = loadSettings(JSON.parse(localStorage.getItem(STORE) || 'null')); } catch { settings = defaultSettings(); }
   const ev = new Evaluator(settings);
@@ -40,11 +41,13 @@ export function initAlerts({ log, T, getPacks, viewMode, onStatus, toast = (_msg
   let swReg = null;
   let lastHeartbeat = 0, watchSilent = false;
 
-  function save() { try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch { /* */ } ev.setSettings(settings); render(); onStatus(status()); }
+  function save() { try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch { /* */ } if (app) app.pushSettings(); ev.setSettings(settings); render(); onStatus(status()); }
+  /** Whether this device shows notifications: Android's switch for the app, else the browser's permission. */
+  const permission = () => (app ? (app.lacks('app_notify') ? 'denied' : 'granted') : typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
   function status() {
     const on = [];
-    if (NTFY_ENABLED && settings.channels.ntfy && ntfyOk(settings.ntfy)) on.push('ntfy');
-    if (settings.channels.chrome && Notification.permission === 'granted') on.push('chrome');
+    if (ntfyOn && settings.channels.ntfy && ntfyOk(settings.ntfy)) on.push('ntfy');
+    if (settings.channels.chrome && permission() === 'granted') on.push(app ? T().alerts.chrome : 'chrome');
     return { channels: on, watchdog: NTFY_ENABLED && settings.watchdog.on && settings.channels.ntfy && ntfyOk(settings.ntfy), watchSilent };
   }
 
@@ -131,11 +134,11 @@ export function initAlerts({ log, T, getPacks, viewMode, onStatus, toast = (_msg
   function render() {
     const A = T().alerts;
     const ch = settings.channels, n = settings.ntfy, w = settings.watchdog;
-    const perm = typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
+    const perm = permission();
     $('alertsBody').innerHTML = `
       <div class="agrp"><b>${A.channelsH}</b>
-        ${NTFY_ENABLED ? `<label class="chk"><input type="checkbox" id="alNtfy" ${ch.ntfy ? 'checked' : ''}> ntfy</label>` : ''}
-        <div class="arow" ${ch.ntfy && NTFY_ENABLED ? '' : 'hidden'} id="alNtfyRow">
+        ${ntfyOn ? `<label class="chk"><input type="checkbox" id="alNtfy" ${ch.ntfy ? 'checked' : ''}> ntfy</label>` : ''}
+        <div class="arow" ${ch.ntfy && ntfyOn ? '' : 'hidden'} id="alNtfyRow">
           <input id="alServer" value="${esc(n.server)}" placeholder="https://ntfy.sh" size="18"> / <input id="alTopic" value="${esc(n.topic)}" placeholder="${A.topicPh}" size="16"> <input id="alToken" value="${esc(n.token)}" placeholder="${A.tokenPh}" size="14" type="password">
           <button class="linkbtn" id="alNtfyTest">${A.test}</button>
           <div class="note">${A.ntfyNote}</div>
@@ -160,11 +163,16 @@ export function initAlerts({ log, T, getPacks, viewMode, onStatus, toast = (_msg
       </div>`;
     async function chromeToggled(on) {
       ch.chrome = on;
+      if (app) { if (on && app.lacks('app_notify')) app.fix('app_notify'); save(); return; }
       try { if (on) await ensureChrome(); } catch (e) { log(`chrome notifications: ${e.message}`); toast(e.message); }
       save();
     }
-    async function testNtfy() { try { await sendNtfy(A.testTitle, A.testBody, 3, 'test_tube'); log('ntfy test sent'); } catch (e) { log(`ntfy test failed: ${e.message}`); toast(`ntfy: ${e.message}`); } }   // a toast, never alert() (house rule)
-    async function testChrome() { try { await ensureChrome(); await sendChrome(A.testTitle, A.testBody, 'test'); } catch (e) { log(`chrome test failed: ${e.message}`); toast(e.message); } }
+    async function testInApp() {
+      if (!ntfyOk(n)) { toast(A.ntfyBad); return; }
+      try { const x = await app.testNtfy({ server: n.server, topic: n.topic, token: n.token }); toast(x && x.ok ? A.sent : `ntfy: ${(x && x.why) || '?'}`); } catch (e) { toast(`ntfy: ${e.message}`); }
+    }
+    async function testNtfy() { if (app) { await testInApp(); return; } try { await sendNtfy(A.testTitle, A.testBody, 3, 'test_tube'); log('ntfy test sent'); } catch (e) { log(`ntfy test failed: ${e.message}`); toast(`ntfy: ${e.message}`); } }   // a toast, never alert() (house rule)
+    async function testChrome() { if (app) { if (app.lacks('app_notify') || !app.testAlert()) app.fix('app_notify'); return; } try { await ensureChrome(); await sendChrome(A.testTitle, A.testBody, 'test'); } catch (e) { log(`chrome test failed: ${e.message}`); toast(e.message); } }
     const on = (id, evn, fn) => { const el = $(id); if (el) el.addEventListener(evn, fn); };
     on('alNtfy', 'change', (e) => { ch.ntfy = e.target.checked; if (!ch.ntfy && w.on) { w.on = false; void stopWatch(); } save(); });
     on('alChrome', 'change', (e) => { void chromeToggled(e.target.checked); });
@@ -189,9 +197,9 @@ export function initAlerts({ log, T, getPacks, viewMode, onStatus, toast = (_msg
     if (!swReg && 'serviceWorker' in navigator) { try { swReg = await navigator.serviceWorker.register('/batray/sw.js'); await navigator.serviceWorker.ready; } catch (e) { log(`service worker: ${e.message}`); } }
   }
 
-  if ('serviceWorker' in navigator) void findServiceWorker();
+  if (!app && 'serviceWorker' in navigator) void findServiceWorker();
   render();
-  void every(TICK_MS, tick, { onError: (e) => log(`ERROR alerts tick: ${e.message}`) });   // a loop: a slow notify never overlaps the next tick
+  if (!app) void every(TICK_MS, tick, { onError: (e) => log(`ERROR alerts tick: ${e.message}`) });   // a loop: a slow notify never overlaps the next tick
   onStatus(status());
-  return { rerender: render, status, tick, notify };
+  return { rerender: () => { render(); onStatus(status()); }, status, tick, notify: app ? () => {} : notify, permission: () => { render(); onStatus(status()); } };   // in the app its service evaluates and tells
 }
