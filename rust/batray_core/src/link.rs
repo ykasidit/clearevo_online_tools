@@ -15,10 +15,13 @@ pub const RECONNECT_MAX_S: f64 = 60.0;
 pub const CONNECT_TRIES: i64 = 3;
 pub const CONNECT_GAP_MS: i64 = 1500;
 
+/// Bits of the fault line that are news, not faults: "fully charged", the GPS module, the password reminder.
+pub const NEWS_BITS: u32 = 1 << 4 | 1 << 18 | 1 << 19 | 1 << 28;
+
 pub fn constants() -> Value {
     json!({"STALE_MS": num(STALE_MS), "STARTUP_MS": num(STARTUP_MS), "NUDGE_MS": num(NUDGE_MS), "HANDSHAKE_WAIT_MS": num(HANDSHAKE_WAIT_MS),
         "STARTUP_QUICK_MS": num(STARTUP_QUICK_MS), "STARTUP_QUICK_ASKS": num(STARTUP_QUICK_ASKS), "RECONNECT_MAX_S": num(RECONNECT_MAX_S),
-        "ERROR_BITS": jkbms::ERROR_BITS, "CONNECT_TRIES": CONNECT_TRIES, "CONNECT_GAP_MS": CONNECT_GAP_MS})
+        "ERROR_BITS": jkbms::ERROR_BITS, "NEWS_BITS": NEWS_BITS, "CONNECT_TRIES": CONNECT_TRIES, "CONNECT_GAP_MS": CONNECT_GAP_MS})
 }
 
 /// Gone: quiet past the limit once this link gave data, or up without any for startup_ms. A frame older than the

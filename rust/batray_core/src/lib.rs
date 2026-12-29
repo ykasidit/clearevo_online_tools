@@ -12,6 +12,7 @@ pub mod link;
 pub mod share;
 pub mod sql;
 pub mod status;
+pub mod words;
 
 use js::{num, opt};
 use serde_json::{json, Value};
@@ -77,6 +78,7 @@ fn run(name: &str, a: &[Value]) -> Result<Value, String> {
         "status" => status::snapshot(v(0)),
         "status_changed" => status::changed(v(0), v(1)).into(),
         "status_due" => status::due(v(0)).into(),
+        "say" => words::say(t(0), t(1), v(2)).into(),
         "phone_power" => status::phone_power(v(0), v(1)),
         "last_hour" => status::prune(js::list(v(0)), need(1)?)
             .into_iter()

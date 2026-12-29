@@ -89,6 +89,8 @@ export function swMajor(sw) {
 export const ERROR_BITS = CORE.link.ERROR_BITS;
 /** The names of the bits that are set (rust/jkbms ERROR_BITS). */
 export function errorLabels(bits) { return core('fault_names', bits >>> 0); }
+/** The faults among them: not "fully charged", the GPS module or the password reminder (alerts). */
+export function alarmLabels(bits) { return core('fault_names', bits >>> 0, CORE.link.NEWS_BITS); }
 
 export const CHARGE_STATUS = ['Bulk', 'Absorption', 'Float'];
 export const BATTERY_TYPE = ['LiFePO4', 'Li-ion', 'LTO'];
