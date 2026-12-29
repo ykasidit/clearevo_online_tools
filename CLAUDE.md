@@ -52,8 +52,10 @@ holds for its port in `panels/` (`node --test test/*.test.mjs`).
   repo); in a cloud session only a separate limited account, its key deleted after.
 - **Names:** never name an employer, customer, operator or vendor anywhere (code, docs, commits, store text) unless
   the owner put it there. Pronouns for anyone unnamed: they/them.
-- **BatRay flavor:** never build or publish the `batray` flavor of bluetooth_gnss. BatRay (the browser app) is parked
-  (tools `CLAUDE.md`).
+- **BatRay for Android** (owner, 2026-12-29: "do the stringray apk flavor maybe name it batray"): its own app
+  (`com.clearevo.batray`) and Gradle project in `bluetooth_gnss/batray_app` (its README; plan
+  `docs/stingray_plan.md`), never a flavor of `android/`. APKs go to the owner only; publishing it anywhere is his word.
+  The old `batray` flavor of bluetooth_gnss stays gone. BatRay the web page is changed only when he asks.
 - **Questions and decisions** for the owner go into `bluetooth_gnss/TODO.md` (owner: "put all further questions and
   decisions gaps etc in todo"), not only into a chat.
 - **Review method (owner):** after a phase or a fix round, an independent reviewer (a separate agent in review mode,
@@ -905,7 +907,7 @@ from Dart sources are frozen in `panels/test/support/frozen_dart.json`. See "Rel
   the phone or is stored goes into it first. `tool/store/shots.mjs` + `compose.mjs` make the listing's pictures. Play
   takes the APK (the app is not in Play App Signing, an AAB is refused).
 - Signing: `../key.properties` only; never print, commit or move keys or passwords.
-- Never build or publish `batray`. No staged rollouts or beta tracks unless the owner asks.
+- BatRay for Android is not published until the owner says so (section 1). No staged rollouts or beta tracks unless the owner asks.
 - Store text and README change in the same release as the code they describe.
 
 ## 13. Architecture and product facts
