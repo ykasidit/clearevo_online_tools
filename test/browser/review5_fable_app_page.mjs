@@ -24,7 +24,7 @@ import { createRequire } from 'node:module';
 import readline from 'node:readline';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
-const repo = path.resolve(import.meta.dirname, '../..'), root = path.resolve(process.env.PAGE || path.join(repo, 'public/batray')), shots = process.argv[2] || '';
+const repo = path.resolve(import.meta.dirname, '../..'), root = path.resolve(process.env.PAGE || path.join(repo, 'public/batray'));
 const { decodeCellInfo, decodeDeviceInfo, decodeSettings } = await import(path.join(repo, 'public/batray/jkbms.js'));
 const { demoState, buildDemoFrame, buildDemoDeviceInfo, buildDemoSettings } = await import(path.join(repo, 'public/batray/demo.js'));
 let fails = 0;
@@ -52,6 +52,7 @@ await new Promise((ok) => { srv.listen(Number(process.env.PORT || 9731), '127.0.
 const BASE = `http://127.0.0.1:${srv.address().port}/batray/index.html`;
 
 /** The app's bridge as the page sees it (bluetooth_gnss/batray_app main_activity.java, shell_calls.java). */
+// eslint-disable-next-line no-shadow -- runs in the page: its own copies of the reading, the facts and the settings
 function pretend({ real, info, settings, first }) {
   const w = window, KEEP = 'pretend';
   const base = { version: '1.0.0', watch: true, running: true, packs: [], share: { on: false, name: '', link: null, proven: false, unproven: '', state: 'off', viewers: 0, why: '' }, tv: [], log: { on: false, sent_at: 0, why: '', id: '', bytes: 24000 },
@@ -84,7 +85,7 @@ function pretend({ real, info, settings, first }) {
 
 const browser = await chromium.launch();
 async function open(viewport, over = {}) {
-  const c = await browser.newContext({ viewport, deviceScaleFactor: shots ? 2 : 1, hasTouch: true, isMobile: viewport.width < 700 });
+  const c = await browser.newContext({ viewport, deviceScaleFactor: 1, hasTouch: true, isMobile: viewport.width < 700 });
   const p = await c.newPage(); p.errors = [];
   p.on('pageerror', (e) => p.errors.push(e.stack || e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/404|ERR_FAILED/.test(m.text())) p.errors.push(m.text()); });
   p.outside = []; p.on('request', (r) => { if (!r.url().startsWith(BASE.replace('/batray/index.html', '')) && !/^(data|blob):/.test(r.url())) p.outside.push(r.url()); });
@@ -94,7 +95,6 @@ async function open(viewport, over = {}) {
   await p.goto(BASE); await p.waitForTimeout(1500);
   return p;
 }
-const shot = async (p, name) => { if (shots) await p.screenshot({ path: path.join(shots, `${name}.png`) }); };
 const txt = (p, sel) => p.locator(sel).innerText();
 const did = (p, name) => p.evaluate((n) => window.calls.filter((c) => c[0] === n).map((c) => c[1]), name);
 const PHONE = { width: 390, height: 800 };

@@ -15,6 +15,8 @@
 // One failing test per finding. What the app's Java does with a value is quoted beside each (bluetooth_gnss/batray_app).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { pageKeys, settingsCalls } from '../public/batray/native-logic.js';
 import { loadSettings } from '../public/batray/alerts-logic.js';
 
@@ -58,10 +60,28 @@ test('R5-2: Reset settings in the app leaves this phone\'s notifications as a ne
 // page while it is open; with the screen off a viewer's request is answered with why not" is never reached.
 test('R5-1: a viewer asks a reader that is the Android app (its hello says 0.2.0) for the TV picture', async () => {
   const { tvReaderCanMake } = await import('../public/batray/tv-logic.js');
-  const fs = await import('node:fs'), path = await import('node:path');
   const f = path.resolve(import.meta.dirname, '../../bluetooth_gnss/batray_app/VERSION');
   const version = fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('+')[0] : '0.2.0';
   assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.equal(tvReaderCanMake('0.9.113'), true, 'the page as a reader');
   assert.equal(tvReaderCanMake(version), true, `the app as a reader, version ${version}`);
+});
+
+// R5-6. The Bluetooth GNSS share viewer (public/btgnss, online at /btgnss/) cannot load any more. Its live-logic.js and
+// sync.js are links to BatRay's files, and BatRay's live-logic.js now starts with `import { core, CORE } from
+// './core.js'` (the rules in Rust). public/btgnss has no core.js (nor the core-wasm-bytes.js behind it): in a browser
+// the page's first module fails to load and nothing is drawn for anyone who opens a share link. Two tests of the suite
+// are red for it already (btgnss_viewer.test.js "the page asks for its modules at once", btgnss_typecheck), so
+// ./test.sh and with it build.sh stop before a deploy; this one says which file.
+test('R5-6: every module the Bluetooth GNSS share viewer imports is in its folder', () => {
+  const dir = path.resolve(import.meta.dirname, '../public/btgnss'), seen = new Set(['app.js']), todo = ['app.js'], missing = [];
+  while (todo.length) {
+    const f = todo.shift(), file = path.join(dir, f);
+    if (!fs.existsSync(file)) { missing.push(f); continue; }
+    for (const m of fs.readFileSync(file, 'utf8').matchAll(/^import\b[^;'"]*['"](\.[^'"]+)['"]/gm)) {
+      const to = path.relative(dir, path.resolve(path.dirname(file), m[1]));
+      if (!seen.has(to)) { seen.add(to); todo.push(to); }
+    }
+  }
+  assert.deepEqual(missing, [], `imported by the viewer's modules and not in public/btgnss: ${missing.join(', ')}`);
 });
