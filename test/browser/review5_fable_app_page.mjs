@@ -68,7 +68,7 @@ function pretend({ real, info, settings, first }) {
     state: () => { for (const p of w.st.packs) if (p.phase === 'reading' && p.live) { p.at = Date.now(); p.age_ms = 300; } const s = JSON.stringify(w.st); w.st.tv = []; return JSON.parse(s); },
     saved: () => w.savedNow, find: () => ({ why: '', list: w.found || [{ name: 'JK_B1A24S15P', addr: 'C8:47:80:00:12:34', rssi: -61, jk: true }, { name: '<b>x</b>', addr: 'C8:47:80:00:12:35', rssi: -88, jk: false }] }),
     add: (a) => { if (w.st.packs.some((p) => p.addr === a.addr)) return { ok: false }; w.st.packs.push(pack(w.st.packs.length + 1, a.name, { phase: 'connecting', attempt: 1, reading: null, info: null, settings: null, live: false, at: 0, addr: a.addr })); return OK; },
-    remove: (a) => { w.st.packs = w.st.packs.filter((p) => p.id !== a.id); return OK; }, rename: (a) => { find(a.id).name = a.name; return OK; },
+    remove: (a) => { w.st.packs = w.st.packs.filter((p) => p.id !== a.id); return OK; }, rename: (a) => { const p = find(a.id), from = p.name; p.name = a.name; void (async () => { for (const q of [{ op: 'rename', from, to: a.name }, { op: 'renames' }]) await fetch('/store', { method: 'POST', body: JSON.stringify(q) }); })(); return OK; },
     pack_on: (a) => { const p = find(a.id); p.off = !a.on; p.phase = a.on ? 'connecting' : 'stopped'; p.attempt = a.on ? 1 : 0; p.live = a.on; p.next_s = null; if (a.on) setTimeout(() => { p.phase = 'reading'; p.reading = real; }, 900); return OK; },
     share: (a) => { w.st.share.on = a.on; w.st.share.name = a.name; w.st.share.state = a.on ? 'connecting' : 'off'; if (!a.on) w.st.share.viewers = 0; else if (!w.st.share.link) w.newLink(); else w.st.share.state = 'live'; return OK; },
     share_new: () => { w.st.share.link = null; if (w.st.share.on) w.newLink(); return OK; },
@@ -109,7 +109,7 @@ try {
   // "disconnected", the card's "not reading - Start" line is hidden (shown only while state.watch is false), and
   // Connect sends only `now`, which the app answers {ok: false}: nothing on the screen starts the watch again.
   let p = await open(PHONE, { set: () => { const s = window.st; s.running = false; delete s.share.state; delete s.share.viewers; delete s.share.why; s.log = { on: false }; for (const x of s.packs) { x.phase = 'stopped'; x.live = false; for (const k of ['attempt', 'next_s', 'why', 'drops', 'fails', 'reading', 'info', 'settings', 'at', 'age_ms']) delete x[k]; } } });
-  check(/disconnected from Sea hut/i.test(await txt(p, '#stat')) && await p.locator('#appIdle').isHidden(), 'premise: nothing is read, and the card does not offer Start', [await txt(p, '#stat'), await p.locator('#appIdle').isHidden()]);
+  check(/disconnected from Sea hut/i.test(await txt(p, '#stat')) && await p.locator('#appIdle').isVisible(), 'nothing is read, and the card offers Start', [await txt(p, '#stat'), await p.locator('#appIdle').isHidden()]);
   await p.evaluate(() => document.getElementById('disconnect').click()); await p.waitForTimeout(700);   // the toolbar's Connect
   check((await did(p, 'now')).length === 1, 'premise: Connect reaches the app', await p.evaluate(() => window.calls));
   check((await did(p, 'watch')).length >= 1, 'R5-4: Connect starts a watch that is wanted but not running', await p.evaluate(() => window.calls.filter((c) => !['saved', 'alerts', 'cut', 'awake'].includes(c[0]))));

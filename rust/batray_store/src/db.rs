@@ -46,6 +46,14 @@ fn int(v: f64) -> Sql {
     Sql::Integer(batray_core::js::round(v) as i64)
 }
 
+/// A battery's rows under its new name. A row the new name has at the same time already stays as it is.
+pub fn rename(c: &Connection, from: &str, to: &str) -> R<usize> {
+    c.execute(
+        "UPDATE OR IGNORE readings SET p = ?2 WHERE p = ?1",
+        [from, to],
+    )
+}
+
 /// {inserted, ignored, maxId}; a row that is there already (id, or battery and time) is skipped. One transaction.
 pub fn insert(c: &mut Connection, rows: &[Value]) -> R<Value> {
     let (mut ins, mut ign) = (0, 0);

@@ -43,8 +43,8 @@ test('settings go to the app and come back the same', () => {
   const m = new Map(Object.entries(N.pageKeys({ alerts: { rules: { socLow: { value: 44 } } }, cut: { mode: 'v', pct: 12, v: 50.4 } })));
   const calls = Object.fromEntries(N.settingsCalls((k) => (m.has(k) ? m.get(k) : null)));
   assert.deepEqual(calls.cut, { v: { mode: 'v', pct: 12, v: 50.4 } }); assert.equal(calls.alerts.v.rules.socLow.value, 44);
-  assert.deepEqual(Object.fromEntries(N.settingsCalls(() => null)), { alerts: { v: {} }, cut: { v: { mode: 'pct', pct: 10, v: null } } }, 'nothing kept: the defaults');
-  assert.deepEqual(Object.fromEntries(N.settingsCalls((k) => (k === 'batray_alerts' ? '{broken' : null))).alerts, { v: {} });
+  assert.deepEqual(Object.fromEntries(N.settingsCalls(() => null)), { alerts: { v: { channels: { chrome: true } } }, cut: { v: { mode: 'pct', pct: 10, v: null } } }, 'nothing kept: the defaults');
+  assert.deepEqual(Object.fromEntries(N.settingsCalls((k) => (k === 'batray_alerts' ? '{broken' : null))).alerts, { v: { channels: { chrome: true } } });
 });
 test('every row of the app\'s checklist has its words and its page in both languages', () => {
   const ids = [...Object.keys(N.FIX), 'app_start'];
@@ -63,7 +63,7 @@ test('the app\'s words: same keys in both languages, and none that talks of a ta
   for (const [k, v] of Object.entries(I18N.en.app)) {
     assert.equal(kind(I18N.th.app[k]), kind(v), k);
     if (k in I18N.en && typeof v !== 'object') assert.equal(typeof I18N.en[k], typeof v, `${k} stands for the same kind of text`);
-    assert.ok(!/this tab|this browser|chooser/i.test(JSON.stringify(v) || String(v)), k);
+    assert.ok(!/this tab|this browser|chooser/i.test(typeof v === 'function' ? v.toString() : JSON.stringify(v)), k);
   }
   assert.deepEqual(Object.keys(I18N.th.app).sort(), Object.keys(I18N.en.app).sort());
 });

@@ -51,6 +51,7 @@ await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); });
 const BASE = `http://127.0.0.1:${srv.address().port}/batray/index.html`;
 
 /** The app's bridge as the page sees it (bluetooth_gnss/batray_app main_activity.java, shell_calls.java). */
+// eslint-disable-next-line no-shadow -- runs in the page: its own copies of the reading, the facts and the settings
 function pretend({ real, info, settings, first }) {
   const w = window, KEEP = 'pretend';
   const base = { version: '1.0.0', watch: true, running: true, packs: [], share: { on: false, name: '', link: null, proven: false, unproven: '', state: 'off', viewers: 0, why: '' }, tv: [], log: { on: false, sent_at: 0, why: '', id: '', bytes: 24000 },
@@ -66,7 +67,7 @@ function pretend({ real, info, settings, first }) {
     state: () => { for (const p of w.st.packs) if (p.phase === 'reading' && p.live) { p.at = Date.now(); p.age_ms = 300; } const s = JSON.stringify(w.st); w.st.tv = []; return JSON.parse(s); },
     saved: () => w.savedNow, find: () => ({ why: '', list: w.found || [{ name: 'JK_B1A24S15P', addr: 'C8:47:80:00:12:34', rssi: -61, jk: true }, { name: '<b>x</b>', addr: 'C8:47:80:00:12:35', rssi: -88, jk: false }] }),
     add: (a) => { if (w.st.packs.some((p) => p.addr === a.addr)) return { ok: false }; w.st.packs.push(pack(w.st.packs.length + 1, a.name, { phase: 'connecting', attempt: 1, reading: null, info: null, settings: null, live: false, at: 0, addr: a.addr })); return OK; },
-    remove: (a) => { w.st.packs = w.st.packs.filter((p) => p.id !== a.id); return OK; }, rename: (a) => { find(a.id).name = a.name; return OK; },
+    remove: (a) => { w.st.packs = w.st.packs.filter((p) => p.id !== a.id); return OK; }, rename: (a) => { const p = find(a.id), from = p.name; p.name = a.name; void (async () => { for (const q of [{ op: 'rename', from, to: a.name }, { op: 'renames' }]) await fetch('/store', { method: 'POST', body: JSON.stringify(q) }); })(); return OK; },
     pack_on: (a) => { const p = find(a.id); p.off = !a.on; p.phase = a.on ? 'connecting' : 'stopped'; p.attempt = a.on ? 1 : 0; p.live = a.on; p.next_s = null; if (a.on) setTimeout(() => { p.phase = 'reading'; p.reading = real; }, 900); return OK; },
     share: (a) => { w.st.share.on = a.on; w.st.share.name = a.name; w.st.share.state = a.on ? 'connecting' : 'off'; if (!a.on) w.st.share.viewers = 0; else if (!w.st.share.link) w.newLink(); else w.st.share.state = 'live'; return OK; },
     share_new: () => { w.st.share.link = null; if (w.st.share.on) w.newLink(); return OK; },

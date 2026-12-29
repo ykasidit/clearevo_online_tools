@@ -88,11 +88,15 @@ pub fn settings(st: &Value) -> Value {
         .get("timeoutS")
         .and_then(number)
         .map_or(600.0, |t| t.clamp(120.0, 86_400.0));
+    let mut events = json!({"viewers": flag(e, "viewers", true), "reader": flag(e, "reader", true), "net": flag(e, "net", true)});
+    if let Some(p) = at(e, "phone").as_bool() {
+        events["phone"] = p.into(); // the Android app's: this phone unplugged or low
+    }
     json!({
         "channels": {"ntfy": b(ch, "ntfy"), "chrome": b(ch, "chrome")},
         "ntfy": {"server": words("server", "https://ntfy.sh"), "topic": words("topic", ""), "token": words("token", "")},
         "watchdog": {"on": b(w, "on"), "timeoutS": num(timeout)},
-        "events": {"viewers": flag(e, "viewers", true), "reader": flag(e, "reader", true), "net": flag(e, "net", true)},
+        "events": events,
         "rules": rules,
     })
 }

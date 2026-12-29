@@ -9,7 +9,7 @@ https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
 
 The page a share link from the Bluetooth GNSS Android app opens (`/btgnss/?view=<room>#k=<key>`): the phone's own main
 screen, live, about once a second. The state is encrypted on the phone and decrypted in this browser with the key from
-the link's `#` part, which browsers do not send to a server. It uses BatRay's relay and format (`live-logic.js` and
+the link's `#` part, which browsers do not send to a server. It uses BatRay's relay and format (`live-logic.js`, its own copy: BatRay's needs the whole Rust core now; and
 `sync.js` are BatRay's files, linked here). Several phones on one page: More, "Add another phone", with that phone's
 full share link; each has its tab and "All on a map" shows them together. The page's address keeps them all in its `#`
 part (`#k=<key>&d=<room>.<key>~...`).
