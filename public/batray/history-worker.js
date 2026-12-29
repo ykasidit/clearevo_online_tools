@@ -296,7 +296,7 @@ const ops = {
       const db = await open(day);
       db.exec(`ATTACH DATABASE '${tmp}' AS other`);
       let added = 0;
-      try { added = mergeFrom(db, 'other'); } finally { db.exec('DETACH DATABASE other'); }
+      try { added = mergeFrom(db); } finally { db.exec('DETACH DATABASE other'); }
       pool.unlink(tmp);
       return { rows: added, merged: true, maxId: dayInfo(db).maxId };
     } catch (e) {

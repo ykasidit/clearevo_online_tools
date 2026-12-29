@@ -1,0 +1,21 @@
+[package]
+name = "batray_wasm"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "WebAssembly glue for BatRay's rules (../batray_core): one JSON call door. No logic."
+repository = "https://github.com/ykasidit/clearevo_online_tools"
+publish = false
+
+[lib]
+crate-type = ["rlib"]   # build_wasm.sh adds cdylib for wasm32
+
+[dependencies]
+batray_core = { path = "../batray_core" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

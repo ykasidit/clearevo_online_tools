@@ -24,47 +24,20 @@
 // snapshot goes into the reader's own last-run record, so its next start logs it.
 
 
-export const STATUS_EVERY_MS = 60000;
-export const LINK_WINDOW_MS = 3600000, LINK_WEAK_DROPS = 3, LINK_MAX_EVENTS = 500;   // link quality: the last hour; weak from 3 drops (below)
+import { core, CORE } from './core.js';
 
-const mb = (b) => (typeof b === 'number' && b > 0 ? Math.round(b / 1048576) : null);
+export const STATUS_EVERY_MS = CORE.status.STATUS_EVERY_MS;
+export const { LINK_WINDOW_MS, LINK_WEAK_DROPS, LINK_MAX_EVENTS } = CORE.status;   // link quality: the last hour; weak from 3 drops (below)
 
 /** The status as plain facts. Every input is optional: a missing API gives null, never a guess.
  *  @param {any} [o] */
-export function statusSnapshot({
-  why = 'tick', now, startedAt, ver = '', sid = '', visible = true, batt = null, mem = null, usage = null, quota = null,
-  hist = null, log = null, browser = null, missing = [], wake = false, net = null, packs = [], prev = null, sharing = false, setup = null, tone = '',
-} = {}) {
-  return {
-    why, t: now, up: startedAt ? Math.max(0, Math.round((now - startedAt) / 1000)) : null, ver, sid, vis: !!visible,
-    bat: batt && typeof batt.level === 'number' ? { pct: Math.round(batt.level * 100), chg: !!batt.charging } : null,
-    mem: mem ? { used: mb(mem.used), limit: mb(mem.limit), pct: mem.pct ?? null } : null,
-    sto: { used: mb(usage), quota: mb(quota) },
-    hist: hist ? { backend: hist.backend || '?', days: hist.days || 0, rows: hist.rows || 0, pend: hist.pend || 0, fails: hist.fails || 0 } : null,
-    log: log ? { on: !!log.on, files: log.files || 0, kb: Math.round((log.bytes || 0) / 1024) } : null,
-    br: browser ? `${browser.name} ${browser.version}` : '', os: browser ? browser.os || '' : '',
-    miss: [...missing], wake: !!wake, sharing: !!sharing, tone: String(tone || ''),   // the quiet tone (0.9.106): playing / off / tap / waiting / idle
-    net: net ? { on: net.online !== false, type: net.type || '' } : null,
-    packs: packs.map((p) => ({ name: String(p.name || '').slice(0, 32), conn: !!p.connected, at: p.at || null, soc: p.soc ?? null, v: p.v ?? null, a: p.a ?? null, drops: p.drops ?? null, fails: p.fails ?? null })),   // drops / fails: the last hour (link quality)
-    prev: prev ? { clean: !!prev.clean, at: prev.at || null } : null,
-    setup: setup ? { ready: setup.ready, total: setup.total, missing: [...setup.missing], todo: [...setup.todo], off: [...(setup.off || [])] } : null,   // the reader checklist (0.9.72)
-  };
-}
+export function statusSnapshot(o = {}) { return core('status', o); }   // the fields and what each means: rust/batray_core/src/status.rs
 
 /** What changing is worth sending at once (the rest waits for the minute): visibility, charging, a 10 % battery
  *  step, a pack connecting or dropping, the history store falling back to memory, the network, the wake lock. */
-export function statusChanged(a, b) {
-  if (!a || !b) return true;
-  const key = (s) => [s.vis, s.bat ? s.bat.chg : '-', s.bat ? Math.floor(s.bat.pct / 10) : '-', s.packs.map((p) => `${p.name}:${p.conn}:${(p.drops || 0) >= LINK_WEAK_DROPS}`).join(','),
-    s.hist ? s.hist.backend : '-', s.net ? s.net.on : '-', s.wake, s.sharing].join('|');   // the tone: its own log lines; the minute status carries it
-  return key(a) !== key(b);
-}
+export function statusChanged(a, b) { return core('status_changed', a, b); }
 /** Send now? Always for last words and the first one; on a change; else once a minute. */
-export function statusDue({ lastSentAt, now, changed, why = 'tick' }) {
-  if (why !== 'tick') return true;
-  if (!lastSentAt) return true;
-  return changed || now - lastSentAt >= STATUS_EVERY_MS;
-}
+export function statusDue(o) { return core('status_due', o); }
 
 /** How the reader went away, from what it said last and how the relay saw its socket end:
  *  'closed'     the page was closed, reloaded or navigated away (last words 'pagehide', or close code 1001)
@@ -123,22 +96,12 @@ export function statusLine(s) {
 // ---- the reader PHONE's own battery, as a viewer sees it (0.9.80, owner 2026-10-06: the seahut reader phone went off
 // because its battery ran out - its charger was not connected). Chrome on Android gives a page the level and whether a
 // charger is connected (navigator.getBattery); the reader sends both in its status, at once when charging changes.
-export const PHONE_LOW_PCT = 20;
+export const PHONE_LOW_PCT = CORE.status.PHONE_LOW_PCT;
 export function phonePowerState() { return { seen: false, chg: null, low: false }; }
 /** A fresh reader status: 'low' (not charging and at or under PHONE_LOW_PCT, once per dip), 'unplugged' (was charging,
  *  now not), 'plugged' (was not, now is), else null. The first status a viewer sees raises no plug event (it says
  *  what the phone does now, not a change), only 'low'. */
-export function phonePowerEvent(ps, bat) {
-  if (!bat || typeof bat.pct !== 'number') return null;
-  const first = !ps.seen, was = ps.chg, low = !bat.chg && bat.pct <= PHONE_LOW_PCT;
-  ps.seen = true; ps.chg = !!bat.chg;
-  let ev = null;
-  if (low && !ps.low) ev = 'low';
-  else if (!first && was === true && !bat.chg) ev = 'unplugged';
-  else if (!first && was === false && bat.chg) ev = 'plugged';
-  ps.low = low;
-  return ev;
-}
+export function phonePowerEvent(ps, bat) { const r = core('phone_power', ps, bat); Object.assign(ps, r.ps); return r.ev; }
 /** The warning line on a viewer: shown while the reader phone is not charging; null when it charges or nobody knows. */
 export function phoneWarn(bat) { return bat && typeof bat.pct === 'number' && !bat.chg ? { pct: bat.pct, low: bat.pct <= PHONE_LOW_PCT } : null; }
 
@@ -169,10 +132,7 @@ export function dropContext({ how, now, connectedAt = null, frames = 0, lastFram
 // sent to viewers in the status. Web Bluetooth gives no signal strength for a connected device, so counts are the
 // measure. Times are a monotonic clock on the reader; only the counts travel.
 export function linkQualityState() { return { drops: [], fails: [] }; }
-function linkPrune(list, now) {
-  while (list.length && (now - list[0] > LINK_WINDOW_MS || list[0] > now)) list.shift();   // a clock that went back forgets
-  if (list.length > LINK_MAX_EVENTS) list.splice(0, list.length - LINK_MAX_EVENTS);
-}
+function linkPrune(list, now) { list.splice(0, list.length, ...core('last_hour', list, now)); }
 /** A drop ('drops') or a failed reconnect round ('fails') at now. */
 export function linkEvent(lq, kind, now) {
   const list = lq[kind];

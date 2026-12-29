@@ -20,19 +20,21 @@
 // 2026-09-24); the SQL itself is in its own module and the worker does the
 // I/O. `historyState()` is the one state object the app owns.
 
-export const HISTORY_FLUSH_MS = 10000;          // rows are buffered and inserted together (one transaction)
-export const HEADROOM_BYTES = 100 * 1048576;    // free space kept: a day of two packs is ~7 MB, settings and the log a few KB
-export const XFER_CHUNK = 12 * 1024;            // gz bytes per envelope (16 KB of base64 after encryption: well under any data channel limit)
-export const XFER_ROWS = 2000;                  // rows per transfer file (a viewer gets a day in a few files, each verified on its own)
-export const XFER_MAX_ROWS = 200000;            // per request, newest days first
-export const XFER_BACKLOG = 128 * 1024;         // send the next chunk only when the channels have less queued than this
+import { core, CORE } from './core.js';
+
+export const HISTORY_FLUSH_MS = CORE.history.HISTORY_FLUSH_MS;          // rows are buffered and inserted together (one transaction)
+export const HEADROOM_BYTES = CORE.history.HEADROOM_BYTES;    // free space kept: a day of two packs is ~7 MB, settings and the log a few KB
+export const XFER_CHUNK = CORE.history.XFER_CHUNK;            // gz bytes per envelope (16 KB of base64 after encryption: well under any data channel limit)
+export const XFER_ROWS = CORE.history.XFER_ROWS;                  // rows per transfer file (a viewer gets a day in a few files, each verified on its own)
+export const XFER_MAX_ROWS = CORE.history.XFER_MAX_ROWS;            // per request, newest days first
+export const XFER_BACKLOG = CORE.history.XFER_BACKLOG;         // send the next chunk only when the channels have less queued than this
 export const XFER_BACKLOG_TV = 16 * 1024;       // ... while the reader makes a TV stream: below its yield line (tv-logic TV_YIELD_BYTES), or no segment ever goes (0.9.110 review G3)
 /** The transfer's pacing line: a bulk transfer must not park the socket where the TV stream always yields. */
 export function xferBacklog(tvRunning) { return tvRunning ? XFER_BACKLOG_TV : XFER_BACKLOG; }
 export const HIST_REQ_MS = 10 * 60e3;           // a viewer asks again this often (it asks at once when the link comes up)
 export const GAP_REQ_MS = 5000;                 // ... and this soon after a live row shows a hole in its copy of today
 export const GAP_ASKS_MAX = 3;                  // unanswered 5 s gap requests before falling back to the 10 min rhythm (2026-09-22 log: asked every 5 s for 5 h)
-export const MIN_ROW_MS = 3000;                 // one stored row per pack per 3 s: a BMS that pushes frames every second is shown, not logged, faster
+export const MIN_ROW_MS = CORE.history.MIN_ROW_MS;                 // one stored row per pack per 3 s: a BMS that pushes frames every second is shown, not logged, faster
 // ---- the chart's lines (owner ask 2026-10-02: pick the readings, up to four at a time) ----
 // Every column a bucket averages; a line is one of them. `scale` groups lines that share a y axis (the three
 // temperatures), `dec` the digits shown, the colours are fixed per reading so a line is recognisable across sessions.
@@ -104,30 +106,18 @@ export function historyState() {
 
 /** UTC calendar day of a time, YYYY-MM-DD (owner rule 2026-09-21: every stored date is GMT; only the drawing adds
  *  the browser's offset). A day database is the same day on the reader, its viewers and any later analysis. */
-export function dayKey(tMs) { return new Date(tMs).toISOString().slice(0, 10); }
+export function dayKey(tMs) { return core('day_key', tMs); }
 /** Start of a UTC day key in ms. */
-export function dayStartMs(dayKeyStr) { const [y, m, d] = dayKeyStr.split('-').map(Number); return Date.UTC(y, m - 1, d); }
+export function dayStartMs(dayKeyStr) { return core('day_start_ms', dayKeyStr); }
 /** Which UTC days a window touches, oldest first. */
-export function daysInRange(from, to) {
-  const out = []; let t = dayStartMs(dayKey(from)); const end = dayStartMs(dayKey(to));
-  while (t <= end) { out.push(dayKey(t)); t += 86400e3; }
-  return out;
-}
+export function daysInRange(from, to) { return core('days_in_range', from, to); }
 
 /** Is it time to store another row of this pack? (one per MIN_ROW_MS; the meters still paint every frame) */
 /** One stored row per pack per minMs; a clock set back (NTP, by hand) is a new start, not minutes of silence. */
-export function rowDue(lastRowAt, t, minMs = MIN_ROW_MS) { return !lastRowAt || t - lastRowAt >= minMs || t < lastRowAt; }
+export function rowDue(lastRowAt, t, minMs = MIN_ROW_MS) { return core('row_due', lastRowAt, t, minMs); }
 
-const nz = (x) => (x === undefined || x === null || Number.isNaN(x) ? null : x);
 /** One reading -> one row. Short keys, cells as millivolts. The id is given by the reader when it queues the row. */
-export function rowFromReading(label, d, t) {
-  return {
-    t, p: label, soc: nz(d.soc), v: nz(d.packV), i: nz(d.current), w: nz(d.power), ah: nz(d.remainAh),
-    tm: nz(d.tempMos), t1: nz(d.temp1), t2: nz(d.temp2), ch: d.chgMos === undefined ? null : (d.chgMos ? 1 : 0), ds: d.dsgMos === undefined ? null : (d.dsgMos ? 1 : 0),
-    bal: d.balancing === undefined || d.balancing === null ? null : (d.balancing ? 1 : 0), err: nz(d.errors),
-    c: Array.isArray(d.cells) ? d.cells.map((c) => Math.round(c.v * 1000)) : null,
-  };
-}
+export function rowFromReading(label, d, t) { return core('row', label, d, t); }
 
 /** Day change: the first row starts the day, a later row on a new day switches to it (ids restart at 1 in the
  *  new day's database), the same day is a noop. */
@@ -162,15 +152,12 @@ export function receivedContig(contig, dbContig, after, lastId) {
 
 /** The reader's id mark (round 7): today's next id, kept beside the store, so a delete, a Clear, a renewed or wiped
  *  file or a reload never numbers today from 1 again - viewers hold today's earlier rows under those ids. */
-export function idMark(raw, today) {
-  let m; try { m = JSON.parse(raw || 'null'); } catch { return 0; }
-  return m && m.day === today && Number.isInteger(m.next) && m.next > 0 ? m.next : 0;
-}
+export function idMark(raw, today) { return core('id_mark', raw, today); }
 /** Ids reserved ahead (round 8, F8-1): the stored mark must cover every id already handed out (a row goes to viewers
  *  the moment it is read, its flush comes up to 10 s later, and a killed page writes neither). When the next id passes
  *  the mark, reserve a block: one small write per ID_BLOCK rows; a restart skips at most ID_BLOCK unused ids. */
-export const ID_BLOCK = 64;
-export function idReserve(nextId, mark, block = ID_BLOCK) { return Number.isInteger(nextId) && nextId > (mark || 0) ? nextId + block : null; }
+export const ID_BLOCK = CORE.history.ID_BLOCK;
+export function idReserve(nextId, mark, block = ID_BLOCK) { return core('id_reserve', nextId, mark, block); }
 /** A viewer's closed runs per day (round 7): {day: id}, from received files (receivedContig). Parsed defensively. */
 export function parseRuns(raw) {
   let m; try { m = JSON.parse(raw || 'null'); } catch { return {}; }
@@ -195,17 +182,11 @@ export function haveContig(dbContig, dbMaxId, done) {
 /** From a listing of day databases, what to delete: the oldest past days, until the browser's free space is at
  *  least `headroom` (no day limit, owner decision 2026-09-21). */
 export function retentionDecision(days, today, { usage = 0, quota = 0, headroom = HEADROOM_BYTES } = {}) {
-  const del = [];
-  const past = days.filter((d) => d.day < today).sort((x, y) => (x.day < y.day ? -1 : 1));
-  let free = quota > 0 ? quota - usage : Infinity;
-  for (const d of past) { if (free >= headroom) break; del.push(d); free += d.bytes || 0; }
-  return { delete: del };
+  const go = new Set(core('retention', days, today, usage, quota, headroom));
+  return { delete: days.filter((d) => go.has(d.day)).sort((x, y) => (x.day < y.day ? -1 : 1)) };
 }
 /** The write hit the quota: drop the oldest past day and try again, once per day. */
-export function quotaDecision(days, today) {
-  const past = days.filter((d) => d.day < today).sort((x, y) => (x.day < y.day ? -1 : 1));
-  return past.length ? { action: 'delete', day: past[0].day } : { action: 'give-up' };
-}
+export function quotaDecision(days, today) { return core('quota', days, today); }
 export function historySummary(days, todayRows, { usage = 0, quota = 0, headroom = HEADROOM_BYTES, today = null } = {}) {
   const bytes = days.reduce((a, d) => a + (d.bytes || 0), 0);
   const keys = days.map((d) => d.day).sort();
@@ -220,22 +201,7 @@ export function historySummary(days, todayRows, { usage = 0, quota = 0, headroom
 /** What a viewer should be sent, newest day first: for each day the rows after the id the viewer has (its `have`
  *  = [{day, maxId, contig}]; a day it lacks starts at 0; its contiguous prefix decides, so a hole is refilled).
  *  Capped at maxRows in total. */
-export function transferPlan(readerDays, have, maxRows = XFER_MAX_ROWS) {
-  const mine = new Map((have || []).map((d) => [d.day, d]));
-  const out = []; let total = 0;
-  for (const d of [...readerDays].sort((x, y) => (x.day < y.day ? 1 : -1))) {
-    const h = mine.get(d.day);
-    // the viewer only holds rows it got from this reader, so the same count and the same highest id = the same rows;
-    // a day numbered from above 1 has contig 0 and was otherwise sent again in full on every ask (viewer log 2026-11-21)
-    if (h && Number.isInteger(h.rows) && h.rows === d.rows && h.maxId === d.maxId) continue;
-    const after = h ? Math.max(0, Math.min(h.contig !== undefined && h.contig !== null ? h.contig : h.maxId || 0, d.maxId || 0)) : 0;
-    const rows = Math.max(0, (d.maxId || 0) - after);
-    if (!rows) continue;
-    if (total + rows > maxRows && out.length) break;
-    out.push({ day: d.day, after, rows }); total += rows;
-  }
-  return out;
-}
+export function transferPlan(readerDays, have, maxRows = XFER_MAX_ROWS) { return core('transfer_plan', readerDays, have, maxRows); }
 
 /** A viewer's new plan into the running transfer's queue (review round 1: a viewer that reconnected during a transfer
  *  added another full plan under its new socket id, and plans for ids long gone stayed queued - 108k rows for one
@@ -243,17 +209,9 @@ export function transferPlan(readerDays, have, maxRows = XFER_MAX_ROWS) {
 /** How long the reader waits before planning a socket's ask: at most one answered ask per socket per HIST_ASK_GAP_MS
  *  (review round 1: 60 asks from one socket in a second cost 60 flushes and day listings). A viewer's own asks come
  *  GAP_REQ_MS or more apart, so it never waits; a later ask in the window replaces the waiting one, none is dropped. */
-export const HIST_ASK_GAP_MS = 4000;
-export function askDelayMs(lastAt, now, gapMs = HIST_ASK_GAP_MS) {
-  if (typeof lastAt !== 'number' || !(now >= lastAt)) return 0;          // never asked, or a clock set back: answer now
-  return Math.max(0, gapMs - (now - lastAt));
-}
-export function queueMerge(queue, plan, from, keepIds = 1) {
-  const q = queue.filter((x) => x.to !== from).concat(plan);
-  const ids = []; for (let i = q.length - 1; i >= 0; i--) if (!ids.includes(q[i].to)) ids.push(q[i].to);   // newest asker first
-  const keep = new Set(ids.slice(0, Math.max(1, keepIds)));
-  return q.filter((x) => keep.has(x.to));
-}
+export const HIST_ASK_GAP_MS = CORE.history.HIST_ASK_GAP_MS;
+export function askDelayMs(lastAt, now, gapMs = HIST_ASK_GAP_MS) { return core('ask_delay_ms', lastAt, now, gapMs); }
+export function queueMerge(queue, plan, from, keepIds = 1) { return core('queue_merge', queue, plan, from, keepIds); }
 
 /** When to ask the reader: at once when the link comes up (`wasLive` tracks it, so a flap is not four asks in one
  *  ms), within GAP_REQ_MS after a hole in today's copy (GAP_ASKS_MAX unanswered asks, then the rhythm), and
@@ -355,9 +313,8 @@ export function daysNeeded(days, from, to) {
 // raises; the caller decides - the live writer deletes today's file and starts a new one, a history reader deletes
 // the file. Whole files only: rows are never removed by SQL and a file is never compacted in place - one file per
 // day is the space rule (a node test greps the sources for it). ----
-export const CORRUPT_RX = /SQLITE_CORRUPT|SQLITE_NOTADB|disk image is malformed|not a database|database corruption/i;
 /** Does this SQLite error mean the file itself is damaged (as opposed to full, busy, or a bad statement)? */
-export function isCorruptError(e) { return CORRUPT_RX.test(String((e && e.message) || e || '')); }
+export function isCorruptError(e) { return core('is_corrupt', String((e && e.message) || e || '')); }
 /** What to do with a corrupt day: today's file is renewed (deleted, a new one starts), a past day is dropped. */
 export function corruptDecision(day, today) { return { action: day === today ? 'renew' : 'drop', live: day === today }; }
 

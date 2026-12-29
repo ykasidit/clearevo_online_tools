@@ -17,6 +17,7 @@
 // and the same session id, the newest LOG_FILES_MAX files kept. Every
 // decision is here; the history worker writes the files; the app shell wires it.
 
+import { core, CORE } from './core.js';
 import { statusLine } from './status-logic.js';
 
 export const LOG_FILE_MAX = 10 * 1048576;
@@ -116,15 +117,14 @@ export function autoUploadDone(au, plan, id) {
  *  within timeout ... so comes together"). The viewer sends a nonce; the reader uploads now (its auto upload, so only
  *  the lines since the last one) and answers with the id, only when its own debug log is on - a viewer can never switch
  *  it on. A second ask within LOG_REQ_MIN_MS gets the same id instead of another upload. */
-export const LOG_REQ_MIN_MS = 2 * 60000;
+export const LOG_REQ_MIN_MS = CORE.share.LOG_REQ_MIN_MS;
 export const READER_LOG_WAIT_MS = 20000;
 export const logNonceOk = (n) => typeof n === 'string' && /^[A-Za-z0-9]{1,32}$/.test(n);
 export function logReqState() { return { lastAt: 0, lastId: null, asks: 0 }; }
 export function logReqDecision(rs, { on, now, minMs = LOG_REQ_MIN_MS }) {
   rs.asks++;
-  if (!on) return { act: 'off' };
-  if (rs.lastId && now - rs.lastAt < minMs) return { act: 'reuse', id: rs.lastId };
-  return { act: 'upload' };
+  const act = core('log_ask', on, rs.lastId, rs.lastAt, now, minMs);
+  return act === 'reuse' ? { act, id: rs.lastId } : { act };
 }
 export function logReqDone(rs, id, now) { if (id) { rs.lastId = id; rs.lastAt = now; } }
 /** The viewer's line about the reader's log: goes into the viewer's own upload. */

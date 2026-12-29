@@ -26,7 +26,9 @@
 //
 // phases: idle | choosing | connecting | connected | countdown | stuck
 
-export const CONNECT_TRIES = 3, CONNECT_GAP_MS = 1500, CONNECT_S = 15;
+import { core, CORE } from './core.js';
+
+export const CONNECT_TRIES = CORE.link.CONNECT_TRIES, CONNECT_GAP_MS = CORE.link.CONNECT_GAP_MS, CONNECT_S = 15;
 export const RECONNECT_S = { auto: 10, chooser: 5, stalled: 3, adapter: 3 };
 export const SERVE_TICK_MS = 250;          // the connected loop looks at the link this often (the quick startup re-ask is 1 s)
 export const DOWN_WAIT_MS = 2000;          // a closed link reports itself down within this, or the loop marks it down
@@ -69,13 +71,10 @@ export function retryDecision(attempt, msg) {
  *  JK app was retried every ~13 s for ever - 650 connects an hour all night, each a GATT client registration in the
  *  stack the owner's phones wedge). Doubles from the base up to RECONNECT_MAX_S; a link that comes up resets it, and a
  *  tap on Reconnect now always connects at once. */
-export const RECONNECT_MAX_S = 60;
-export function backoffS(base, fails) { return Math.min(RECONNECT_MAX_S, base * 2 ** Math.max(0, Math.min(6, (fails || 1) - 1))); }
+export const RECONNECT_MAX_S = CORE.link.RECONNECT_MAX_S;
+export function backoffS(base, fails) { return core('backoff_s', base, fails); }
 export function afterEnd(end, { autoRe, hasDevice, origin = null, msg = '', fails = 1 }) {
-  if (!autoRe || !hasDevice) return { next: 'idle' };
-  if (end === 'failed') return cancelledError(msg) ? { next: 'idle' } : { next: 'countdown', seconds: backoffS(origin === 'chooser' ? RECONNECT_S.chooser : RECONNECT_S.auto, fails) };
-  if (end === 'stalled') return { next: 'countdown', seconds: backoffS(RECONNECT_S.stalled, fails) };   // fails = rounds in a row without a reading
-  return { next: 'countdown', seconds: backoffS(RECONNECT_S.auto, fails) };
+  return core('after_end', end, { autoRe, hasDevice, origin, fails, cancelled: cancelledError(msg) });   // fails = rounds in a row without a reading
 }
 
 /** What the offline / loading / reconnect card shows for a BLE pack. */

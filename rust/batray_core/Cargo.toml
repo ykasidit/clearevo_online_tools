@@ -1,0 +1,22 @@
+[package]
+name = "batray_core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "BatRay's rules (link, status, alerts, history, share): pure, no IO, no clock. One copy for the page (WebAssembly) and the Android service."
+repository = "https://github.com/ykasidit/clearevo_online_tools"
+publish = false
+
+[lib]
+crate-type = ["rlib"]   # build_wasm.sh adds cdylib for wasm32
+
+[dependencies]
+jkbms = { path = "../jkbms" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

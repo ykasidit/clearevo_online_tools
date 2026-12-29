@@ -16,6 +16,8 @@
 // frames, the wire envelope, and the "which path" label. No DOM, no WebRTC,
 // so node --test covers it. Uses WebCrypto (globalThis.crypto).
 
+import { core, CORE } from './core.js';
+
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 export function toB64url(bytes) {
   let s = '', acc = 0, bits = 0;
@@ -79,20 +81,16 @@ export function validEnvelope(m) {
 // 2026-09-17: "reader offline" over a screen that was updating every 3 s.
 // Rule, same as for the Bluetooth link: freshness decides. Data that arrived
 // within FRESH_MS proves the reader is there whatever the server says.
-export const FRESH_MS = 15000;          // a JK BMS is read every 3 s; five misses is a real gap
+export const FRESH_MS = CORE.share.FRESH_MS;          // a JK BMS is read every 3 s; five misses is a real gap
 
 /** Has a reading arrived recently enough to prove the reader is alive? */
 // The signalling socket needs a heartbeat of its own (reader log 2026-09-22: the relay had dropped the reader's
 // socket, wiped its session and told viewers "no reader", while the reader's socket looked open for hours - a
 // half-open TCP link after a Wi-Fi change gets no close event, and with no viewers nothing is ever sent on it).
-export const SIG_PING_MS = 10000;        // send {type:'ping'} this often; the relay answers {type:'pong'} without waking (owner: 10 s)
-export const SIG_DEAD_MS = 30000;        // no message of any kind for this long = the socket is dead at either end or at the relay: close and reopen (owner: 30 s)
+export const SIG_PING_MS = CORE.share.SIG_PING_MS;        // send {type:'ping'} this often; the relay answers {type:'pong'} without waking (owner: 10 s)
+export const SIG_DEAD_MS = CORE.share.SIG_DEAD_MS;        // no message of any kind for this long = the socket is dead at either end or at the relay: close and reopen (owner: 30 s)
 /** What the signalling socket should do now. */
-export function sigDecision({ lastMsgAt, lastPingAt, now }) {
-  if (now - lastMsgAt >= SIG_DEAD_MS) return { action: 'reopen', silentS: Math.round((now - lastMsgAt) / 1000) };
-  if (now - lastPingAt >= SIG_PING_MS) return { action: 'ping' };
-  return { action: 'wait' };
-}
+export function sigDecision({ lastMsgAt, lastPingAt, now }) { return core('socket', lastMsgAt, lastPingAt, now); }
 /** An envelope older than FRESH_MS when it arrives came out of a queue (a frozen tab, a stalled link), not from now. */
 export function staleEnvelope(env, now = Date.now(), freshMs = FRESH_MS) { return typeof env.t === 'number' && now - env.t > freshMs; }
 export function dataFlowing(lastRxAt, now = Date.now(), freshMs = FRESH_MS) {
@@ -141,17 +139,12 @@ export function parseSavedShare(raw) {
 // ---- viewer requests to the reader (0.9.110 review F4): a socket in the room needs only the room id, not the key,
 // so the reader takes at most REQ_BURST requests per sender per REQ_WINDOW_MS (before any decrypt) and logs the
 // first REQ_LOG_FIRST refusals, then one count a minute. ----
-export const REQ_BURST = 5, REQ_WINDOW_MS = 10000, REQ_LOG_FIRST = 3, REQ_LOG_EVERY_MS = 60000, REQ_SENDERS_MAX = 64;
+export const { REQ_BURST, REQ_WINDOW_MS, REQ_SENDERS_MAX } = CORE.share, REQ_LOG_FIRST = 3, REQ_LOG_EVERY_MS = 60000;
 export function reqGateState() { return { from: new Map(), logged: 0, held: 0, heldAt: 0 }; }
 /** May this sender's request be read? now = a monotonic clock. */
 export function reqAdmit(g, from, now) {
-  let w = g.from.get(from);
-  if (!w || now - w.at >= REQ_WINDOW_MS || now < w.at) {
-    if (!w && g.from.size >= REQ_SENDERS_MAX) for (const [k, x] of g.from) if (now - x.at >= REQ_WINDOW_MS || now < x.at) g.from.delete(k);
-    if (!w && g.from.size >= REQ_SENDERS_MAX) return false;                 // too many senders at once: none of them is the one owner
-    w = { at: now, n: 0 }; g.from.set(from, w);
-  }
-  return ++w.n <= REQ_BURST;
+  const r = core('admit', Object.fromEntries(g.from), from, now);
+  g.from = new Map(Object.entries(r.g)); return r.ok;
 }
 /** A refused or unreadable request; returns the line to log or ''. what = why it was dropped. */
 export function reqDropLog(g, what, now, tag = 'live', verb = 'ignored', why = 'too many, or not readable with the room key') {

@@ -19,6 +19,8 @@
 //
 // share phases: off | setup | starting | on
 
+import { core, CORE } from './core.js';
+
 export function shareState() { return { phase: 'off', name: '', reuse: false, link: '', reused: false, viewers: 0 }; }
 
 /** The toolbar button: pressed while sharing means stop (with a toast), otherwise open the setup. */
@@ -112,11 +114,8 @@ export function remoteLiveDecision({ live, readerConnected, lastFrameAt, now, fr
 /** Whether a BMS reading goes to the relay now (review round 1: every frame was published with nobody watching - about
  *  0.4 GB a day per pack of uplink, an encryption and a relay write per frame). With viewers: every frame. Without:
  *  one per pack per everyMs, so the room's retained reading stays fresh for the next viewer. */
-export const IDLE_PUBLISH_MS = 3000;
-export function dataPublishDue({ viewers, lastAt, now, everyMs = IDLE_PUBLISH_MS }) {
-  if (viewers > 0) return true;
-  return lastAt === null || lastAt === undefined || !(now - lastAt < everyMs);
-}
+export const IDLE_PUBLISH_MS = CORE.share.IDLE_PUBLISH_MS;
+export function dataPublishDue({ viewers, lastAt, now, everyMs = IDLE_PUBLISH_MS }) { return core('data_due', viewers, lastAt, now, everyMs); }
 /** How far a viewer's reconnect has got (owner, 2026-11-28: "a percentage with the timeout"). Three steps, each with
  *  its own bound: 'wait' (the reopen countdown), 'open' (the socket to the relay, OPEN_MS), 'data' (a fresh reading,
  *  FRESH_MS). step = { phase, at, ms } from the viewer loop. Returns { pct, leftS, n, of, phase } or null. A step never
