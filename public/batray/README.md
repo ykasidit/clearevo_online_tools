@@ -147,6 +147,8 @@ The rules a reader needs (alarm names, joining the Bluetooth pieces, when to ask
 alerts, the history's row numbers and transfers, the cut-off) are Rust, once: `rust/batray_core`, here as WebAssembly
 (`core.js`), in the Android app compiled in. SQLite is the same library in both; the app's half is `rust/batray_store`.
 
+Cast in the app is the app's own library behind the same button and sheet (`appCast` in the page, `castOf` in native-logic).
+
 This page is also the app's screen. `native.js` is null in a browser; in the app (`window.shell`) it stands where Web Bluetooth,
 the history worker, the share socket and the notifications stand, and asks the app's service. `native-logic.js` is its pure
 half. The app's own words are `I18N.<lang>.app`, laid over the page's (`words()`). Test: `test/browser/batray_app_page.mjs`.

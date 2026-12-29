@@ -75,6 +75,9 @@ function pretend({ real, info, settings, first }) {
     space: () => ({ usage: 5e6, quota: 1e9 }), backup: (a) => { later(a.n, async () => ({ ok: true })); return OK; }, restore: (a) => { later(a.n, async () => ({ ok: true, r: { days: 2, rows: 900, bad: 0, why: '' } })); return OK; },
     log_text: (a) => { later(a.n, async () => ({ text: 'one\ntwo\nthree' })); return OK; }, log_file: (a) => { later(a.n, async () => OK); return OK; }, save: (a) => { later(a.n, async () => OK); return OK; },
     log_send: () => { setTimeout(() => { w.st.log.sent_at = Date.now(); w.st.log.id = 'abc123'; }, 300); return OK; }, debug: (a) => { w.st.log.on = a.on; return OK; },
+    cast_look: () => { if (!w.st.cast) w.st.cast = { list: [], ready: true, why: '', dev: '', player: '', idle: '', t: 0, n: 0 }; setTimeout(() => { w.st.cast.list = w.tvs || [{ id: 'r1', name: 'Living <b>room</b>' }]; }, 300); return OK; },
+    cast_play: (a) => { const c = w.st.cast; Object.assign(c, { n: a.n, why: '', player: '', idle: '', t: 0 }); setTimeout(() => { if (w.castBad) { c.why = 'connect'; return; } c.dev = 'Living <b>room</b>'; c.player = 'BUFFERING'; }, 700); setTimeout(() => { if (!w.castBad) { c.player = 'PLAYING'; c.t = 4; } }, 2000); return OK; },
+    cast_end: () => { Object.assign(w.st.cast, { dev: '', player: '', t: 0 }); return OK; },
     test_ntfy: (a) => { later(a.n, async () => ({ ok: true, why: '' })); return OK; }, exit: () => OK,
     auto_start: (a) => { w.st.auto_start = a.on; return OK; }, auto_connect: (a) => { w.st.auto_connect = a.on; return OK; }, bt_reset: (a) => { w.st.bt_reset = a.on; return OK; }, watch: () => { w.st.watch = true; return OK; },
   };
@@ -122,7 +125,7 @@ try {
   check(await p.locator('#cells > *').count() >= real.cells.length && /4/.test(await txt(p, '#secondary')), 'cells and details are the page\'s own', await txt(p, '#secondary'));
   check(await p.locator('#settingsCard').isVisible() && await p.locator('#device').isVisible(), 'device facts and BMS settings are shown', null);
   check(await p.inputValue('#cutoff') === '17' && await p.evaluate(() => JSON.parse(localStorage.getItem('batray_alerts')).rules.socLow.value) === 44, 'cut-off and alert limits come from the app', await p.inputValue('#cutoff'));
-  for (const id of ['frontNote', 'btNote', 'toneRow', 'keepAwakeRow', 'gaNote', 'tvCastRow']) check(await p.locator(`#${id}`).isHidden(), `${id} is for a browser only`, id);
+  for (const id of ['frontNote', 'btNote', 'toneRow', 'keepAwakeRow', 'gaNote']) check(await p.locator(`#${id}`).isHidden(), `${id} is for a browser only`, id);
   await shot(p, '3-now');
   const words = await p.evaluate(() => document.body.innerText);
   check(!/undefined|NaN|\[object/.test(words), 'no undefined on the screen', words.match(/.{40}(undefined|NaN|\[object).{40}/));
@@ -227,6 +230,33 @@ try {
   check((await did(p, 'permissions')).length === 1 && await p.locator('#sheetItems .item').count() === 2, 'then searches', await txt(p, '#sheet'));
   await shot(p, '11-tablet');
   check(p.errors.length === 0, 'no error on the tablet', p.errors);
+  await p.context().close();
+
+  // ---- 8. Cast to TV: the app's own cast library behind the page's button, list and progress sheet
+  p = await open(PHONE);
+  const cast = () => p.evaluate(() => document.getElementById('tvCastTest').click());
+  await cast(); await p.waitForTimeout(1300);
+  check(await p.locator('#sheetItems .item').count() === 1 && /Living <b>room<\/b>/.test(await txt(p, '#sheetItems')) && await p.locator('#sheetItems b').count() === 0, 'the TVs that were found are listed, their names as text', await txt(p, '#sheet'));
+  await shot(p, '12-cast');
+  await p.locator('[data-add]').click(); await p.waitForTimeout(1000);
+  check(/waiting|buffer/i.test(await txt(p, '#sheetLead')), 'then the sheet waits for the TV', await txt(p, '#sheet'));
+  await p.waitForTimeout(2000);
+  check(/playing/i.test(await txt(p, '#sheetLead')) && await p.locator('[data-act=ok]').isVisible(), '... and says that it plays', await txt(p, '#sheet'));
+  const sent = (await did(p, 'cast_play'))[0];
+  check(sent.id === 'r1' && sent.live === false && /\/batray\/test-tv[.0-9a-f]*\.mp4$/.test(sent.url), 'the app was given the TV and the test picture', sent);
+  await p.locator('[data-act=ok]').click(); await p.waitForTimeout(700);
+  check((await did(p, 'cast_look')).at(-1).on === false && await p.locator('#tvCast').isEnabled(), 'the search ends, the button is back', await did(p, 'cast_look'));
+  await cast(); await p.waitForTimeout(1300);
+  check(/connected/.test(await txt(p, '#sheetItems')), 'a second tap shows which TV is connected', await txt(p, '#sheet'));
+  await p.locator('[data-act=end]').click(); await p.waitForTimeout(500);
+  check((await did(p, 'cast_end')).length === 1, 'and can end it', await did(p, 'cast_end'));
+  await p.evaluate(() => { window.castBad = true; }); await cast(); await p.waitForTimeout(1300);
+  await p.locator('[data-add]').click(); await p.waitForTimeout(1700);
+  check(await p.locator('#sheet').isHidden() && /did not answer/.test(await p.evaluate(() => document.getElementById('tvCastHint').textContent)), 'a TV that does not answer is said', await p.evaluate(() => document.getElementById('tvCastHint').textContent));
+  await p.evaluate(() => { window.st.cast = { list: [], why: 'no_library' }; window.tvs = []; }); await cast(); await p.waitForTimeout(1300);
+  check(/Google Play services/.test(await txt(p, '#sheetLead')) && await p.locator('#sheetItems .item').count() === 0, 'a phone without the cast library says so', await txt(p, '#sheet'));
+  await p.locator('[data-act=cancel]').click(); await p.waitForTimeout(400);
+  check(p.errors.length === 0, 'no error while casting', p.errors);
 } finally { await browser.close(); srv.close(); cli.stdin.end(); cli.kill(); fs.rmSync(dir, { recursive: true, force: true }); }
 console.log(fails ? `${fails} FAILED` : 'batray app page ok');
 process.exit(fails ? 1 : 0);

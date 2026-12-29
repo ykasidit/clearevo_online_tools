@@ -75,3 +75,8 @@ test('the share as the page shows it', () => {
   assert.deepEqual(N.shareOf({ state: 'live', viewers: 3 }).viewers, 3); assert.equal(N.shareOf({ state: 'retry', viewers: 3, why: 'no internet' }).error, 'no internet');
   assert.equal(N.shareOf(undefined).live, false); assert.equal(N.shareOf({ state: 'connecting' }).error, null);
 });
+test('the TVs the app found, whatever it says', () => {
+  assert.deepEqual(N.castOf(null), { list: [], ready: false, why: '', dev: '', player: '', idle: '', t: 0, n: 0 });
+  assert.deepEqual(N.castOf({ list: [{ id: 'a', name: 'Hall' }, { id: 'b' }, { name: 'x' }, null], ready: 1, why: 3, dev: 'Hall', player: 'PLAYING', idle: '', t: 4, n: 2 }), { list: [{ id: 'a', name: 'Hall' }, { id: 'b', name: 'TV' }], ready: true, why: '', dev: 'Hall', player: 'PLAYING', idle: '', t: 4, n: 2 });
+  assert.deepEqual(N.castOf({ list: 'x', t: 'y', n: 1.5 }).list, []);
+});
