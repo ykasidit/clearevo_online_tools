@@ -1,0 +1,18 @@
+[package]
+name = "batray_store"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "The reader's stored history outside a browser: a SQLite database per UTC day, row numbers, a viewer's requests. The rules and the SQL are ../batray_core's."
+repository = "https://github.com/ykasidit/clearevo_online_tools"
+publish = false
+
+[dependencies]
+batray_core = { path = "../batray_core" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+flate2 = "1"
+base64 = "0.22"
+
+[profile.release]
+opt-level = 2
