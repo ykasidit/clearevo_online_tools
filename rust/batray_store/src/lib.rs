@@ -85,6 +85,12 @@ impl Days {
     fn path(&self, day: &str) -> PathBuf {
         self.dir.join(format!("{day}.sqlite"))
     }
+    /// A full phone leaves an empty file where a day should have begun: no day.
+    fn has(&self, day: &str) -> bool {
+        self.path(day)
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > 0)
+    }
     fn on_disk(&self) -> Vec<String> {
         let mut v: Vec<String> = fs::read_dir(&self.dir)
             .into_iter()
@@ -94,7 +100,7 @@ impl Days {
                 e.file_name()
                     .to_str()
                     .and_then(|n| n.strip_suffix(".sqlite"))
-                    .filter(|d| rules::is_day(d))
+                    .filter(|d| rules::is_day(d) && self.has(d))
                     .map(str::to_string)
             })
             .collect();
@@ -123,7 +129,7 @@ impl Days {
             }
         }
         let p = self.path(day);
-        if !make && !p.is_file() {
+        if !make && !self.has(day) {
             return Ok(None);
         }
         let mut c = db::open(Some(&p))?;
@@ -177,13 +183,15 @@ impl Days {
         self.lost.push(day.into());
         Ok(())
     }
-    /// What can be sent to a viewer: every day that can be read.
+    /// What can be sent to a viewer: every day that can be read now.
     fn list_good(&mut self) -> R<Vec<Value>> {
         let mut out = Vec::new();
         for day in self.on_disk() {
             match self.info(&day) {
                 Ok(i) => out.push(i),
-                Err(e) => self.drop_damaged(e, &day)?,
+                Err(e) => {
+                    let _ = self.drop_damaged(e, &day); // another error: that day not now
+                }
             }
         }
         Ok(out)
@@ -204,13 +212,6 @@ fn in_day(e: Err, day: &str) -> Err {
     } else {
         e
     }
-}
-
-/// A battery was given another name: `todo` = the stored days still have the old one. A name is one battery's for good.
-struct Renamed {
-    from: String,
-    to: String,
-    todo: bool,
 }
 
 /// The numbering and what waits to be stored.
@@ -240,7 +241,6 @@ pub struct Store {
     days: Mutex<Days>,
     q: Mutex<Queue>, // taken after `days` when both are needed
     asks: Mutex<Asks>,
-    names: Mutex<Vec<Renamed>>, // taken last
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -262,84 +262,15 @@ impl Store {
             }),
             q: Mutex::default(),
             asks: Mutex::default(),
-            names: Mutex::new(read_names(dir)),
         };
-        s.import_one(&rules::day_key(now))?; // before the first number of today is given
-        s.start_day(&mut lock(&s.days), &mut lock(&s.q), &rules::day_key(now))?;
+        let today = rules::day_key(now);
+        s.start_day(&mut lock(&s.days), &mut lock(&s.q), &today)?;
+        if matches!(s.import_one(&today), Ok(None)) {
+            return Ok(s);
+        }
+        // its rows took the first numbers of today (what did not go in now goes in tomorrow)
+        s.start_day(&mut lock(&s.days), &mut lock(&s.q), &today)?;
         Ok(s)
-    }
-
-    /// Later readings and questions under the old name are the new one's at once; the stored days follow in renames().
-    fn rename(&self, from: &str, to: &str) -> R<()> {
-        if from.is_empty() || to.is_empty() || from == to {
-            return Ok(());
-        }
-        let _days = lock(&self.days);
-        let mut q = lock(&self.q);
-        let mut n = lock(&self.names);
-        n.push(Renamed {
-            from: from.into(),
-            to: to.into(),
-            todo: true,
-        });
-        if let Err(e) = write_names(&self.dir, &n) {
-            n.pop();
-            return Err(e);
-        }
-        for (_, r) in q.rows.iter_mut().filter(|(_, r)| s(r, "p") == from) {
-            r["p"] = to.into();
-        }
-        if let Some(t) = q.last.remove(from) {
-            q.last.insert(to.into(), t);
-        }
-        Ok(())
-    }
-    /// The stored days take the new names, a day at a time: the readings go on beside it. -> days changed; what a killed
-    /// process left is done by the next call.
-    fn renames(&self) -> R<usize> {
-        let mut changed = 0;
-        loop {
-            let next = lock(&self.names)
-                .iter()
-                .find(|x| x.todo)
-                .map(|x| (x.from.clone(), x.to.clone()));
-            let Some((from, to)) = next else {
-                return Ok(changed);
-            };
-            let days = lock(&self.days).on_disk();
-            for day in days {
-                let mut d = lock(&self.days);
-                match d.on(&day, false, |c| Ok(db::rename(c, &from, &to)?)) {
-                    Ok(n) => {
-                        if n.unwrap_or(0) > 0 {
-                            d.facts.remove(&day);
-                            changed += 1;
-                        }
-                    }
-                    Err(e) if corrupt(&e) => {} // whoever reads that day decides about it
-                    Err(e) => return Err(e),
-                }
-            }
-            let mut n = lock(&self.names);
-            if let Some(x) = n.iter_mut().find(|x| x.todo) {
-                x.todo = false;
-            }
-            write_names(&self.dir, &n)?;
-        }
-    }
-    /// The name a battery has now.
-    fn name_now(&self, name: &str) -> String {
-        lock(&self.names).iter().fold(
-            name.to_string(),
-            |n, x| if n == x.from { x.to.clone() } else { n },
-        )
-    }
-    /// Rows that came from outside (a backup, an old CSV file) may carry a battery's earlier names.
-    fn names_in(&self, c: &mut Connection) -> R<()> {
-        for x in lock(&self.names).iter() {
-            db::rename(c, &x.from, &x.to)?;
-        }
-        Ok(())
     }
 
     fn mark_file(&self) -> PathBuf {
@@ -380,8 +311,6 @@ impl Store {
     /// A reading of a battery at t: its stored row (numbered), or null when one was stored less than 3 s ago.
     pub fn reading(&self, name: &str, d: &Value, t: f64) -> R<Value> {
         let day = rules::day_key(t);
-        let name = self.name_now(name);
-        let name = name.as_str();
         let mut q = lock(&self.q);
         if !rules::row_due(q.last.get(name).copied(), t, rules::MIN_ROW_MS) {
             return Ok(Value::Null);
@@ -522,16 +451,24 @@ impl Store {
     /// when all are in. Today's went in when the store was opened: its rows take the numbers before the new ones.
     pub fn import_csv(&self) -> R<Value> {
         let today = lock(&self.q).day.clone();
+        let mut fail = None;
         for f in self.csv_files().iter().rev() {
             let day = f.file_stem().and_then(|x| x.to_str()).unwrap_or("");
             if day == today {
                 continue;
             }
-            if let Some(n) = self.import_one(day)? {
-                return Ok(json!({"day": day, "rows": n}));
+            let mut r = self.import_one(day);
+            if r.as_ref().is_err_and(corrupt) {
+                lock(&self.days).drop_day(day)?;
+                r = self.import_one(day);
+            }
+            match r {
+                Ok(Some(n)) => return Ok(json!({"day": day, "rows": n})),
+                Ok(None) => {}
+                Err(e) => fail = Some(e), // the older ones all the same
             }
         }
-        Ok(Value::Null)
+        fail.map_or(Ok(Value::Null), Err)
     }
     /// None: no such file, or it is in already.
     fn import_one(&self, day: &str) -> R<Option<i64>> {
@@ -563,10 +500,7 @@ impl Store {
                 break;
             }
         }
-        d.on(day, true, |c| {
-            self.names_in(c)?;
-            Ok(db::set_meta(c, "csv", "1")?)
-        })?;
+        d.on(day, true, |c| Ok(db::set_meta(c, "csv", "1")?))?;
         d.close(day);
         Ok(Some(n))
     }
@@ -618,7 +552,7 @@ impl Store {
                 }) {
                     Ok(r) => r.unwrap_or_default(),
                     Err(e) => {
-                        d.drop_damaged(e, &day)?;
+                        let _ = d.drop_damaged(e, &day); // the days behind it are sent all the same
                         Vec::new()
                     }
                 }
@@ -702,13 +636,7 @@ impl Store {
         let mut q = lock(&self.q); // held: no number is given while rows go into today
         self.store(&mut d, &mut q)?;
         // the rows take this store's next numbers, in their order
-        let n = d
-            .on(day, true, |c| {
-                let n = db::merge(c, file)?;
-                self.names_in(c)?;
-                Ok(n)
-            })?
-            .unwrap_or(0);
+        let n = d.on(day, true, |c| Ok(db::merge(c, file)?))?.unwrap_or(0);
         d.close(day);
         if q.day == day {
             self.start_day(&mut d, &mut q, day)?;
@@ -738,8 +666,6 @@ impl Store {
     }
     fn run(&self, op: &str, a: &Value) -> R<Value> {
         let day = s(a, "day");
-        let p = self.name_now(s(a, "p"));
-        let p = p.as_str();
         let n = |k: &str, d: f64| f(a, k).unwrap_or(d);
         let days = |d: &Days| match at(a, "days") {
             Value::Array(l) => l
@@ -751,11 +677,6 @@ impl Store {
         Ok(match op {
             "reading" => self.reading(s(a, "name"), at(a, "d"), n("t", 0.0))?,
             "flush" => self.flush()?,
-            "rename" => {
-                self.rename(s(a, "from"), s(a, "to"))?;
-                Value::Null
-            }
-            "renames" => json!({"days": self.renames()?}),
             "tidy" => self.tidy(
                 n("usage", 0.0),
                 n("quota", 0.0),
@@ -789,7 +710,7 @@ impl Store {
                 json!({"rows": lock(&self.days).on(day, false, |c| Ok(db::rows_after(c, n("after", 0.0) as i64, n("limit", 5000.0) as i64)?))?.unwrap_or_default()})
             }
             "last" => {
-                json!({"rows": lock(&self.days).on(day, false, |c| Ok(db::last_rows(c, p, n("n", 1.0) as i64)?))?.unwrap_or_default()})
+                json!({"rows": lock(&self.days).on(day, false, |c| Ok(db::last_rows(c, s(a, "p"), n("n", 1.0) as i64)?))?.unwrap_or_default()})
             }
             "query" => {
                 let _ = self.flush(); // what cannot be written now waits
@@ -799,6 +720,7 @@ impl Store {
                 for day in l {
                     // the lock is given back between two days: a week's chart does not hold up the readings
                     let r = lock(&self.days).on(&day, false, |c| {
+                        let p = s(a, "p");
                         Ok((
                             db::buckets(c, p, n("from", 0.0), n("to", 0.0), n("stepMs", 1.0))?,
                             db::energy(c, p, n("from", 0.0), n("to", 0.0), 60_000.0)?,
@@ -821,7 +743,9 @@ impl Store {
                 let l = days(&lock(&self.days));
                 for day in l {
                     if let Some(x) = lock(&self.days)
-                        .on(&day, false, |c| Ok(db::span(c, p, n("since", 0.0))?))
+                        .on(&day, false, |c| {
+                            Ok(db::span(c, s(a, "p"), n("since", 0.0))?)
+                        })
                         .map_err(|e| in_day(e, &day))?
                     {
                         sp.add(&x);
@@ -835,7 +759,7 @@ impl Store {
                 let mut out = Vec::new();
                 for day in list(at(a, "days")).iter().filter_map(Value::as_str) {
                     let r = lock(&self.days)
-                        .on(day, false, |c| Ok(db::cut_day(c, p, &k)?))
+                        .on(day, false, |c| Ok(db::cut_day(c, s(a, "p"), &k)?))
                         .map_err(|e| in_day(e, day))?;
                     if let Some(Value::Object(mut m)) =
                         r.filter(|r| at(r, "n").as_i64().unwrap_or(0) > 0)
@@ -848,7 +772,10 @@ impl Store {
             }
             "remove" => {
                 let _ = self.flush(); // what cannot be written now waits
-                json!({"removed": lock(&self.days).drop_day(day)?})
+                let mut d = lock(&self.days);
+                let had = d.drop_day(day)?;
+                let _ = fs::remove_file(self.dir.join("../days").join(format!("{day}.csv"))); // or it would come back
+                json!({ "removed": had })
             }
             "clear" => {
                 let _ = self.flush(); // what cannot be written now waits
@@ -875,37 +802,6 @@ impl Store {
             _ => return Err(Err::Say(format!("no such op: {op}"))),
         })
     }
-}
-
-fn names_file(dir: &Path) -> PathBuf {
-    dir.join("names.json")
-}
-fn read_names(dir: &Path) -> Vec<Renamed> {
-    let v: Value = fs::read_to_string(names_file(dir))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or(Value::Null);
-    list(&v)
-        .iter()
-        .map(|x| Renamed {
-            from: s(x, "from").into(),
-            to: s(x, "to").into(),
-            todo: at(x, "todo").as_bool().unwrap_or(false),
-        })
-        .filter(|x| !x.from.is_empty() && !x.to.is_empty())
-        .collect()
-}
-fn write_names(dir: &Path, n: &[Renamed]) -> R<()> {
-    let v: Vec<Value> = n
-        .iter()
-        .map(|x| json!({"from": x.from, "to": x.to, "todo": x.todo}))
-        .collect();
-    let t = dir.join("names.tmp");
-    let mut o = fs::File::create(&t)?;
-    o.write_all(Value::Array(v).to_string().as_bytes())?;
-    o.sync_all()?;
-    fs::rename(&t, names_file(dir))?;
-    Ok(())
 }
 
 fn f_t(r: &Value) -> f64 {

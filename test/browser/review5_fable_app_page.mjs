@@ -57,7 +57,7 @@ function pretend({ real, info, settings, first }) {
   const w = window, KEEP = 'pretend';
   const base = { version: '1.0.0', watch: true, running: true, packs: [], share: { on: false, name: '', link: null, proven: false, unproven: '', state: 'off', viewers: 0, why: '' }, tv: [], log: { on: false, sent_at: 0, why: '', id: '', bytes: 24000 },
     setup: ['app_near', 'app_bluetooth', 'app_notify', 'app_battery', 'app_unused', 'app_lock', 'app_start'].map((id) => ({ id, state: 'ok' })), can_reset: true, bt_reset: true, auto_start: true, auto_connect: true };
-  const pack = (n, name, over) => ({ id: `android-${n}`, name, phase: 'reading', off: false, live: true, attempt: 0, next_s: null, why: '', drops: 0, fails: 0, at: Date.now(), age_ms: 400, reading: real, info, settings, ...over });
+  const pack = (n, name, over) => ({ id: `android-${n}`, name, key: name, phase: 'reading', off: false, live: true, attempt: 0, next_s: null, why: '', drops: 0, fails: 0, at: Date.now(), age_ms: 400, reading: real, info, settings, ...over });
   w.calls = []; w.st = JSON.parse(sessionStorage.getItem(KEEP) || 'null') || base; w.pack = pack;
   if (!first && !w.st.packs.length) w.st.packs = [pack(1, 'Sea hut'), pack(2, 'LFP 8S', { phase: 'waiting', next_s: 38, live: false, reading: null, at: 0, age_ms: null, info: null, settings: null, why: 'the link dropped (Android code 8)', drops: 4, fails: 9 })];
   w.savedNow = { version: '1.0.0', alerts: { rules: { socLow: { on: true, value: 44, holdS: 60 } }, channels: { chrome: true, ntfy: false }, ntfy: { server: 'https://ntfy.sh', topic: '', token: '' } }, cut: { mode: 'pct', pct: 17, v: null }, lang: 'en', android: 15, brand: 'iQOO', packs_max: 7, crashed: false };
@@ -68,7 +68,7 @@ function pretend({ real, info, settings, first }) {
     state: () => { for (const p of w.st.packs) if (p.phase === 'reading' && p.live) { p.at = Date.now(); p.age_ms = 300; } const s = JSON.stringify(w.st); w.st.tv = []; return JSON.parse(s); },
     saved: () => w.savedNow, find: () => ({ why: '', list: w.found || [{ name: 'JK_B1A24S15P', addr: 'C8:47:80:00:12:34', rssi: -61, jk: true }, { name: '<b>x</b>', addr: 'C8:47:80:00:12:35', rssi: -88, jk: false }] }),
     add: (a) => { if (w.st.packs.some((p) => p.addr === a.addr)) return { ok: false }; w.st.packs.push(pack(w.st.packs.length + 1, a.name, { phase: 'connecting', attempt: 1, reading: null, info: null, settings: null, live: false, at: 0, addr: a.addr })); return OK; },
-    remove: (a) => { w.st.packs = w.st.packs.filter((p) => p.id !== a.id); return OK; }, rename: (a) => { const p = find(a.id), from = p.name; p.name = a.name; void (async () => { for (const q of [{ op: 'rename', from, to: a.name }, { op: 'renames' }]) await fetch('/store', { method: 'POST', body: JSON.stringify(q) }); })(); return OK; },
+    remove: (a) => { w.st.packs = w.st.packs.filter((p) => p.id !== a.id); return OK; }, rename: (a) => { find(a.id).name = a.name; return OK; },
     pack_on: (a) => { const p = find(a.id); p.off = !a.on; p.phase = a.on ? 'connecting' : 'stopped'; p.attempt = a.on ? 1 : 0; p.live = a.on; p.next_s = null; if (a.on) setTimeout(() => { p.phase = 'reading'; p.reading = real; }, 900); return OK; },
     share: (a) => { w.st.share.on = a.on; w.st.share.name = a.name; w.st.share.state = a.on ? 'connecting' : 'off'; if (!a.on) w.st.share.viewers = 0; else if (!w.st.share.link) w.newLink(); else w.st.share.state = 'live'; return OK; },
     share_new: () => { w.st.share.link = null; if (w.st.share.on) w.newLink(); return OK; },
@@ -129,7 +129,7 @@ try {
   await p.evaluate(() => window.batrayBack()); await p.waitForTimeout(300);
   await p.locator('#appPacks button', { hasText: 'Rename' }).first().click(); await p.fill('#sheetInput', 'Hut A'); await p.locator('[data-act=ok]').click(); await p.waitForTimeout(700);
   check((await did(p, 'rename')).at(-1).name === 'Hut A' && /Hut A/.test(await txt(p, '#packBar')), 'premise: renamed', await did(p, 'rename'));
-  for (let i = 20; i >= 0; i--) await store({ op: 'reading', name: 'Hut A', d: real, t: Date.now() - i * 3000 });   // the service goes on, under the new name
+  for (let i = 20; i >= 0; i--) await store({ op: 'reading', name: 'Sea hut', d: real, t: Date.now() - i * 3000 });   // the service goes on, under the battery's first name
   await store({ op: 'flush' });
   await p.evaluate(() => sessionStorage.setItem('pretend', JSON.stringify(window.st))); await p.reload(); await p.waitForTimeout(1500);   // the app opened again
   await p.locator('[data-tab-btn=history]').tap(); await p.waitForTimeout(3000);

@@ -211,6 +211,15 @@ check('tapping m-00: the status names its Bluetooth link, never "live" or "recon
 check('...the card says the reader is online without a link to m-00, with the last reading time', /reader phone is online, but it has no Bluetooth link to m-00 right now \(last reading /.test(pv.off) && !/Reconnecting/.test(pv.off), pv);
 await sleep(2500);
 check('...the person\'s tap stands: no switch back to s-01 on the next tick', (await vw()).on === 'bt-M00');
+// the reader's person renames a battery (the Android app): the viewer shows the new name and asks its copy of the history
+// under the first one; a reader that sends no key (the page) is asked for by its label, as ever
+await evalJs(`(async () => {
+  const L = await import('/batray/live-logic.js'), key = await L.importKey('${KEY}'), sock = window.__wsAll[window.__wsAll.length - 1], now = Date.now();
+  const b = await L.encrypt(key, { k: 'packs', p: { id: '*', name: '*' }, t: now, v: [{ id: 'bt-M00', name: 'm-00', demo: false, connected: false }, { id: 'bt-S01', name: 'Hut', key: 's-01', demo: false, connected: true }] });
+  let s = ''; for (const x of b) s += String.fromCharCode(x); sock.push({ type: 'd', b: btoa(s) }); return 1;
+})()`); await sleep(500);
+const names = await evalJs(`[window.__batrayTest.packNames('bt-S01'), window.__batrayTest.packNames('bt-M00')]`);
+check('a battery renamed at the reader keeps its history at the viewer', JSON.stringify(names) === '[["Hut","s-01"],["m-00","m-00"]]', names);
 
 // ---- 6c. the cut-off on a viewer (2026-11-27, owner: "viewer can set separate from reader, just default from reader"):
 // the reader's setting arrives in its hello; the viewer's own change is kept for that room only and never touches the
