@@ -131,6 +131,23 @@ pub fn phone_power(ps: &Value, bat: &Value) -> Value {
     json!({"ps": {"seen": true, "chg": chg, "low": low}, "ev": ev})
 }
 
+/// The setup checklist in numbers: items = [{id, state: ok | done | off | missing | todo | unknown}].
+pub fn checklist(items: &Value) -> Value {
+    let by = |st: &str| -> Vec<Value> {
+        list(items)
+            .iter()
+            .filter(|i| s(i, "state") == st)
+            .map(|i| at(i, "id").clone())
+            .collect()
+    };
+    let (missing, todo) = (by("missing"), by("todo"));
+    let ready = list(items)
+        .iter()
+        .filter(|i| matches!(s(i, "state"), "ok" | "done" | "off"))
+        .count();
+    json!({"ready": ready, "total": list(items).len(), "ok": missing.is_empty() && todo.is_empty(), "missing": missing, "todo": todo, "unknown": by("unknown"), "off": by("off")})
+}
+
 /// Times of the last hour only; a clock that went back forgets.
 pub fn prune(times: &[Value], now: f64) -> Vec<f64> {
     let mut t: Vec<f64> = times.iter().filter_map(Value::as_f64).collect();

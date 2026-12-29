@@ -18,6 +18,7 @@
 // with the Chrome version and flags". Only Chrome and the page itself: no developer options, no extra apps (owner).
 // Every item is checked by the page where it can be; MANUAL items are the person's word, said so in the log.
 
+import { core } from './core.js';
 import { toneCheck } from './tone-logic.js';
 
 export const SETUP_DONE_KEY = 'batray_setup_done';      // localStorage: JSON array of the manual items confirmed
@@ -55,12 +56,7 @@ export function checklist({
   return items.map((i) => ({ manual: false, ...i }));
 }
 /** ready = ok, confirmed, or switched off by the person; the rest by kind. `ok` only when nothing is missing or left to confirm. */
-export function checklistSummary(items) {
-  const by = (s) => items.filter((i) => i.state === s).map((i) => i.id);
-  const ready = items.filter((i) => i.state === 'ok' || i.state === 'done' || i.state === 'off').length;
-  const missing = by('missing'), todo = by('todo'), unknown = by('unknown'), off = by('off');
-  return { ready, total: items.length, missing, todo, unknown, off, ok: !missing.length && !todo.length };
-}
+export function checklistSummary(items) { return core('checklist', items); }
 export function checklistLine(items) {
   const s = checklistSummary(items);
   return `setup: ${s.ready}/${s.total} ready${s.missing.length ? ` - missing: ${s.missing.join(', ')}` : ''}${s.todo.length ? ` - not confirmed: ${s.todo.join(', ')}` : ''}${s.unknown.length ? ` - cannot tell: ${s.unknown.join(', ')}` : ''}${s.off.length ? ` - off by choice: ${s.off.join(', ')}` : ''}${items.some((i) => i.state === 'done') ? ` - confirmed by the user: ${items.filter((i) => i.state === 'done').map((i) => i.id).join(', ')}` : ''}`;

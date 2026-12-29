@@ -121,7 +121,8 @@ export class Evaluator {
       if (woke) { if (st.since !== null) st.since = now; if (st.lastAt !== null) st.lastAt = now; this.state.set(k, st); }
       if (rule.kind === 'silent' && !able) continue;                        // our own link is down: the BMS's silence cannot be judged, keep the state as is
       if (rule.kind !== 'silent' && !fresh) {                              // not judged: a hold not yet fired starts again with the next fresh reading
-        if (st.firedAt === null && st.since !== null) { st.since = null; this.state.set(k, st); }
+        if (st.firedAt === null && st.since !== null && !(sample.ageS <= 300)) {   // changed 2026-12-29 with the core: a weak link's short gaps do not start a hold again
+          st.since = null; this.state.set(k, st); }
         continue;
       }
       const holds = !!cfg.on && conditionHolds(rule, cfg, sample, at) && (rule.kind !== 'silent' || this.watchedS(now) > cfg.value);

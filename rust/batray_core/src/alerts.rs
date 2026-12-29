@@ -54,6 +54,7 @@ pub const DAY_FROM_H: f64 = 9.0; // "no charge" is odd only between these hours
 pub const DAY_TO_H: f64 = 15.0;
 pub const FULL_SOC: f64 = 95.0; // nothing to charge
 pub const FRESH_S: f64 = 120.0; // an older reading is not judged; the silent rule speaks for the gap
+pub const GAP_S: f64 = 300.0; // no reading for this long: what was held is forgotten
 pub const TICK_GAP_S: f64 = 150.0; // a longer gap between ticks: the watcher slept, not the BMS
 
 pub fn constants() -> Value {
@@ -151,8 +152,8 @@ pub fn tick(set: &Value, st: &Value, awake: &Value, sample: &Value, now: f64, ho
         if silent && !able {
             // our own link is down: the BMS cannot be judged
         } else if !silent && !fresh {
-            // not judged; a hold that has not fired starts again with the next fresh reading
-            if fired.is_none() {
+            // not judged. A weak link's short gaps do not start a hold again (it would never fire); a long one does
+            if fired.is_none() && !f(sample, "ageS").is_some_and(|x| x <= GAP_S) {
                 since = None;
             }
         } else {
