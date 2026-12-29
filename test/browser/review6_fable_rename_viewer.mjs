@@ -15,14 +15,8 @@
 // node test/browser/review6_fable_upgrade.mjs test/browser/review6_fable_rename_viewer.mjs
 //
 // R6-2. A battery renamed in the Android app loses its history on every viewer that already holds a copy.
-// The app keeps a battery's readings by its NAME; since review 5 a rename changes the name in the phone's stored days
-// (batray_store rename / renames) and the link goes on under the new name. A viewer's copy is made of rows it got
-// earlier, each with the name of that time. After the rename the reader's pack list says the new name for the same
-// pack id (relay_logic.list: {id: "android-1", name}), the viewer's pack takes it (app.js `p.name = x.name`) and its
-// History asks its own copy for the new name: only the rows since the rename are found. The days before are never
-// sent again (the reader's day has the same row count and highest id as the viewer's: transfer_plan skips it) and
-// would not replace the copy if they were (a row id that is there is kept as it is). The person looking from afar
-// sees the chart start again from nothing ("Collecting readings for the trend"), for good.
+// A renamed battery: its readings keep the first name (`key`), at the phone and in every viewer's copy; asking the copy
+// for the new name found only what came after the rename, for good.
 // The reader here is the test itself, sending what the app's service sends (relay_logic.java: hello, packs, data with
 // the stored row once), through the same relay rules as review6_fable_upgrade.mjs.
 import path from 'node:path';
@@ -35,15 +29,15 @@ export async function run(h) {
   const reading = decodeCellInfo(buildDemoFrame(demoState(40), 1), 15);
   sites[0].root = NEW;
   const app = await nodeReader(), ID = 'android-1', all = { id: '*', name: '*' };
-  let name = 'JK_B2A8S20P', id = 0;
+  const key = 'JK_B2A8S20P'; let name = key, id = 0;
   const head = async () => {
     await app.send({ k: 'hello', p: all, v: { channel: 'Sea hut', version: '0.2.0', cut: null }, t: Date.now() }, 'hello');
-    await app.send({ k: 'packs', p: all, v: [{ id: ID, name, demo: false, connected: true }], t: Date.now() }, 'packs');
+    await app.send({ k: 'packs', p: all, v: [{ id: ID, name, key, demo: false, connected: true }], t: Date.now() }, 'packs');
   };
-  const read = async (t) => { await app.send({ k: 'data', p: { id: ID, name }, v: reading, t, r: { ...rowFromReading(name, reading, t), id: ++id } }, 'data0'); };
+  const read = async (t) => { await app.send({ k: 'data', p: { id: ID, name, key }, v: reading, t, r: { ...rowFromReading(key, reading, t), id: ++id } }, 'data0'); };
   /** What the viewer's History has to draw for the battery it shows: rows of the last hour under its name. */
   const drawn = async (v) => {
-    const label = await Tst(v, 'activeLabel'), now = Date.now(), q = await Tst(v, 'histQuery', { p: label, from: now - 3600e3, to: now, stepMs: 60000 });
+    const label = await Tst(v, 'activeLabel'), now = Date.now(), [, stored] = await Tst(v, 'packNames', ID), q = await Tst(v, 'histQuery', { p: stored, from: now - 3600e3, to: now, stepMs: 60000 });
     return { label, rows: q.parts.reduce((a, d) => a + d.n.reduce((x, y) => x + y, 0), 0) };
   };
 
