@@ -328,6 +328,7 @@ body.lowpower #fDash.chg,body.lowpower #fDash.dis,body.lowpower .chipbar .dot,bo
           <div class="tvrow"><label><span data-i18n="shareNameLbl">name shown to viewers</span> <input id="shareName" type="text" maxlength="40" size="22"></label></div>
           <div class="tvrow"><label class="chk"><input type="checkbox" id="shareReuse"> <span data-i18n="shareReuse">use the last share link</span> <span class="tvnote" id="shareReuseInfo"></span></label></div>
           <div class="tvnote" data-i18n="shareReuseHint">The same link and QR keep working for anyone who kept them, even after this phone restarts. Untick for a fresh link that makes the old one useless.</div>
+          <div class="readerOff" style="cursor:default;margin:8px 0" id="shareWarn" role="note" data-i18n="shareWarn">For your own batteries only. A browser cannot prove to the live server that it runs the real BatRay, so sharing from it is counted and limited. On a day when others misuse the server, shares made in a browser are the first to stop.</div>
           <div class="tvnote serverNote" id="serverNoteShare"></div>
           <div class="tvrow"><button id="shareGo" type="button" class="demobtn" style="padding:6px 16px" data-i18n="shareGo">Start sharing</button> <button id="shareCancel" type="button" class="linkbtn" data-i18n="cancel">Cancel</button></div>
         </div>
