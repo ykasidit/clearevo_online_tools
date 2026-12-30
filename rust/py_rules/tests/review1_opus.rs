@@ -84,3 +84,17 @@ fn a_rule_that_failed_runs_again() {
         assert_eq!(run(&mut r, &good, &json!({})).unwrap()["n"], 1);
     }
 }
+
+/// A dict that holds itself many times over is 10^12 values when written out.
+#[test]
+fn a_state_that_is_too_much_is_refused() {
+    let src = "def rule(state, now):\n    l = [0] * 10\n    for i in range(12):\n        l = [l] * 10\n    return {'l': l}";
+    assert!(once(src, json!({}))
+        .unwrap_err()
+        .contains("too many values"));
+    assert!(once(
+        "class dict:\n    pass\ndef rule(state, now):\n    return dict()",
+        json!({})
+    )
+    .is_err());
+}

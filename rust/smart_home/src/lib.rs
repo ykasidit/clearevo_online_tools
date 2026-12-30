@@ -46,7 +46,7 @@ fn run(c: &Value) -> Result<Value, String> {
         "shelly_status" => shelly::ask_status(v(0).as_u64().unwrap_or(2)),
         "shelly_set" => shelly::set(
             v(0).as_u64().unwrap_or(2),
-            v(1).as_u64().unwrap_or(0),
+            v(1).as_u64().ok_or("which switch?")?,
             v(2).as_bool().ok_or("on or off?")?,
         ),
         "shelly_challenge" => shelly::challenge(t(0)),

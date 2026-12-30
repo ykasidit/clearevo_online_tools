@@ -83,6 +83,9 @@ fn read(b: &[u8]) -> Option<Value> {
         let d = at + 10;
         let data = b.get(d..d + len)?;
         i = d + len;
+        if b[at + 4..at + 8] == [0; 4] {
+            continue; // time to live 0: a goodbye
+        }
         let low = |l: &[String]| l.join(".").to_lowercase();
         let of = if kind == PTR { name(b, d)?.0 } else { who };
         if kind == A && len == 4 {

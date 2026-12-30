@@ -107,7 +107,7 @@ fn press(b: u8) -> Value {
         4 => "long".into(),
         5 => "long_double".into(),
         6 => "long_triple".into(),
-        0x80 => "hold".into(),
+        0x80 | 0xFE => "hold".into(), // 0xFE: firmware before 1.0.20
         0x81 => "hold_end".into(),
         _ => Value::Null, // 0 = this button was not pressed
     }
@@ -187,7 +187,9 @@ pub fn heard(advert: &[u8], mac: &str, key: &str, last: &Value) -> Result<Value,
         return Err("another version of BTHome".into());
     }
     let (sealed, mut counter, mut l) = (info & 1 == 1, None, None);
-    if !sealed {
+    if !sealed && !key.is_empty() {
+        return Err("not sealed, though this device has a key".into()); // anybody near can send that
+    } else if !sealed {
         l = Some(things(d));
     } else if d.len() < 8 {
         return Err("too short".into());

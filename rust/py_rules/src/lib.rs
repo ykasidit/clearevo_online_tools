@@ -9,13 +9,14 @@
 //!
 //! new_state = rule(state, measurements). The state is what the rule wants (heater off) and whatever it wants to remember;
 //! the caller keeps it, gives it back the next time, and does the switching. The function reaches nothing else: no file, no
-//! network, no clock (the time is a measurement).
+//! network, no clock (the time is a measurement), no dice; it cannot sleep.
 // Copyright (C) 2026 Kasidit Yusuf. GNU General Public License, version 2 or (at your option) any later
 // version: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
 #![forbid(unsafe_code)]
 use monty::MontyRun;
 use monty_types::{
-    CompileOptions, MontyObject, ObjectRef, PrintWriter, ResourceLimits, ResourceTracker,
+    CompileOptions, DateTimeSource, MontyNode, MontyObject, ObjectRef, OsPolicy, PrintWriter,
+    RandomStart, ResourceLimits, ResourceTracker, SleepMode,
 };
 use serde_json::{json, Map, Value};
 use std::time::Duration;
@@ -24,6 +25,17 @@ pub const SOURCE_MAX: usize = 16_384;
 pub const RUN_MAX: Duration = Duration::from_millis(200); // a rule takes well under one
 const DEEP: usize = 16; // dicts and lists in each other
 const CALLS: usize = 64;
+const ITEMS: usize = 10_000; // values in one new state
+
+/// A new state is made of the two dicts alone: the clock, sleeping and chance raise NotImplementedError.
+fn nothing_else() -> OsPolicy {
+    OsPolicy {
+        datetime: DateTimeSource::CallHost,
+        sleep: SleepMode::CallHost,
+        random_start: RandomStart::CallHost,
+        ..OsPolicy::default()
+    }
+}
 
 #[derive(Debug)]
 pub struct Rule(MontyRun);
@@ -33,15 +45,13 @@ pub fn read(source: &str) -> Result<Rule, String> {
     if source.len() > SOURCE_MAX {
         return Err("too long a rule".into());
     }
-    let s = format!("{source}\nrule(state, now)\n");
-    MontyRun::new(
-        s,
-        "rule.py",
-        vec!["state".into(), "now".into()],
-        CompileOptions::default(),
-    )
-    .map(Rule)
-    .map_err(|e| e.to_string())
+    let py = |s: String, names| {
+        MontyRun::new(s, "rule.py", names, CompileOptions::default()).map_err(|e| e.to_string())
+    };
+    py(source.into(), Vec::new())?; // on its own first: an error is on one of the person's lines
+    let names = ["_the_state", "_the_now"]; // no name of theirs is in the way
+    let s = format!("{source}\n\nrule({}, {})\n", names[0], names[1]);
+    py(s, names.map(String::from).to_vec()).map(|r| Rule(r.with_os_policy(nothing_else())))
 }
 
 /// new_state = rule(state, now): both and the answer are JSON objects.
@@ -58,7 +68,7 @@ pub fn run(r: &mut Rule, state: &Value, now: &Value) -> Result<Value, String> {
     let out =
         r.0.run(a, ResourceTracker::new(l), PrintWriter::Disabled)
             .map_err(|e| e.to_string())?;
-    let v = take(out.as_ref(), 0)?;
+    let v = take(out.as_ref(), 0, &mut ITEMS.clone())?;
     if !v.is_object() {
         return Err("a rule returns the new state, a dict".into());
     }
@@ -69,10 +79,11 @@ fn give(v: &Value) -> MontyObject {
     match v {
         Value::Null => MontyObject::none(),
         Value::Bool(b) => MontyObject::bool(*b),
-        Value::Number(n) => n.as_i64().map_or_else(
-            || MontyObject::float(n.as_f64().unwrap_or(f64::NAN)),
-            MontyObject::int,
-        ),
+        Value::Number(n) => match (n.as_i64(), n.as_u64()) {
+            (Some(n), _) => MontyObject::int(n),
+            (_, Some(n)) => MontyObject::bigint(n.into()),
+            _ => MontyObject::float(n.as_f64().unwrap_or(f64::NAN)),
+        },
         Value::String(s) => MontyObject::string(s.clone()),
         Value::Array(l) => MontyObject::list(l.iter().map(give)),
         Value::Object(m) => MontyObject::dict(
@@ -81,7 +92,7 @@ fn give(v: &Value) -> MontyObject {
         ),
     }
 }
-fn take(o: ObjectRef<'_>, deep: usize) -> Result<Value, String> {
+fn take(o: ObjectRef<'_>, deep: usize, left: &mut usize) -> Result<Value, String> {
     let no = |what: &str| {
         Err(format!(
             "the new state holds {what}: only numbers, texts, True, False, None, lists and dicts"
@@ -90,6 +101,10 @@ fn take(o: ObjectRef<'_>, deep: usize) -> Result<Value, String> {
     if deep > DEEP {
         return no("too many dicts in each other");
     }
+    if *left == 0 {
+        return no("too many values");
+    }
+    *left -= 1;
     match o.type_name() {
         "NoneType" => Ok(Value::Null),
         "bool" => Ok(o.as_bool().into()),
@@ -105,15 +120,16 @@ fn take(o: ObjectRef<'_>, deep: usize) -> Result<Value, String> {
             .items()
             .unwrap_or_default()
             .into_iter()
-            .map(|x| take(x, deep + 1))
+            .map(|x| take(x, deep + 1, left))
             .collect(),
-        "dict" => {
+        "dict" if matches!(o.node(), MontyNode::Dict(_)) => {
+            // not a class of theirs called dict
             let mut m = Map::new();
             for (k, v) in o.pairs().unwrap_or_default() {
                 let Some(k) = k.as_str() else {
                     return no("a key that is no text");
                 };
-                m.insert(k.into(), take(v, deep + 1)?);
+                m.insert(k.into(), take(v, deep + 1, left)?);
             }
             Ok(m.into())
         }

@@ -31,7 +31,10 @@ pub fn open(o: &Value) -> Result<Plug, String> {
     if s("id").is_empty() {
         return Err("no device id".into());
     }
-    let version = Version::parse(s("version")).ok_or("no such version")?;
+    // Auto (nothing told) would be taken for 3.3
+    let version = Version::parse(s("version"))
+        .filter(|v| *v != Version::Auto)
+        .ok_or("no such version")?;
     Ok(Plug(Device::new(Config {
         version,
         dev_type: DeviceType::Default,
@@ -122,6 +125,9 @@ fn event(e: Event) -> Option<Value> {
                 (Some(d), _) => json!({"k": "dps", "dps": d}),
                 (None, Some(c)) if c != 0 => {
                     json!({"k": "error", "why": format!("the plug refused ({c})")})
+                }
+                _ if v.is_none() && !m.payload.is_empty() => {
+                    json!({"k": "error", "why": "not readable: the local key does not fit?"})
                 }
                 _ => return None, // a heartbeat's or a command's bare "ok"
             }

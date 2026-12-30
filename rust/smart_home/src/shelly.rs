@@ -77,10 +77,8 @@ pub fn state(a: &Value) -> Value {
 /// text) of an RPC error 401.
 pub fn challenge(t: &str) -> Value {
     if let Ok(m) = serde_json::from_str::<Value>(t) {
-        let nonce = m["nonce"]
-            .as_str()
-            .map(String::from)
-            .or_else(|| m["nonce"].as_u64().map(|n| n.to_string()));
+        // a number before firmware 2.0.0, a text since: it goes back as it came
+        let nonce = Some(&m["nonce"]).filter(|n| n.is_string() || n.is_u64());
         return match (
             m["realm"].as_str(),
             nonce,
@@ -120,7 +118,11 @@ pub fn auth(
     method: &str,
     path: &str,
 ) -> Option<Value> {
-    let (realm, nonce) = (ch["realm"].as_str()?, ch["nonce"].as_str()?);
+    let realm = ch["realm"].as_str()?;
+    let nonce = match &ch["nonce"] {
+        Value::String(s) => s.clone(),
+        n => n.as_u64()?.to_string(),
+    };
     let ws = method.is_empty();
     if cnonce.is_empty()
         || !cnonce.bytes().all(|b| b.is_ascii_digit())
@@ -130,6 +132,13 @@ pub fn auth(
         return None;
     }
     let nc = format!("{nc:08x}");
+    // an RPC frame carries a number: hashed as it is written there, without leading zeros
+    let number = if ws { cnonce.parse::<u64>().ok()? } else { 0 };
+    let cnonce = if ws {
+        number.to_string()
+    } else {
+        cnonce.into()
+    };
     let ha1 = sha(&format!("admin:{realm}:{password}"));
     let ha2 = if ws {
         sha("dummy_method:dummy_uri")
@@ -139,7 +148,7 @@ pub fn auth(
     let response = sha(&format!("{ha1}:{nonce}:{nc}:{cnonce}:auth:{ha2}"));
     if ws {
         return Some(
-            json!({"auth": {"realm": realm, "username": "admin", "nonce": nonce, "cnonce": cnonce.parse::<u64>().ok()?, "nc": nc, "response": response,
+            json!({"auth": {"realm": realm, "username": "admin", "nonce": ch["nonce"], "cnonce": number, "nc": nc, "response": response,
             "algorithm": "SHA-256"}}),
         );
     }

@@ -125,7 +125,8 @@ pub fn step(l: &mut Link, o: &Value, rng: &mut impl Rng) -> Result<Value, String
             }
             while l.rx.len() >= 4 {
                 let n = 4 + usize::from(u16::from_le_bytes([l.rx[2], l.rx[3]]));
-                if n > FRAME_MAX {
+                // no command is that high: a notification was lost and this is the middle of a frame
+                if n > FRAME_MAX || l.rx[1] != 0 {
                     l.rx.clear();
                     ev.push(json!({"k": "error", "why": "not a frame"}));
                     drop = true;

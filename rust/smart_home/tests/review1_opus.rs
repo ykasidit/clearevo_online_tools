@@ -171,3 +171,27 @@ fn h7_a_switch_that_is_not_named_rightly_is_not_switch_0() {
         );
     }
 }
+
+/// Shelly's page: the nonce is a number before firmware 2.0.0 and a text since; it goes back as it came.
+#[test]
+fn a_shelly_gets_its_nonce_back_as_it_came() {
+    for nonce in [json!(1625053638), json!("AAAAAABn")] {
+        let m = json!({"realm": "r", "nonce": nonce, "algorithm": "SHA-256"}).to_string();
+        let a = shelly::auth(&shelly::challenge(&m), "pw", 1, "7", "", "").unwrap();
+        assert_eq!(a["auth"]["nonce"], nonce);
+    }
+}
+
+/// Shelly's page: hold is 0xFE on a button with firmware before 1.0.20.
+#[test]
+fn a_hold_of_either_firmware() {
+    for b in ["80", "fe"] {
+        let r = shelly_ble::heard(
+            &unhex(&format!("0201060616d2fc403a{b}")),
+            "",
+            "",
+            &Value::Null,
+        );
+        assert!(r.unwrap()["things"].to_string().contains("\"hold\""), "{b}");
+    }
+}
