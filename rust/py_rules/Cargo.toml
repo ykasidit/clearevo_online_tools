@@ -1,0 +1,22 @@
+[package]
+name = "py_rules"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "The person's own rules in Python: new_state = rule(state, measurements), run by Monty (Rust, MIT), no CPython."
+repository = "https://github.com/ykasidit/clearevo_online_tools"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+monty = "=1.8.0-beta.4"        # a beta: pinned, its answers are what the tests hold
+monty-types = "=1.8.0-beta.4"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
