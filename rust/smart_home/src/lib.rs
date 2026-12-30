@@ -4,9 +4,14 @@
 // Copyright (C) 2026 Kasidit Yusuf. GNU General Public License, version 2 or (at your option) any later
 // version: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
 #![forbid(unsafe_code)]
+pub mod ble;
+pub mod mdns;
 pub mod shelly;
+pub mod shelly_ble;
 pub mod sonoff;
+pub mod sonoff_ble;
 pub mod tuya;
+pub mod tuya_ble;
 
 pub use rand_core;
 use serde_json::{json, Value};

@@ -15,9 +15,16 @@ pub const PORT: u16 = 8081;
 fn key(devicekey: &str) -> [u8; 16] {
     Md5::digest(devicekey.as_bytes()).into()
 }
-fn seal(devicekey: &str, iv: &[u8; 16], text: &str) -> String {
+pub(crate) fn seal(devicekey: &str, iv: &[u8; 16], text: &str) -> String {
     let c = cbc::Encryptor::<aes::Aes128>::new(&key(devicekey).into(), &(*iv).into());
     STANDARD.encode(c.encrypt_padded_vec::<Pkcs7>(text.as_bytes()))
+}
+/// What was sealed, from its base64.
+pub(crate) fn unseal(devicekey: &str, iv: &[u8; 16], data: &[u8]) -> Result<Vec<u8>, String> {
+    let data = STANDARD.decode(data).map_err(|_| "not base64")?;
+    let c = cbc::Decryptor::<aes::Aes128>::new(&key(devicekey).into(), &(*iv).into());
+    c.decrypt_padded_vec::<Pkcs7>(&data)
+        .map_err(|_| "the device key does not fit".into())
 }
 fn open(devicekey: &str, iv: &str, data: &str) -> Result<Value, String> {
     let iv: [u8; 16] = STANDARD
@@ -25,16 +32,12 @@ fn open(devicekey: &str, iv: &str, data: &str) -> Result<Value, String> {
         .ok()
         .and_then(|v| v.try_into().ok())
         .ok_or("no iv")?;
-    let data = STANDARD.decode(data).map_err(|_| "not base64")?;
-    let c = cbc::Decryptor::<aes::Aes128>::new(&key(devicekey).into(), &iv.into());
-    let t = c
-        .decrypt_padded_vec::<Pkcs7>(&data)
-        .map_err(|_| "the device key does not fit")?;
+    let t = unseal(devicekey, &iv, data.as_bytes())?;
     serde_json::from_slice(&t).map_err(|_| "the device key does not fit".into())
 }
 
 /// The switches of what a device tells: [{id, on}], and all of it as it came.
-fn state(d: &Value) -> Value {
+pub(crate) fn state(d: &Value) -> Value {
     let on = |x: &Value| x["switch"].as_str().map(|s| s == "on");
     let l: Vec<Value> = match d["switches"].as_array() {
         Some(l) => l
