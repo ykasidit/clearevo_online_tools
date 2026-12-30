@@ -16,8 +16,8 @@
 use monty::{MontyRun, RunProgress};
 use monty_types::{
     CompileOptions, DateTimeSource, ExcType, ExtFunctionResult, MontyException, MontyObject,
-    NameLookupResult, ObjectRef, OsPolicy, PrintWriter, RandomStart, ResourceLimits,
-    ResourceTracker, SleepMode,
+    NameLookupResult, ObjectRef, OsFunctionCall, OsPolicy, PrintWriter, RandomStart,
+    ResourceLimits, ResourceTracker, SleepMode,
 };
 use serde_json::{json, Map, Value};
 use std::time::Duration;
@@ -26,6 +26,7 @@ pub const SOURCE_MAX: usize = 16_384;
 pub const RUN_MAX: Duration = Duration::from_millis(200); // a rule takes well under one
 const DEEP: usize = 16; // dicts and lists in each other
 const CALLS: usize = 64;
+const PAUSES: usize = 1_000; // a pause is not in RUN_MAX
 const ITEMS: usize = 10_000; // values in one new state
 
 /// A new state is made of the two dicts alone: the clock, sleeping and chance raise NotImplementedError.
@@ -73,7 +74,15 @@ pub fn run(r: &mut Rule, state: &Value, now: &Value) -> Result<Value, String> {
             .start(a, ResourceTracker::new(l), quiet())
             .map_err(err)?;
     // it stops at whatever would leave the function: refused there, so that the error has its line
+    let mut left = PAUSES;
     let out = loop {
+        left -= 1;
+        if left == 0 {
+            return Err(
+                "TimeoutError: over the limit of names that are not there: a loop without an end?"
+                    .into(),
+            );
+        }
         let no = |what: String| {
             let why = format!("{what}: a rule has only its state and the measurements");
             MontyException::new(ExcType::NotImplementedError, Some(why))
@@ -81,6 +90,9 @@ pub fn run(r: &mut Rule, state: &Value, now: &Value) -> Result<Value, String> {
         p = match p {
             RunProgress::Complete(v) => break v,
             RunProgress::NameLookup(x) => x.resume(NameLookupResult::Undefined, quiet()),
+            RunProgress::OsCall(x) if matches!(x.function_call, OsFunctionCall::Import(_)) => {
+                x.resume_with(quiet(), |c| c.no_handler_result()) // ImportError, which a rule may catch
+            }
             RunProgress::OsCall(x) => {
                 let e = no(x.function_call.to_string());
                 x.abort(e, quiet())
