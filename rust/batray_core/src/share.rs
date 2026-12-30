@@ -8,6 +8,7 @@ pub const FRESH_MS: f64 = 15_000.0; // a viewer calls a reading live this long
 pub const SILENT_MS: f64 = 35_000.0; // a sharing reader says hello every 10 s
 pub const IDLE_PUBLISH_MS: f64 = 3000.0;
 pub const BUSY_PUBLISH_MS: f64 = 1000.0; // the service: a battery's readings to its viewers
+pub const BUSY_SLACK_MS: f64 = 100.0; // the page: a battery that speaks once a second, a little early, is not halved
 pub const SEND_FRESH_MS: f64 = 8000.0; // an older one is not sent: the room counts its age from the arrival
 pub const SNAPSHOT_MS: f64 = 10_000.0;
 pub const SIG_PING_MS: f64 = 10_000.0;
@@ -22,9 +23,23 @@ pub fn constants() -> Value {
         "REQ_WINDOW_MS": num(REQ_WINDOW_MS), "REQ_SENDERS_MAX": REQ_SENDERS_MAX, "LOG_REQ_MIN_MS": num(LOG_REQ_MIN_MS), "SNAPSHOT_MS": num(SNAPSHOT_MS)})
 }
 
-/// Every frame while somebody watches, else one per battery every every_ms (the room's kept one stays fresh).
+/// One reading per battery a second while somebody watches (owner, 2026-12-30: the page as the app), else one every
+/// every_ms (the room's kept one stays fresh). A clock set back lets one go: a viewer is never left waiting for it.
 pub fn data_due(viewers: f64, last: Option<f64>, now: f64, every_ms: f64) -> bool {
-    viewers > 0.0 || !last.is_some_and(|t| now - t < every_ms)
+    if viewers > 0.0 {
+        return !last.is_some_and(|t| (0.0..BUSY_PUBLISH_MS - BUSY_SLACK_MS).contains(&(now - t)));
+    }
+    !last.is_some_and(|t| now - t < every_ms)
+}
+
+pub const STEADY_MS: f64 = 60_000.0; // a socket that held this long starts the waits over
+/// Failures in a row after a socket ended that was up for up_ms (0 = it never opened).
+pub fn fails_after(fails: f64, up_ms: f64) -> f64 {
+    if up_ms >= STEADY_MS {
+        1.0
+    } else {
+        fails + 1.0
+    }
 }
 
 /// The socket now: 'reopen' after SIG_DEAD_MS without any message, 'ping' when one is due, else 'wait'.

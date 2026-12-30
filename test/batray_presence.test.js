@@ -111,7 +111,7 @@ test('viewer loop: socket, reader presence by the room\'s word and by fresh data
   assert.equal(v.state.sig, true);
   // a resumed tab ends the next countdown at once
   last().close(1006, ''); await settle();
-  assert.equal(v.state.retryIn, 1);
+  assert.equal(v.state.retryIn, 2, 'the second one in a row waits twice as long (2026-12-30)');
   v.nudge(); await settle();
   assert.equal(sockets.length, n + 2); assert.ok(logs.some((l) => /tab resumed, reconnecting now/.test(l)));
   v.stop(); await settle();
@@ -318,7 +318,7 @@ test('2026-11-28: a viewer frozen with its socket closed (4004) reopens at once 
 });
 test('2026-11-28: a socket that dies just after the tab came back (the OS dropped it in the background) reopens at once; a death long after a resume still counts down', async () => {
   const v = new Viewer({ room: 'r1', keyB64: makeKeyB64(), log: () => {}, onState: () => {}, onEnvelope: () => {} });
-  let t = 7_000_000; v.now = () => t;
+  let t = 7_000_000; v.now = () => t; v.mono = () => t;
   try {
   await v.start(); await settle(); last().open(); await settle();
   let n = sockets.length;

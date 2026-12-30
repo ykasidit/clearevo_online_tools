@@ -184,6 +184,28 @@ pub fn viewer(own: &Value, reader: &Value) -> Value {
     c
 }
 
+/// What a reader tells its viewers it has learned at `volts` (it has the whole history), or null.
+pub fn told(l: &Value, volts: Option<f64>) -> Value {
+    let (Some(v), Some(soc), Some(n)) = (volts.filter(|v| *v > 0.0), f(l, "soc"), f(l, "n")) else {
+        return Value::Null;
+    };
+    if !crate::js::b(l, "ready") || !(0.0..=100.0).contains(&soc) || n < 1.0 {
+        return Value::Null;
+    }
+    let x = |k: &str, or: f64| num(f(l, k).unwrap_or(or));
+    json!({"ready": true, "v": num(v), "soc": num(soc), "n": num(n), "min": x("min", round(soc)), "max": x("max", round(soc)), "hours": x("hours", 0.0)})
+}
+/// What a viewer goes by: the reader's own word when it is about this voltage (both screens show one %), else what its
+/// copy of the history says.
+pub fn heard(own: &Value, said: &Value, volts: Option<f64>) -> Value {
+    let t = told(said, f(said, "v"));
+    if !t.is_null() && f(&t, "v") == volts {
+        t
+    } else {
+        own.clone()
+    }
+}
+
 /// What the time to go and the picture use: {pct (null = not known yet), mode, v, learn, est}. est = a voltage this pack
 /// has not learned: the person's own % setting (10 % when they never set one), and never above the lowest % this pack
 /// still supplied power at above that voltage (`floor`; `low` is the lowest voltage's %, another thing): evidence, not a

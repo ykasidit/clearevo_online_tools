@@ -32,9 +32,11 @@ test('backdrop: a tap outside within 500 ms of opening is a ghost; the resume sh
   assert.equal(backdropDecision(null, 9000), 'close', 'no sheet kind known: an old tap still closes');
 });
 
-test('publish rate: every frame with viewers, one per 3 s per pack without; garbage times never block the first', () => {
+test('publish rate: one a second per pack with viewers (every frame until 2026-12-30), one per 3 s per pack without; garbage times never block the first', () => {
   assert.equal(IDLE_PUBLISH_MS, 3000);
-  assert.equal(dataPublishDue({ viewers: 2, lastAt: 1000, now: 1001 }), true);
+  assert.equal(dataPublishDue({ viewers: 2, lastAt: 1000, now: 1899 }), false);
+  assert.equal(dataPublishDue({ viewers: 2, lastAt: 1000, now: 1900 }), true, 'a battery that speaks once a second, a little early, is not halved');
+  assert.equal(dataPublishDue({ viewers: 2, lastAt: 5000, now: 1000 }), true, 'a clock set back: whoever watches is not left waiting');
   assert.equal(dataPublishDue({ viewers: 0, lastAt: null, now: 5 }), true, 'the first reading always goes (the room retains it)');
   assert.equal(dataPublishDue({ viewers: 0, lastAt: 1000, now: 3999 }), false);
   assert.equal(dataPublishDue({ viewers: 0, lastAt: 1000, now: 4000 }), true);

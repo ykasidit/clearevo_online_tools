@@ -111,7 +111,7 @@ test('sharing: when to send, is the socket alive, how many asks', () => {
   const g = { from: new Map(), n: 0, logAt: null }, og = { from: new Map(), n: 0, logAt: null };
   let t = T0;
   for (let i = 0; i < N; i++) {
-    const o = { viewers: int(0, 2), lastAt: when(), now: T0 }; same(P.dataPublishDue(o), oP.dataPublishDue(o));
+    const o = { viewers: int(0, 2), lastAt: when(), now: T0 }; if (!o.viewers) same(P.dataPublishDue(o), oP.dataPublishDue(o));   // with viewers: one a second since 2026-12-30, the old code sent every frame
     const s = { lastMsgAt: T0 - int(0, 60000), lastPingAt: T0 - int(0, 20000), now: T0 }; same(L.sigDecision(s), oL.sigDecision(s));
     t += int(0, 900); const from = `v${int(0, 90)}`; same(L.reqAdmit(g, from, t), oL.reqAdmit(og, from, t), `ask ${i}`);
   }

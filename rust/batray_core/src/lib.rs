@@ -147,6 +147,7 @@ fn run(name: &str, a: &[Value]) -> Result<Value, String> {
         "quota" => history::quota(v(0), t(1)),
         "is_corrupt" => history::is_corrupt(t(0)).into(),
 
+        "share_fails" => num(share::fails_after(or(0, 0.0), or(1, 0.0))),
         "data_due" => {
             share::data_due(or(0, 0.0), n(1), need(2)?, or(3, share::IDLE_PUBLISH_MS)).into()
         }
@@ -168,6 +169,8 @@ fn run(name: &str, a: &[Value]) -> Result<Value, String> {
         "cut_learn" => cutoff::learn(v(0), n(1)),
         "cut_setting" => cutoff::setting(v(0)),
         "cut_viewer" => cutoff::viewer(v(0), v(1)),
+        "cut_told" => cutoff::told(v(0), n(1)),
+        "cut_heard" => cutoff::heard(v(0), v(1), n(2)),
         "cut_effective" => cutoff::effective(v(0)),
         "time_to_go" => eta::time_to_go(v(0)),
         "split_hours" => eta::split(n(0)),

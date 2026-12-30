@@ -69,6 +69,7 @@ node batray_tv.mjs || rc=1
 node batray_ui.mjs || rc=1
 node batray_compat.mjs || rc=1
 node batray_status.mjs || rc=1
+node batray_as_the_app.mjs || rc=1
 fresh_chrome; node batray_resume.mjs || rc=1
 node batray_push.mjs || rc=1
 node batray_tone.mjs || rc=1

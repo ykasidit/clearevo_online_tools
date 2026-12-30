@@ -17,7 +17,7 @@ import { TONE, TONE_KEY, toneOn, toneWav, toneWanted, toneState, toneDecision, t
 import { wakeState, wakeMode, wakeShouldRequest, wakeAcquired, wakeReleased, wakeRefused, wakeRetryDelayMs, wakeVideoWanted, wakeRequestStart } from './wake-logic.js';
 import { JkBms, decodeCellInfo, errorLabels, hex, FRAME_CELL_INFO } from './jkbms.js';
 import { fmtWhen, stampLines, offlineLines, trendProgress, fmt, fmtWh, fmtSpan as fmtSpanT, fmtRuntime as fmtRuntimeT, socLevel, flowModel, etaModel, chipList as chipListT, cellsStat, ageLabel, buildTvModel, cutNote } from './view-logic.js';
-import { learnCut, cutSetting, viewerCut, effectiveCut, LEARN_DAYS, MIN_HOURS } from './cutoff-logic.js';
+import { learnCut, cutSetting, viewerCut, effectiveCut, cutTold, cutHeard, LEARN_DAYS, MIN_HOURS } from './cutoff-logic.js';
 import { detectBrowser, compatCheck, updateHelp, compatLogLine, canTryAnyway, fmtVersion } from './compat-logic.js';
 import { statusSnapshot, statusChanged, statusDue, statusLine, offlineModel, phonePowerState, phonePowerEvent, phoneWarn, dropContext, linkQualityState, linkEvent, linkQuality, linkWarn } from './status-logic.js';
 import { parseIntent, intentEvent, resumePlan, resumeLine, RESUME_ON_KEY } from './resume-logic.js';
@@ -47,7 +47,7 @@ import { nativeApp } from './native.js';
 import { TvStream } from './tv.js';
 import { drawTvFrame } from './tv-draw.js';
 
-export const APP_VERSION = '0.9.115';
+export const APP_VERSION = '0.9.116';
 
 // The boot trail (0.9.71): the inline script in index.html wrote stage 'html' before any module loaded; each later
 // stage is added here, so the next start can tell a page load that never finished (the owner's two blank tabs of
@@ -319,7 +319,7 @@ class Pack {
     this.device = null; this.info = null; this.settings = null; this.data = null; this.lastFrameAt = null;
     this.native = native; this.counts = null;                       // read by the app's service: the drops and failures it counted
     this.conn = remote ? null : native ? APP.conn(id) : new BleConn(this.bms, connHooks(this), CONN_OPTS);   // the connection: one loop per pack (conn.js), started by the first tap
-    this.demo = null; this.fresh = false; this.pubAt = null;          // pubAt: the last reading sent to the relay (dataPublishDue)
+    this.demo = null; this.fresh = false; this.pubAt = null; this.rowOut = null;   // pubAt: the last reading sent to the relay (dataPublishDue); rowOut: a stored row the viewers do not have yet
     this.offlineThunk = null; this.loadThunk = null; this.countThunk = null; this.dumped = false;
     this.remoteLive = false; this.lastRowAt = null;              // last stored row: readings closer than MIN_ROW_MS apart are shown, not stored
     this.iEma = new Ema(60);                                 // smoothed current for the time-to-go; readings go to the stored history
@@ -378,7 +378,11 @@ class Pack {
     const row = this.take(d);
     if (this.isActive) scheduleRender(this);
     schedulePackBar();
-    if (publisher && dataPublishDue({ viewers: publisher.state.viewers, lastAt: this.pubAt, now: Date.now() })) { this.pubAt = Date.now(); void publisher.publish(envelope('data', this, d, row ? { r: row } : null)); }
+    if (row) this.rowOut = row;                                        // it goes with the next reading sent, so a viewer's copy stays whole
+    if (publisher && dataPublishDue({ viewers: publisher.state.viewers, lastAt: this.pubAt, now: Date.now() })) {
+      const r = this.rowOut; this.pubAt = Date.now(); this.rowOut = null;
+      void publisher.publish(envelope('data', this, d, r ? { r } : null));
+    }
     if (first) syncWake();
   }
   onInfo(i) { this.info = i; if (this.isActive) renderDevice(i); if (publisher) void publisher.publish(envelope('info', this, i)); }
@@ -807,7 +811,7 @@ const kv = (rows) => rows.map(([k, v]) => `<div class="kv"><span class="k">${k}<
 // it was at each time it discharged to that voltage. The reader's setting goes to viewers in the hello; a viewer
 // starts from it and may set its own for that room.
 let ownCut = { mode: 'pct', pct: 10, v: null };                  // this device's setting as a reader (global keys)
-let helloCut = null, viewOwn = {};                                 // a viewer: the reader's, and its own per room
+let helloCut = null, helloLearned = {}, viewOwn = {};              // a viewer: the reader's and what it learned per pack, and its own per room
 try {
   const raw = localStorage.getItem('batray_cutoff_pct'), rv = localStorage.getItem('batray_cutoff_v');
   ownCut = cutSetting({ mode: localStorage.getItem('batray_cutoff_mode'), pct: raw === null ? 10 : +raw, v: rv === null ? null : +rv });
@@ -825,10 +829,14 @@ function cutUi() {
 }
 const cutDesc = (c) => (c.mode === 'v' ? `${c.v === null ? '-' : fmt(c.v, 1)} V` : `${c.pct} %`);
 cutUi();
+/** What the reader says this pack taught it (a viewer), or null. */
+const readerLearned = (p) => (viewMode && p && Object.hasOwn(helloLearned, p.id) ? helloLearned[p.id] : null);
+/** This reader's cut-off for its viewers: the setting, and what each battery taught about it. */
+const cutForViewers = () => ({ ...ownCut, learned: Object.fromEntries([...packs.values()].filter((p) => !p.remote && p.learnV === ownCut.v).map((p) => [p.id, cutTold(p.learn, p.learnV)]).filter((x) => x[1])) });
 /** The cut-off of pack p: { pct (null = not known yet), mode, v, learn, est }. */
 function cutFor(p) {
   const c = cutSet();
-  return effectiveCut({ mode: c.mode, pct: c.pct, volts: c.v, learn: p && p.learnV === c.v ? p.learn : null });
+  return effectiveCut({ mode: c.mode, pct: c.pct, volts: c.v, learn: cutHeard(p && p.learnV === c.v ? p.learn : null, readerLearned(p), c.v) });
 }
 /** The % the cut-off line is drawn at: never an estimate. */
 function cutLine(p) { const c = cutFor(p); return c.est ? null : c.pct; }
@@ -861,9 +869,9 @@ $('cutUseReader').addEventListener('click', () => {
 });
 /** The reader's setting arrived in a hello (a viewer). */
 function helloCutSeen(v) {
-  const c = cutSetting(v);
-  if (JSON.stringify(c) === JSON.stringify(helloCut)) return;
-  helloCut = c; log(`cutoff: the reader uses ${c ? cutDesc(c) : 'none'}`);
+  const c = cutSetting(v), l = v && v.learned && typeof v.learned === 'object' ? v.learned : {};
+  if (JSON.stringify([c, l]) === JSON.stringify([helloCut, helloLearned])) return;
+  helloCut = c; helloLearned = l; log(`cutoff: the reader uses ${c ? cutDesc(c) : 'none'}, learned for ${Object.keys(l).length} pack(s)`);
   cutRefresh();
 }
 function renderCutNote() {
@@ -906,11 +914,13 @@ async function learnFor(p, volts) {
     return;
   }
   p.learnV = volts; p.learnAt = Date.now(); p.learnLoading = false;
+  if (APP && p.native) APP.learned(p.id, cutTold(p.learn, volts));          // the service tells the viewers, also with this page closed
   if (active === p && p.data) { renderEta(p, p.data); renderFlow(p.data); }
 }
 function learnDue(p) {
   const c = cutSet();
   if (c.mode !== 'v' || c.v === null || !p || p.learnLoading) return;
+  if (cutHeard(null, readerLearned(p), c.v)) return;                         // the reader knows: this copy of the history need not be read
   if (p.demo) { if (!p.learn || p.learnV !== c.v) { p.learn = { ready: false, why: 'demo', hours: 0, low: null, floor: null }; p.learnV = c.v; } return; }
   if (!histMem.ready) return;
   if (histS.backend !== 'opfs') { if (p.learnV !== c.v || !p.learn || p.learn.why !== 'store') { p.learn = { ready: false, why: 'store', hours: 0, low: null, floor: null }; p.learnV = c.v; } return; }
@@ -2435,9 +2445,11 @@ async function histSend(x, pub) {
   } catch (e) { log(`history: transfer failed: ${e.message}`); if (isCorrupt(e)) await corruptDb(e, 'history read'); }
   finally { if (histS.xfer === x) histS.xfer = null; }
 }
+/** While it shares, a reader learns every battery's cut-off, not only the shown one's: a viewer may look at any. */
+void every(60000, () => { if (publisher) for (const p of packs.values()) if (!p.remote) learnDue(p); }, { onError: jobError('cut-off') });
 function sendSnapshots() {
   if (!publisher) return;
-  void publisher.publish(envelope('hello', { id: '*', name: '*' }, core('hello', shareS.name, APP_VERSION, ownCut)));
+  void publisher.publish(envelope('hello', { id: '*', name: '*' }, core('hello', shareS.name, APP_VERSION, cutForViewers())));
   const list = core('packs', [...packs.values()].map((p) => ({ id: p.id, name: p.label, demo: p.demo, connected: p.connected })));
   void publisher.publish(envelope('packs', { id: '*', name: '*' }, list));
 }

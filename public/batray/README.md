@@ -141,6 +141,22 @@ No store library or framework: the app has no build step beyond content
 hashing, and explicit `render…()` calls after each decision keep it obvious
 when the screen repaints.
 
+## 0.9.116 (2026-12-30): three things as the app does them
+
+Owner's yes, the same day. The rules are in `rust/batray_core` (`share.rs`, `cutoff.rs`):
+
+- **One reading a second per battery to viewers** (`data_due`), no longer every frame. A stored row that came with a
+  reading not sent goes with the next one (`Pack.rowOut`), so a viewer's copy stays whole. 0.1 s of slack: a battery
+  that speaks once a second, a little early, is not halved.
+- **The waits after a failed reconnect double**, 4 s to 60 s (`failsAfter`, `retryAfterS`), and start over after a socket
+  that held a minute. A tab that comes back or a network that comes back ends the wait at once (`nudge`).
+- **What each battery taught about the cut-off voltage goes to the viewers**, in the hello (`cut.learned`, by pack id):
+  `cutTold` on the reader, `cutHeard` on the viewer, which then shows the reader's % from its first moment and does not
+  read its own copy for it. In the app the page hands it to the service (`learned`), which also sends it with the page
+  closed. An older viewer or reader ignores it.
+
+Tests: batray_as_the_app.test.js, browser/batray_as_the_app.mjs.
+
 ## 0.9.115 (2026-12-30): more of the rules are one copy
 
 Moved from JavaScript (and from the app's Java) into `rust/batray_core`: the time to go and the learned cut-off, what a
