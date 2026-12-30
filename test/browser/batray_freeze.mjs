@@ -238,7 +238,7 @@ await evalJs(`{ const c = document.getElementById('cutoff'); c.value = '10'; c.d
 // the picture says "learning"); after two stored days with one discharge under it, the % that discharge was at ---
 await evalJs(`{ const c = document.getElementById('cutoffV'); c.value = '46.5'; c.dispatchEvent(new Event('change')); } 1`); await sleep(600);
 let cv = await evalJs(`({ st: window.__batrayTest.cutState(), radio: document.getElementById('cutModeV').checked, mode: localStorage.getItem('batray_cutoff_mode'), v: localStorage.getItem('batray_cutoff_v'), note: document.getElementById('cutNote').hidden ? '' : document.getElementById('cutNote').textContent, line: document.getElementById('fCut').getAttribute('display') !== 'none' })`);
-check('typing a voltage picks the voltage cut-off and saves it; with no stored day yet it is not ready, says why, and draws no line', cv.radio && cv.mode === 'v' && cv.v === '46.5' && cv.st.pct === null && /^Not ready/.test(cv.note) && !cv.line, cv);
+check('typing a voltage picks the voltage cut-off and saves it; with no stored day yet it counts to an estimate, says so and why, and draws no line', cv.radio && cv.mode === 'v' && cv.v === '46.5' && cv.st.pct === 10 && /^Counting down to about 10 % for now, an estimate.*(Still learning|Not ready): /.test(cv.note) && !cv.line, cv);
 const seeded = await evalJs(`(async () => {
   const D = 86400000, today = Math.floor(Date.now() / D) * D, rows = [];
   for (const d of [2, 1]) for (let m = 0; m < 330; m++) rows.push({ t: today - d * D + 3600000 + m * 240000, p: 'n11', soc: 60, v: 50, i: -8 });   // two 22 h days, a row per 4 min

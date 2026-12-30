@@ -40,6 +40,8 @@ pub const CUT_FIRST: &str = "SELECT t, i FROM readings WHERE p = ? ORDER BY t LI
 pub const CUT_LAST: &str = "SELECT t, soc, v, i FROM readings WHERE p = ? ORDER BY t DESC LIMIT 1";
 /// p, discharging below (A)
 pub const CUT_LOW: &str = "SELECT v, soc FROM readings WHERE p = ? AND i < ? AND v IS NOT NULL AND soc IS NOT NULL ORDER BY v LIMIT 1";
+/// p, discharging below, above this V: the lowest % the pack still supplied power at
+pub const CUT_FLOOR: &str = "SELECT min(soc) AS soc FROM readings WHERE p = ? AND i < ? AND v > ?";
 pub const HAS_TABLE: &str =
     "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'readings'";
 pub const TABLE_COLS: &str = "SELECT name FROM pragma_table_info(?)";
@@ -97,6 +99,6 @@ pub fn merge(other: &str) -> String {
 pub fn all() -> Value {
     json!({"SCHEMA": SCHEMA, "COLS": COLS, "BUCKET_COLS": BUCKET_COLS, "INSERT": insert(), "MAX_ID": MAX_ID, "COUNT": COUNT, "MIN_ID": MIN_ID, "FIRST_HOLE": FIRST_HOLE,
         "ROWS_AFTER": rows_after(), "LAST_ROWS": last_rows(), "BUCKETS": buckets(), "CUT_HOURS": cut_hours(), "CUT_ENDS": cut_ends(), "CUT_FIRST": CUT_FIRST,
-        "CUT_LAST": CUT_LAST, "CUT_LOW": CUT_LOW, "ENERGY": ENERGY, "SPAN": SPAN, "DAY_INFO": DAY_INFO, "PACKS": PACKS, "DAY_COUNT": DAY_COUNT, "BYTES": BYTES,
+        "CUT_LAST": CUT_LAST, "CUT_LOW": CUT_LOW, "CUT_FLOOR": CUT_FLOOR, "ENERGY": ENERGY, "SPAN": SPAN, "DAY_INFO": DAY_INFO, "PACKS": PACKS, "DAY_COUNT": DAY_COUNT, "BYTES": BYTES,
         "MERGE": merge("other"), "HAS_TABLE": HAS_TABLE, "TABLE_COLS": TABLE_COLS})
 }

@@ -13,7 +13,7 @@
 // Source: https://github.com/ykasidit/clearevo_online_tools
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { timeToGo, splitHours, Ema, Trend } from '../public/batray/trend.js';
+import { timeToGo, splitHours, Ema } from '../public/batray/trend.js';
 
 test('time to empty counts down to the inverter cut-off, not to 0 %', () => {
   // 280 Ah bank, 176 Ah left, 8 A out, inverter cuts at 10 % (28 Ah): (176-28)/8 = 18.5 h
@@ -51,17 +51,4 @@ test('Ema smooths a sinusoidal load', () => {
   for (let s = 0; s < 600; s += 3) { const v = e.push(-8 + 2 * Math.sin(s / 7), s * 1000); if (s > 200) maxDev = Math.max(maxDev, Math.abs(v + 8)); }
   assert.ok(maxDev < 0.3, `ema deviates ${maxDev}`);
   assert.equal(new Ema().push(null, 0), null);
-});
-
-test('Trend integrates charged and discharged Wh and drops old samples', () => {
-  const tr = new Trend({ windowMs: 10000 });
-  const t0 = 1_000_000;
-  for (let i = 0; i <= 3600; i += 3) tr.push({ t: t0 + i * 1000, soc: 50, power: -1000 });   // 1 h at -1 kW
-  assert.ok(Math.abs(tr.dischargedWh - 1000) < 1); assert.equal(tr.chargedWh, 0);
-  for (let i = 3603; i <= 5400; i += 3) tr.push({ t: t0 + i * 1000, soc: 50, power: 2000 });   // 30 min at +2 kW
-  assert.ok(Math.abs(tr.chargedWh - 1000) < 2);
-  assert.ok(tr.samples.length <= 5 && tr.spanMs <= 10000, `window keeps ${tr.samples.length}`);
-  // a frozen-tab gap is not integrated as if the power had held the whole time
-  tr.push({ t: t0 + 9000 * 1000, soc: 50, power: 2000 });
-  assert.ok(tr.chargedWh < 1005);
 });

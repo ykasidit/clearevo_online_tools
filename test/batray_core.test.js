@@ -20,6 +20,10 @@ import * as oS from './batray_core_oracle/status-logic.js';
 import * as oA from './batray_core_oracle/alerts-logic.js';
 import * as oH from './batray_core_oracle/history-logic.js';
 import * as oP from './batray_core_oracle/share-logic.js';
+import * as K from '../public/batray/cutoff-logic.js';
+import * as E from '../public/batray/trend.js';
+import * as oK from './batray_core_oracle/cutoff-logic.js';
+import * as oE from './batray_core_oracle/trend.js';
 import * as oL from './batray_core_oracle/live-logic.js';
 
 let seed = 20261229;
@@ -30,6 +34,7 @@ const N = 3000;
 /** JSON is the door: what cannot cross it (undefined, NaN) is null on both sides. */
 const same = (got, want, what) => assert.deepStrictEqual(JSON.parse(JSON.stringify(got ?? null)), JSON.parse(JSON.stringify(want ?? null)), what);
 const T0 = 1798502400000;
+const noFloor = ({ floor, ...r }) => { assert.ok(floor === undefined || floor === null || typeof floor === 'number'); return r; };   // new since the oracle (0.9.115)
 const when = () => pick(null, 0, T0 - int(0, 40000), T0 - int(0, 40000), T0 - int(0, 9000), T0 + int(0, 500));
 
 test('the embedded core is built from these sources', () => {
@@ -118,6 +123,24 @@ test('the reader status: snapshot, change, unplugged', () => {
     same(S.statusChanged(was, a), oS.statusChanged(was, b), 'changed'); was = a;
     same(S.phonePowerEvent(ps, a.bat), oS.phonePowerEvent(ops, a.bat), 'power');
   }
+});
+test('the cut-off: the settings, the days, what is learned; the time to go', () => {
+  same(Object.fromEntries(Object.entries(oK).filter(([, v]) => typeof v !== 'function')), Object.fromEntries(Object.keys(oK).filter((k) => typeof oK[k] !== 'function').map((k) => [k, K[k]])), 'numbers');
+  for (let i = 0; i < 1500; i++) {
+    const V = pick(46, 46.5, 24.2, 3, 400), n = int(0, 40), rows = []; let t = T0;
+    for (let k = 0; k < n; k++) { t += pick(3000, 3000, 3000, 31000, 299000, 400000, -5000); rows.push({ t: pick(t, t, t, t, t, null), p: pick('hut', 'hut', 'hut', 'b'), soc: pick(null, int(0, 100), int(0, 1000) / 10), v: pick(null, V + int(-20, 40) / 10, V + int(-20, 10) / 10), i: pick(null, int(-300, 50) / 10, int(-30, 5) / 10, -0.1, -0.2) }); }
+    { const d = K.cutDayFromRows(rows, 'hut', V), f = rows.filter((r) => r.p === 'hut' && r.t !== null && r.i !== null && r.i < -0.2 && r.v !== null && r.soc !== null && r.v > V + oK.cutTol(V)).map((r) => r.soc); assert.equal(d.floor, f.length ? Math.min(...f) : null); same(noFloor(d), oK.cutDayFromRows(rows, 'hut', V), 'day'); }
+    const days = Array.from({ length: int(0, 7) }, (_, k) => ({ day: `2026-12-${String(10 + (k * 3) % 7).padStart(2, '0')}`, ...oK.cutDayFromRows(rows.slice(k), 'hut', V), ms: pick(0, null, 2e7, 5e7) }));
+    if (rnd() < 0.3 && days.length > 1) { days[0].last = { t: T0, soc: 20, v: V, i: -9 }; days[1].first = { t: T0 + pick(3000, 60000, 400000, -1), i: pick(0, -1, -8, null) }; }
+    same(noFloor(K.learnCut(days, V)), oK.learnCut(days, V), 'learn');
+    const x = pick(null, 'x', 5, {}, { mode: 'v', pct: int(-20, 200) / 2, v: pick(null, -1, 2000, 46.04, 46.05) }, { mode: 'pct', pct: pick('7', 12) }), y = pick(null, { mode: 'v', pct: 10, v: 46 });
+    same(K.cutSetting(x), oK.cutSetting(x), 'setting'); same(K.viewerCut(x, y), oK.viewerCut(x, y), 'viewer');
+    const l = pick(null, { ready: true, soc: int(0, 400) / 10 }), o = { mode: pick('v', 'pct'), pct: pick(10, 0, null, 33), volts: pick(46, 0, null), learn: l }, { est, ...now } = K.effectiveCut(o); same(now, oK.effectiveCut(o), 'effective'); assert.equal(est, false);
+    const e = { remainAh: pick(null, int(0, 3000) / 10), nominalAh: pick(null, 0, 230), currentA: pick(null, 0, 0.05, -0.05, int(-900, 900) / 10), cutoffPct: pick(null, 0, 10, 99, -4) }; same(E.timeToGo(e), oE.timeToGo(e), 'eta');
+    const h = pick(null, -1, 0, int(0, 90000) / 100, rnd() * 9); same(E.splitHours(h), oE.splitHours(h), 'split');
+  }
+  const a = new E.Ema(60), b = new oE.Ema(60); let t = T0;
+  for (let i = 0; i < 2000; i++) { t += pick(3000, 3000, 0, -4000, 90000); const v = pick(null, int(-900, 900) / 10, int(-900, 900) / 10); a.push(v, t); b.push(v, t); assert.ok(a.v === b.v || Math.abs(a.v - b.v) < 1e-9, `${a.v} ${b.v}`); }
 });
 test('the statements keep their shape', () => {
   assert.deepEqual(Q.COLS, ['t', 'p', 'soc', 'v', 'i', 'w', 'ah', 'tm', 't1', 't2', 'ch', 'ds', 'bal', 'err']);

@@ -87,9 +87,29 @@ test('hours are hours of stored readings: gaps over 5 min (a frozen tab, the sto
   assert.match(cutNote(effectiveCut({ mode: 'v', volts: CUT, learn: l }), T), new RegExp(`0 h of stored readings so far, it needs ${MIN_HOURS} h`));
 });
 
-test('not ready: no number, the picture says "learning" while discharging, charging still counts to full', () => {
-  const l = learnRows(history());
-  const cut = effectiveCut({ mode: 'v', volts: CUT, learn: l });
+test('still learning (the owner, 2026-12-30: an NMC bank that never reached its voltage said "learning" for ever): an estimate that says so', () => {
+  const l = learnRows(history()), now = { remainAh: 120, nominalAh: 230, currentA: -3.5 };
+  const cut = effectiveCut({ mode: 'v', pct: 10, volts: CUT, learn: l });
+  assert.equal(cut.pct, 10); assert.equal(cut.est, true); assert.equal(cut.learn.ready, false);
+  const e = etaModel({ ...now, cutoffPct: cut.pct, cutoffV: CUT, est: cut.est }, T);
+  assert.equal(e.kind, 'empty'); assert.match(e.text, /to about 10 %$/); assert.ok(e.text.length <= 28, e.text); assert.doesNotMatch(e.text, /46/);   // never the voltage: that is what is not known
+  const note = cutNote(cut, T, { days: LEARN_DAYS }); assert.match(note, /^Counting down to about 10 % for now, an estimate from the % setting above, not from this pack\. Still learning: /);
+  const at = (o) => effectiveCut({ mode: 'v', pct: 10, volts: CUT, learn: { ready: false, why: 'never', hours: 99, low: null, floor: null }, ...o });
+  assert.equal(at({ pct: 25 }).pct, 25, "the person's own %");
+  const seen = at({ learn: { ready: false, why: 'never', hours: 99, low: { v: 45.9, soc: 41 }, floor: 6.7 } });
+  assert.equal(seen.pct, 6, 'it still supplied power at 6 %, so the cut lies lower'); assert.match(cutNote(seen, T), /this pack was still supplying power above 46\.0 V at 6 %/);
+  assert.equal(at({ learn: { ready: false, why: 'never', hours: 99, low: { v: 47, soc: 4 }, floor: 40 } }).pct, 10, 'never up to the lowest it happened to reach');
+  assert.equal(at({ learn: { ready: false, why: 'store' } }).pct, 10); assert.equal(at({ learn: null }).pct, null, 'the history is still being read');
+  const under = etaModel({ remainAh: 18, nominalAh: 230, currentA: -3.5, cutoffPct: 10, cutoffV: CUT, est: true }, T);   // it runs on under the estimate
+  assert.equal(under.kind, 'empty'); assert.equal(under.bad, false, 'an estimate never says "below the cut-off"'); assert.match(under.text, /^≈ 5 h 9 m to about 0 %$/);
+  assert.match(etaModel({ remainAh: 23 + 2.2, nominalAh: 230, currentA: -3.5, cutoffPct: 10, cutoffV: CUT, est: true }, T).text, /about 0 %/, 'within 1 % of it: not "0 m to 10 %"');
+  const v = etaModel({ ...now, cutoffPct: 10, cutoffV: CUT, packV: 46.3, est: true }, T); assert.equal(v.text, 'near the 46.0 V cut-off'); assert.equal(v.bad, true);   // measured, whatever the %
+  assert.equal(etaModel({ ...now, currentA: 8, cutoffPct: 10, cutoffV: CUT, packV: 46.3, est: true }, T).kind, 'full');
+  const learned = effectiveCut({ mode: 'v', pct: 10, volts: CUT, learn: { ready: true, soc: 31.4, n: 2, min: 31, max: 32 } }); assert.equal(learned.pct, 31); assert.equal(learned.est, false);
+});
+
+test('no % at all: no number, the picture says "learning" while discharging, charging still counts to full', () => {
+  const cut = effectiveCut({ mode: 'v', volts: CUT, learn: null });
   assert.equal(cut.pct, null);
   assert.equal(timeToGo({ remainAh: 120, nominalAh: 230, currentA: -3.5, cutoffPct: cut.pct }).kind, 'unknown');
   const e = etaModel({ remainAh: 120, nominalAh: 230, currentA: -3.5, cutoffPct: cut.pct, cutoffV: CUT }, T);
@@ -115,7 +135,7 @@ for (const lang of ['en', 'th']) test(`(${lang}) the "not ready" note never cont
 test('in-memory rows and garbage: other packs, rows without SOC, null rows left out; empty input is not ready', () => {
   const d = cutDayFromRows([{ p: 'a', t: 1000, soc: 31, v: 45.9, i: -9 }, { p: 'a', t: 4000, soc: 31, v: 47, i: 0 }, { p: 'b', t: 2000, soc: 31, v: 40, i: -9 }, { p: 'a', t: 9000, soc: null, v: 40, i: -9 }, null], 'a', 46);
   assert.deepEqual(d, { n: 3, ms: 8000, ends: [{ t: 1000, soc: 31, v: 45.9 }], first: { t: 1000, i: -9 }, last: { t: 9000, soc: null, v: 40, i: -9 }, low: { v: 45.9, soc: 31 } });
-  assert.deepEqual(cutDayFromRows([], 'a', 46), { n: 0, ms: 0, ends: [], first: null, last: null, low: null });
+  assert.deepEqual(cutDayFromRows([], 'a', 46), { n: 0, ms: 0, ends: [], first: null, last: null, low: null, floor: null });
   for (const bad of [null, 'x', [null, { day: 5 }, { day: '2026-11-01', ms: 'x', ends: 'nope', low: { v: NaN } }]]) { const l = learnCut(bad, 46); assert.equal(l.ready, false); assert.equal(l.hours, 0); assert.equal(l.low, null); }
 });
 
@@ -132,13 +152,13 @@ test('settings: sane numbers or null; a viewer uses its own for the room, else t
 });
 
 test('effectiveCut and the note: % mode untouched; no voltage; loading; no store; the demo', () => {
-  assert.deepEqual(effectiveCut({ mode: 'pct', pct: 10 }), { pct: 10, mode: 'pct', v: null, learn: null });
-  assert.deepEqual(effectiveCut({ mode: 'pct', pct: NaN }), { pct: 0, mode: 'pct', v: null, learn: null });
+  assert.deepEqual(effectiveCut({ mode: 'pct', pct: 10 }), { pct: 10, mode: 'pct', v: null, learn: null, est: false });
+  assert.deepEqual(effectiveCut({ mode: 'pct', pct: NaN }), { pct: 0, mode: 'pct', v: null, learn: null, est: false });
   assert.equal(effectiveCut({ mode: 'v', volts: null }).pct, null);
   assert.equal(cutNote(effectiveCut({ mode: 'v', volts: null }), T), T.cutNoteNoV);
   assert.equal(cutNote(effectiveCut({ mode: 'v', volts: 46, learn: null }), T, { loading: true }), T.cutNoteLoading);
-  assert.equal(cutNote(effectiveCut({ mode: 'v', volts: 46, learn: { ready: false, why: 'store' } }), T), T.cutNoteStore);
-  assert.equal(cutNote(effectiveCut({ mode: 'v', volts: 46, learn: { ready: false, why: 'demo' } }), T), T.cutNoteDemo);
+  assert.equal(cutNote(effectiveCut({ mode: 'v', volts: 46, learn: { ready: false, why: 'store' } }), T), `${T.cutNoteEst(10, null)} ${T.cutNoteStore}`);
+  assert.equal(cutNote(effectiveCut({ mode: 'v', volts: 46, learn: { ready: false, why: 'demo' } }), T), `${T.cutNoteEst(10, null)} ${T.cutNoteDemo}`);
   assert.equal(cutNote(effectiveCut({ mode: 'pct', pct: 10 }), T), '');
 });
 

@@ -192,7 +192,7 @@ pub fn cut_day(c: &Connection, p: &str, k: &[f64]) -> R<Value> {
     )?;
     Ok(
         json!({"n": at(&h, "n"), "ms": at(&h, "ms"), "ends": ends, "first": first(c, sql::CUT_FIRST, vec![p()])?, "last": first(c, sql::CUT_LAST, vec![p()])?,
-        "low": first(c, sql::CUT_LOW, vec![p(), k(1)])?}),
+        "low": first(c, sql::CUT_LOW, vec![p(), k(1)])?, "floor": at(&first(c, sql::CUT_FLOOR, vec![p(), k(1), k(6)])?, "soc")}),
     )
 }
 

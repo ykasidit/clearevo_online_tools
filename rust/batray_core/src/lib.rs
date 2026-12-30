@@ -6,6 +6,8 @@
 #![forbid(unsafe_code)]
 
 pub mod alerts;
+pub mod cutoff;
+pub mod eta;
 pub mod history;
 pub mod js;
 pub mod link;
@@ -40,7 +42,7 @@ fn run(name: &str, a: &[Value]) -> Result<Value, String> {
     let or = |i: usize, d: f64| n(i).unwrap_or(d);
     Ok(match name {
         "constants" => {
-            json!({"link": link::constants(), "alerts": alerts::constants(), "history": history::constants(), "share": share::constants(), "sql": sql::all(),
+            json!({"link": link::constants(), "alerts": alerts::constants(), "history": history::constants(), "share": share::constants(), "sql": sql::all(), "cutoff": cutoff::constants(),
             "status": {"STATUS_EVERY_MS": num(status::EVERY_MS), "PHONE_LOW_PCT": num(status::PHONE_LOW_PCT), "LINK_WINDOW_MS": num(status::LINK_WINDOW_MS), "LINK_WEAK_DROPS": num(status::LINK_WEAK_DROPS), "LINK_MAX_EVENTS": status::LINK_MAX_EVENTS}})
         }
 
@@ -139,6 +141,17 @@ fn run(name: &str, a: &[Value]) -> Result<Value, String> {
         )
         .into(),
         "due" => share::due(v(0), v(1)),
+        "cut_tol" => num(cutoff::tol(need(0)?)),
+        "cut_args" => cutoff::args(need(0)?).into_iter().map(num).collect(),
+        "cut_stopped" => cutoff::stopped(need(0)?, need(1)?).into(),
+        "cut_day" => cutoff::day_from_rows(v(0), t(1), need(2)?),
+        "cut_learn" => cutoff::learn(v(0), n(1)),
+        "cut_setting" => cutoff::setting(v(0)),
+        "cut_viewer" => cutoff::viewer(v(0), v(1)),
+        "cut_effective" => cutoff::effective(v(0)),
+        "time_to_go" => eta::time_to_go(v(0)),
+        "split_hours" => eta::split(n(0)),
+        "ema" => eta::ema(v(0), n(1), need(2)?, or(3, eta::EMA_TAU_S)),
         "opt" => opt(n(0)),
         _ => return Err(format!("no such rule: {name}")),
     })

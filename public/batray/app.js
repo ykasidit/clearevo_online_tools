@@ -769,7 +769,7 @@ window.addEventListener('resize', layoutFlow);
 // ---- rendering (active pack) ----
 function renderFlow(d) {
   layoutFlow();                                   // the card has a width only once readouts are shown
-  const lv = socLevel(d.soc, cutFor(active).pct), fill = $('fFill');
+  const lv = socLevel(d.soc, cutLine(active)), fill = $('fFill');
   fill.setAttribute('y', lv.y); fill.setAttribute('height', lv.h); fill.className.baseVal = lv.cls;
   $('fCut').setAttribute('d', lv.cutPath); $('fCut').setAttribute('display', lv.cutShown ? '' : 'none');
   $('fSoc').textContent = lv.socTxt;
@@ -824,11 +824,13 @@ function cutUi() {
 }
 const cutDesc = (c) => (c.mode === 'v' ? `${c.v === null ? '-' : fmt(c.v, 1)} V` : `${c.pct} %`);
 cutUi();
-/** The cut-off of pack p: { pct (null = not learned yet), mode, v, learn }. */
+/** The cut-off of pack p: { pct (null = not known yet), mode, v, learn, est }. */
 function cutFor(p) {
   const c = cutSet();
   return effectiveCut({ mode: c.mode, pct: c.pct, volts: c.v, learn: p && p.learnV === c.v ? p.learn : null });
 }
+/** The % the cut-off line is drawn at: never an estimate. */
+function cutLine(p) { const c = cutFor(p); return c.est ? null : c.pct; }
 /** The person changed the cut-off here: a reader saves its own (and tells viewers in the next hello), a viewer saves
  *  its own for this room. */
 function cutChanged(next) {
@@ -868,7 +870,7 @@ function renderCutNote() {
   const txt = cutNote(cut, T, { loading: !!(p && p.learnLoading), days: LEARN_DAYS, minHours: MIN_HOURS });
   if (el.textContent !== txt) { el.textContent = txt; el.hidden = !txt; }
   const l = cut.learn, key = `${cut.mode}:${cut.v}:${l ? `${l.ready}:${l.why || ''}:${l.ready ? `${l.soc}/${l.n}` : Math.floor(l.hours || 0)}` : '-'}`;
-  if (p && cut.mode === 'v' && l && p.cutLogged !== key) { p.cutLogged = key; p.plog(`cutoff: ${cut.v} V ${l.ready ? `= ${cut.pct} % (median of ${l.n} discharges, ${l.min}..${l.max} %)` : `not learned yet (${l.why}${l.why === 'hours' ? `, ${l.hours.toFixed(1)} h stored` : ''}${l.low ? `, lowest ${l.low.v} V at ${l.low.soc} %` : ''})`}`); }
+  if (p && cut.mode === 'v' && l && p.cutLogged !== key) { p.cutLogged = key; p.plog(`cutoff: ${cut.v} V ${l.ready ? `= ${cut.pct} % (median of ${l.n} discharges, ${l.min}..${l.max} %)` : `not learned yet, counting to ${cut.pct} % as an estimate (${l.why}${l.why === 'hours' ? `, ${l.hours.toFixed(1)} h stored` : ''}${l.low ? `, lowest ${l.low.v} V at ${l.low.soc} %` : ''})`}`); }
 }
 /** Stored days were deleted, cleared, restored or renewed: the learned cut-off reads them all again. */
 function cutStale() { for (const p of packs.values()) { p.cutDirty = true; p.learnAt = 0; } }
@@ -908,17 +910,17 @@ async function learnFor(p, volts) {
 function learnDue(p) {
   const c = cutSet();
   if (c.mode !== 'v' || c.v === null || !p || p.learnLoading) return;
-  if (p.demo) { if (!p.learn || p.learnV !== c.v) { p.learn = { ready: false, why: 'demo', hours: 0, low: null }; p.learnV = c.v; } return; }
+  if (p.demo) { if (!p.learn || p.learnV !== c.v) { p.learn = { ready: false, why: 'demo', hours: 0, low: null, floor: null }; p.learnV = c.v; } return; }
   if (!histMem.ready) return;
-  if (histS.backend !== 'opfs') { if (p.learnV !== c.v || !p.learn || p.learn.why !== 'store') { p.learn = { ready: false, why: 'store', hours: 0, low: null }; p.learnV = c.v; } return; }
+  if (histS.backend !== 'opfs') { if (p.learnV !== c.v || !p.learn || p.learn.why !== 'store') { p.learn = { ready: false, why: 'store', hours: 0, low: null, floor: null }; p.learnV = c.v; } return; }
   if (p.learnV !== c.v || Date.now() - p.learnAt >= (p.cutDirty ? 60000 : LEARN_MS)) void learnFor(p, c.v);
 }
 
 function renderEta(p, d) {
   learnDue(p);
   const cut = cutFor(p);
-  const canLearn = !(cut.learn && (cut.learn.why === 'store' || cut.learn.why === 'demo'));   // never says "learning" where it cannot
-  const e = etaModel({ remainAh: d.remainAh, nominalAh: d.nominalAh, currentA: p && p.iEma.v !== null ? p.iEma.v : d.current, cutoffPct: cut.pct, cutoffV: cut.mode === 'v' && canLearn ? cut.v : null }, T);
+  const canLearn = cut.est || !(cut.learn && (cut.learn.why === 'store' || cut.learn.why === 'demo'));   // never says "learning" where it cannot
+  const e = etaModel({ remainAh: d.remainAh, nominalAh: d.nominalAh, currentA: p && p.iEma.v !== null ? p.iEma.v : d.current, cutoffPct: cut.pct, cutoffV: cut.mode === 'v' && canLearn ? cut.v : null, packV: d.packV, est: cut.est }, T);
   const el = $('fEta');
   el.textContent = e.text; el.setAttribute('fill', e.bad ? '#ff8a80' : '#a7bccf');
   fitCorner(el, false, etaMax);                                     // owner's screenshot 2026-12-01: a long line ran off both sides
@@ -1602,7 +1604,7 @@ function paintHistory() {
   const el = $('trend'), width = Math.max(200, el.clientWidth || el.parentElement.clientWidth);
   const key = histS.params.join(',');
   if (histMem.plot && histMem.plotParams !== key) { histMem.plot.destroy(); histMem.plot = null; }   // a different set of lines = a new chart (axes and scales are built from it)
-  if (!histMem.plot) { histMem.plot = makeChart(el, width, histS.params, PARAMS, { getCutoff: () => cutFor(active).pct, onCursor: (idx) => { histMem.cursorIdx = idx; renderParamChips(); } }); histMem.plotParams = key; }
+  if (!histMem.plot) { histMem.plot = makeChart(el, width, histS.params, PARAMS, { getCutoff: () => cutLine(active), onCursor: (idx) => { histMem.cursorIdx = idx; renderParamChips(); } }); histMem.plotParams = key; }
   drawChart(histMem.plot, s.s, histS.params, PARAMS, s.from, s.to, width);
   renderHistNote(); renderParamChips();
   document.querySelectorAll('#histRanges button').forEach((b) => b.classList.toggle('on', b.dataset.range === histS.range));
@@ -2747,7 +2749,8 @@ let readerVersion = '';                                                     // a
 const packByLabel = (label) => (label ? [...packs.values()].find((x) => x.label === label) || null : null);
 function tvModel(p = active) {
   learnDue(p);                                                              // the streamed pack may not be the one on screen: its cut-off is learned too (P1)
-  return buildTvModel({ label: p ? p.label : '', demo: !!(p && p.demo), data: p ? p.data : null, settings: p ? p.settings : null, iEmaV: p && p.iEma ? p.iEma.v : null, lastFrameAt: p ? p.lastFrameAt : null, readerAt: p ? p.readerAt : null, now: Date.now(), cutoffPct: cutFor(p).pct, cutoffV: cutFor(p).mode === 'v' ? cutFor(p).v : null, T });
+  const cut = cutFor(p);
+  return buildTvModel({ label: p ? p.label : '', demo: !!(p && p.demo), data: p ? p.data : null, settings: p ? p.settings : null, iEmaV: p && p.iEma ? p.iEma.v : null, lastFrameAt: p ? p.lastFrameAt : null, readerAt: p ? p.readerAt : null, now: Date.now(), cutoffPct: cut.pct, cutoffV: cut.mode === 'v' ? cut.v : null, est: cut.est, T });
 }
 const previewS = previewState(); let previewEpisode = 0;
 const canPlayHls = () => !!$('tvVideo').canPlayType('application/vnd.apple.mpegurl');

@@ -214,6 +214,6 @@ test('cutDay: the same facts as cutDayFromRows over the same rows - cuts (a disc
   assert.deepEqual(got, cutDayFromRows(rows, 'n11', 46));
   assert.deepEqual(got.ends, [{ t: T0 + 63000, soc: 31, v: 45.9 }], 'the dip at T0 + 1 h went on discharging: not a cut');
   assert.equal(got.ms, 66000 + 6000, 'the 55 min gap is not readings');
-  assert.deepEqual(cutDay(db, 'none', 46), { n: 0, ms: 0, ends: [], first: null, last: null, low: null });
+  assert.deepEqual(cutDay(db, 'none', 46), { n: 0, ms: 0, ends: [], first: null, last: null, low: null, floor: null });
   db.close();
 });
