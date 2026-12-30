@@ -27,6 +27,6 @@ A trial, not wired to anything. Known:
 - Size (release, one rule): 8.9 MB for 64-bit ARM, 6.8 MB for 32-bit, 9.4 MB for the browser; 4.0, 3.8 and 3.2 MB packed.
 - On a PC a rule is read in 0.1 ms and run in under 0.01 ms. Not measured on a phone.
 - A new state holds at most 10,000 values.
-- An error is Python's own text, with the line.
+- An error is Python's own text, with the line; only the stop after 200 ms names none.
 
 `cargo test --release` (the first build takes minutes). Copyright (C) 2026 Kasidit Yusuf, GPL v2 or later.

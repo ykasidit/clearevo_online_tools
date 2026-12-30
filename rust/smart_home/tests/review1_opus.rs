@@ -195,3 +195,13 @@ fn a_hold_of_either_firmware() {
         assert!(r.unwrap()["things"].to_string().contains("\"hold\""), "{b}");
     }
 }
+
+/// H7's like: an outlet that is no number is not "none given".
+#[test]
+fn a_sonoff_outlet_that_is_not_named_rightly_is_refused() {
+    for n in [json!("1"), json!(-1)] {
+        let dev = json!({"id": "1001", "outlet": n});
+        let r = smart_home::sonoff::ask(&dev, "", "", &json!({"on": true}));
+        assert_eq!(r.unwrap_err(), "which outlet?");
+    }
+}

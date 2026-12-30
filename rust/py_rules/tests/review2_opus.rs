@@ -19,3 +19,21 @@ fn q1_a_refused_clock_is_said_with_its_line() {
         assert!(e.contains("line 3"), "{what}: no line in \"{e}\"");
     }
 }
+
+/// A name that is not there is Python's own NameError, called or not, and a rule may catch it.
+#[test]
+fn a_name_that_is_not_there() {
+    for what in ["heat()", "heat"] {
+        let src = format!("def rule(state, now):\n    x = {what}\n    return state");
+        let e = run(&mut read(&src).unwrap(), &json!({}), &json!({})).unwrap_err();
+        assert!(
+            e.contains("line 2") && e.contains("NameError: name 'heat' is not defined"),
+            "{e}"
+        );
+        let src = format!("def rule(state, now):\n    try:\n        {what}\n    except NameError:\n        return {{'x': 1}}");
+        assert_eq!(
+            run(&mut read(&src).unwrap(), &json!({}), &json!({})).unwrap(),
+            json!({"x": 1})
+        );
+    }
+}

@@ -13,10 +13,11 @@
 // Copyright (C) 2026 Kasidit Yusuf. GNU General Public License, version 2 or (at your option) any later
 // version: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
 #![forbid(unsafe_code)]
-use monty::MontyRun;
+use monty::{MontyRun, RunProgress};
 use monty_types::{
-    CompileOptions, DateTimeSource, MontyObject, ObjectRef, OsPolicy, PrintWriter, RandomStart,
-    ResourceLimits, ResourceTracker, SleepMode,
+    CompileOptions, DateTimeSource, ExcType, ExtFunctionResult, MontyException, MontyObject,
+    NameLookupResult, ObjectRef, OsPolicy, PrintWriter, RandomStart, ResourceLimits,
+    ResourceTracker, SleepMode,
 };
 use serde_json::{json, Map, Value};
 use std::time::Duration;
@@ -65,9 +66,33 @@ pub fn run(r: &mut Rule, state: &Value, now: &Value) -> Result<Value, String> {
         ..ResourceLimits::default()
     };
     let a = vec![give(state), give(now)];
-    let out =
-        r.0.run(a, ResourceTracker::new(l), PrintWriter::Disabled)
-            .map_err(|e| e.to_string())?;
+    let err = |e: MontyException| e.to_string();
+    let quiet = || PrintWriter::Disabled;
+    let mut p =
+        r.0.clone()
+            .start(a, ResourceTracker::new(l), quiet())
+            .map_err(err)?;
+    // it stops at whatever would leave the function: refused there, so that the error has its line
+    let out = loop {
+        let no = |what: String| {
+            let why = format!("{what}: a rule has only its state and the measurements");
+            MontyException::new(ExcType::NotImplementedError, Some(why))
+        };
+        p = match p {
+            RunProgress::Complete(v) => break v,
+            RunProgress::NameLookup(x) => x.resume(NameLookupResult::Undefined, quiet()),
+            RunProgress::OsCall(x) => {
+                let e = no(x.function_call.to_string());
+                x.abort(e, quiet())
+            }
+            RunProgress::FunctionCall(x) => {
+                let name = x.function_name.clone();
+                x.resume(ExtFunctionResult::NotFound(name), quiet())
+            }
+            RunProgress::ResolveFutures(x) => x.abort(no("waiting".into()), quiet()),
+        }
+        .map_err(err)?;
+    };
     let v = take(out.as_ref(), 0, &mut ITEMS.clone())?;
     if !v.is_object() {
         return Err("a rule returns the new state, a dict".into());

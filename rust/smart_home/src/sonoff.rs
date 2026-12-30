@@ -78,6 +78,9 @@ pub fn ask(dev: &Value, devicekey: &str, iv: &str, o: &Value) -> Result<Value, S
         .as_str()
         .filter(|x| !x.is_empty())
         .ok_or("no device id")?;
+    if !dev["outlet"].is_null() && !dev["outlet"].is_u64() {
+        return Err("which outlet?".into());
+    }
     let (cmd, data) = match (o["on"].as_bool(), dev["outlet"].as_u64()) {
         (None, _) => (
             if dev["sealed"].as_bool() == Some(true) {
