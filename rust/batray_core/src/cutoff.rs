@@ -138,7 +138,7 @@ pub fn learn(days: &Value, volts: Option<f64>) -> Value {
     }
     let hours = ms / 3_600_000.0;
     let low = low.map(|l| json!({"v": num(l.0), "soc": num(l.1)}));
-    if hours < MIN_HOURS || ev.is_empty() {
+    if ev.is_empty() {
         let why = if hours < MIN_HOURS { "hours" } else { "never" };
         return json!({"ready": false, "why": why, "hours": num(hours), "low": low, "floor": floor});
     }
@@ -152,6 +152,10 @@ pub fn learn(days: &Value, volts: Option<f64>) -> Value {
     } else {
         (socs[m - 1] + socs[m]) / 2.0
     };
+    if hours < MIN_HOURS {
+        // too little to call it learned, but where it cut is a better estimate than any setting
+        return json!({"ready": false, "why": "hours", "hours": num(hours), "low": low, "floor": floor, "cut": num(soc)});
+    }
     json!({"ready": true, "soc": num(soc), "n": n, "min": num(round(socs[0])), "max": num(round(socs[n - 1])), "hours": num(hours), "low": low})
 }
 
@@ -183,7 +187,7 @@ pub fn viewer(own: &Value, reader: &Value) -> Value {
 /// What the time to go and the picture use: {pct (null = not known yet), mode, v, learn, est}. est = a voltage this pack
 /// has not learned: the person's own % setting (10 % when they never set one), and never above the lowest % this pack
 /// still supplied power at above that voltage (`floor`; `low` is the lowest voltage's %, another thing): evidence, not a
-/// bound - no line through volts and %, an LFP pack is flat and then falls. learn null = the history is still being read.
+/// bound; where it already cut (`cut`, too few hours to be learned) goes before both - no line through volts and %, an LFP pack is flat and then falls. learn null = the history is still being read.
 pub fn effective(o: &Value) -> Value {
     let pct = f(o, "pct");
     if s(o, "mode") != "v" {
@@ -198,7 +202,8 @@ pub fn effective(o: &Value) -> Value {
         f(l, "soc").map(round)
     } else if l.is_object() {
         let set = pct.unwrap_or(DEFAULT_PCT);
-        Some(f(l, "floor").map_or(set, |x| set.min(x.floor()).max(0.0)))
+        let low = || f(l, "floor").map_or(set, |x| set.min(x.floor()).max(0.0));
+        Some(f(l, "cut").map_or_else(low, round))
     } else {
         None
     };

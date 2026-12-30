@@ -93,11 +93,11 @@ test('still learning (the owner, 2026-12-30: an NMC bank that never reached its 
   assert.equal(cut.pct, 10); assert.equal(cut.est, true); assert.equal(cut.learn.ready, false);
   const e = etaModel({ ...now, cutoffPct: cut.pct, cutoffV: CUT, est: cut.est }, T);
   assert.equal(e.kind, 'empty'); assert.match(e.text, /to about 10 %$/); assert.ok(e.text.length <= 28, e.text); assert.doesNotMatch(e.text, /46/);   // never the voltage: that is what is not known
-  const note = cutNote(cut, T, { days: LEARN_DAYS }); assert.match(note, /^Counting down to about 10 % for now, an estimate from the % setting above, not from this pack\. Still learning: /);
+  const note = cutNote(cut, T, { days: LEARN_DAYS }); assert.match(note, /^The time is an estimate for now, to about 10 %, from the % setting above, not from this pack\. If it runs on below that, the time is to about 0 %\. Still learning: /);
   const at = (o) => effectiveCut({ mode: 'v', pct: 10, volts: CUT, learn: { ready: false, why: 'never', hours: 99, low: null, floor: null }, ...o });
   assert.equal(at({ pct: 25 }).pct, 25, "the person's own %");
   const seen = at({ learn: { ready: false, why: 'never', hours: 99, low: { v: 45.9, soc: 41 }, floor: 6.7 } });
-  assert.equal(seen.pct, 6, 'it still supplied power at 6 %, so the cut lies lower'); assert.match(cutNote(seen, T), /this pack was still supplying power above 46\.0 V at 6 %/);
+  assert.equal(seen.pct, 6, 'it still supplied power at 6 %, so the cut lies lower'); assert.match(cutNote(seen, T), /to about 6 %: this pack was still supplying power above 46\.0 V there/);
   assert.equal(at({ learn: { ready: false, why: 'never', hours: 99, low: { v: 47, soc: 4 }, floor: 40 } }).pct, 10, 'never up to the lowest it happened to reach');
   assert.equal(at({ learn: { ready: false, why: 'store' } }).pct, 10); assert.equal(at({ learn: null }).pct, null, 'the history is still being read');
   const under = etaModel({ remainAh: 18, nominalAh: 230, currentA: -3.5, cutoffPct: 10, cutoffV: CUT, est: true }, T);   // it runs on under the estimate

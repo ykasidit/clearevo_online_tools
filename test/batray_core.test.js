@@ -38,7 +38,7 @@ const N = 3000;
 /** JSON is the door: what cannot cross it (undefined, NaN) is null on both sides. */
 const same = (got, want, what) => assert.deepStrictEqual(JSON.parse(JSON.stringify(got ?? null)), JSON.parse(JSON.stringify(want ?? null)), what);
 const T0 = 1798502400000;
-const noFloor = ({ floor, ...r }) => { assert.ok(floor === undefined || floor === null || typeof floor === 'number'); return r; };   // new since the oracle (0.9.115)
+const noFloor = ({ floor, cut, ...r }) => { assert.ok(floor === undefined || floor === null || typeof floor === 'number'); assert.ok(cut === undefined || (r.why === 'hours' && typeof cut === 'number')); return r; };   // new since the oracle (0.9.115)
 const when = () => pick(null, 0, T0 - int(0, 40000), T0 - int(0, 40000), T0 - int(0, 9000), T0 + int(0, 500));
 
 test('the embedded core is built from these sources', () => {

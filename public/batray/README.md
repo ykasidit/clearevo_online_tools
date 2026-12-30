@@ -141,6 +141,19 @@ No store library or framework: the app has no build step beyond content
 hashing, and explicit `render…()` calls after each decision keep it obvious
 when the screen repaints.
 
+## 0.9.115 (2026-12-30): more of the rules are one copy
+
+Moved from JavaScript (and from the app's Java) into `rust/batray_core`: the time to go and the learned cut-off, what a
+connection does next, the share messages and what a viewer makes of them, the debug log's files and uploads, a viewer's copy
+of the history, the backup's tar headers. The JavaScript modules keep their exports and are thin; `test/batray_core.test.js`
+compares them with the old code, kept in `test/batray_core_oracle/`. Not moved, on purpose: Bluetooth, network and storage
+calls, SQLite in the browser, texts and drawing, and bulk data (log lines, chart rows, file bytes) - only sizes and small
+JSON cross into the core.
+
+**Time to go while still learning.** The low-battery voltage of the inverter is learned from this battery's own history; until
+then the time was "still learning" for good on a battery that never went that low. Now it is an estimate, and says so: down to
+the lower of the % set by the person and the lowest % at which this battery still supplied power above that voltage in 30 days.
+
 ## 0.9.114 (2026-12-30): an Android bar and a menu
 
 The toolbar, the title buttons, the bottom tabs and the fixed footer are gone: one bar, a menu, one page that scrolls
