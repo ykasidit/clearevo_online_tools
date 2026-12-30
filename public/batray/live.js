@@ -275,7 +275,7 @@ export class Publisher {
     sock.send(m); this.state.sent++;
   }
   /** The tab just came back: end a countdown now, ping a serving socket now. */
-  nudge(why = 'tab resumed') { if (this.stopped) return; this.kickAt = this.now(); this.kickWhy = why; this.resumed.push(1); }
+  nudge(why = 'tab resumed') { if (this.stopped) return; this.kickAt = this.now(); this.kickWhy = why; this.fails = 0; this.resumed.push(1); }
   fastNow() { return this.kickAt !== null && this.now() - this.kickAt <= RESUME_FAST_MS; }
   /** The page is about to be frozen (Chrome Android, about a minute after it is hidden): close the socket with a code
    *  the relay keeps (4004 'frozen'), so viewers and the "reader stopped" push learn it now instead of never - a
@@ -440,7 +440,7 @@ export class Viewer {
   /** Ask the reader to upload its debug log now (0.9.89); its answer is a `log-id` envelope with this nonce. */
   askLog(nonce) { if (!this.sock) return false; this.sock.send({ type: 'log-req', nonce }); return true; }
   /** The tab just came back: end a countdown now, ping a serving socket now. */
-  nudge(why = 'tab resumed') { if (this.stopped) return; this.kickAt = this.now(); this.kickWhy = why; this.resumed.push(1); }
+  nudge(why = 'tab resumed') { if (this.stopped) return; this.kickAt = this.now(); this.kickWhy = why; this.fails = 0; this.resumed.push(1); }
   fastNow() { return this.kickAt !== null && this.now() - this.kickAt <= RESUME_FAST_MS; }
   /** The page is about to be frozen: leave the room now (review round 2: a frozen viewer tab still counted as a viewer,
    *  so the reader kept publishing every frame for it, and the relay queued them to a socket nobody read). The loop

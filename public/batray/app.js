@@ -319,7 +319,7 @@ class Pack {
     this.device = null; this.info = null; this.settings = null; this.data = null; this.lastFrameAt = null;
     this.native = native; this.counts = null;                       // read by the app's service: the drops and failures it counted
     this.conn = remote ? null : native ? APP.conn(id) : new BleConn(this.bms, connHooks(this), CONN_OPTS);   // the connection: one loop per pack (conn.js), started by the first tap
-    this.demo = null; this.fresh = false; this.pubAt = null; this.rowOut = null;   // pubAt: the last reading sent to the relay (dataPublishDue); rowOut: a stored row the viewers do not have yet
+    this.demo = null; this.fresh = false; this.pubAt = null;          // pubAt: the last reading sent to the relay (dataPublishDue)
     this.offlineThunk = null; this.loadThunk = null; this.countThunk = null; this.dumped = false;
     this.remoteLive = false; this.lastRowAt = null;              // last stored row: readings closer than MIN_ROW_MS apart are shown, not stored
     this.iEma = new Ema(60);                                 // smoothed current for the time-to-go; readings go to the stored history
@@ -378,10 +378,9 @@ class Pack {
     const row = this.take(d);
     if (this.isActive) scheduleRender(this);
     schedulePackBar();
-    if (row) this.rowOut = row;                                        // it goes with the next reading sent, so a viewer's copy stays whole
-    if (publisher && dataPublishDue({ viewers: publisher.state.viewers, lastAt: this.pubAt, now: Date.now() })) {
-      const r = this.rowOut; this.pubAt = Date.now(); this.rowOut = null;
-      void publisher.publish(envelope('data', this, d, r ? { r } : null));
+    // a reading with a stored row never waits: all batteries' rows are one count, and a viewer's copy needs them in order (review 9)
+    if (publisher && ((row && publisher.state.viewers > 0) || dataPublishDue({ viewers: publisher.state.viewers, lastAt: this.pubAt, now: Date.now() }))) {
+      this.pubAt = Date.now(); void publisher.publish(envelope('data', this, d, row ? { r: row } : null));
     }
     if (first) syncWake();
   }
@@ -882,7 +881,7 @@ function renderCutNote() {
   if (p && cut.mode === 'v' && l && p.cutLogged !== key) { p.cutLogged = key; p.plog(`cutoff: ${cut.v} V ${l.ready ? `= ${cut.pct} % (median of ${l.n} discharges, ${l.min}..${l.max} %)` : `not learned yet, counting to ${cut.pct} % as an estimate (${l.why}${l.why === 'hours' ? `, ${l.hours.toFixed(1)} h stored` : ''}${l.low ? `, lowest ${l.low.v} V at ${l.low.soc} %` : ''})`}`); }
 }
 /** Stored days were deleted, cleared, restored or renewed: the learned cut-off reads them all again. */
-function cutStale() { for (const p of packs.values()) { p.cutDirty = true; p.learnAt = 0; } }
+function cutStale() { for (const p of packs.values()) { p.cutDirty = true; p.learnAt = 0; if (APP && p.native) APP.learned(p.id, null); } }
 /** What the pack's stored days say about the cut-off voltage. Past days are read once per voltage and kept (their
  *  rows do not change - a viewer's received history marks them dirty); today is read again every LEARN_MS. */
 const LEARN_MS = 10 * 60 * 1000, CUT_CACHE_MS = 6 * 3600 * 1000, CUT_DAYS_PER_CALL = 4;

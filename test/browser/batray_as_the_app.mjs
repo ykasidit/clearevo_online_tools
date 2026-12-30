@@ -92,7 +92,7 @@ const seen0 = await evalJs(`window.__spoke`); await sleep(12_000);
 const seen = await evalJs(`window.__spoke`) - seen0, all = await said();
 const data = all.filter((m) => m.k === 'data'), gaps = data.slice(1).map((m, i) => m.t - data[i].t);
 check('the battery speaks faster than once a second here', seen > 14, seen);
-check('its viewers get one reading a second', data.length >= 8 && data.length <= 13 && Math.min(...gaps) >= 895, { n: data.length, gaps });
+check('its viewers get about one reading a second; only one with a stored row comes sooner', data.length >= 8 && data.length <= 16 && gaps.every((g, i) => g >= 895 || data[i + 1].r), { n: data.length, gaps });
 const rows = data.filter((m) => m.r).map((m) => m.r);
 check('every stored row goes along, none twice', rows.length >= 3 && rows.slice(1).every((r, i) => r.t - rows[i].t >= 2900 && r.t - rows[i].t < 4300), rows);
 const hello = all.filter((m) => m.k === 'hello').at(-1);

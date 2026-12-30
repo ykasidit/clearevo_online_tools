@@ -116,7 +116,8 @@ pub fn due(st: &Value, o: &Value) -> Value {
         said = status.clone();
         send.push(json!({"k": "status"}));
     }
-    let mut packs = Map::new();
+    let (mut packs, mut data) = (Map::new(), Vec::new());
+    let f_of = |m: &Map<String, Value>, k: &str| m.get(k).and_then(Value::as_f64);
     for p in list(at(o, "packs")) {
         let id = s(p, "id");
         let mut was = at(at(st, "packs"), id)
@@ -139,14 +140,23 @@ pub fn due(st: &Value, o: &Value) -> Value {
             let read = f(p, "at").filter(|t| {
                 *t > 0.0 && wall - t <= SEND_FRESH_MS && was.get("of") != Some(&num(*t))
             });
-            if let (Some(t), true) = (read, sent.is_none_or(|x| now - x >= every)) {
+            // a new stored row never waits, and goes in the rows' order (they are one count over all batteries)
+            let row = f(p, "row").filter(|r| viewers > 0.0 && f_of(&was, "row") != Some(*r));
+            let at = f(p, "at").filter(|t| *t > 0.0 && wall - t <= SEND_FRESH_MS);
+            let due = sent.is_none_or(|x| now - x >= every);
+            if let Some(t) = read.filter(|_| due).or(at.filter(|_| row.is_some())) {
                 was.insert("sentAt".into(), num(now));
                 was.insert("of".into(), num(t));
-                send.push(json!({"k": "data", "id": id}));
+                if let Some(r) = f(p, "row") {
+                    was.insert("row".into(), num(r));
+                }
+                data.push((row, json!({"k": "data", "id": id})));
             }
         }
         packs.insert(id.into(), Value::Object(was));
     }
+    data.sort_by(|a, b| a.0.unwrap_or(0.0).total_cmp(&b.0.unwrap_or(0.0)));
+    send.extend(data.into_iter().map(|d| d.1));
     json!({"st": {"head": head, "helloAt": hello_at, "statusAt": status_at, "status": said, "packs": packs}, "send": send})
 }
 

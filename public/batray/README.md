@@ -145,11 +145,12 @@ when the screen repaints.
 
 Owner's yes, the same day. The rules are in `rust/batray_core` (`share.rs`, `cutoff.rs`):
 
-- **One reading a second per battery to viewers** (`data_due`), no longer every frame. A stored row that came with a
-  reading not sent goes with the next one (`Pack.rowOut`), so a viewer's copy stays whole. 0.1 s of slack: a battery
+- **One reading a second per battery to viewers** (`data_due`), no longer every frame. A reading with
+  a stored row (one per 3 s) never waits: the rows of all batteries are one count, and a viewer's copy needs them in
+  order (review 9 found the first form, a held row, out of order and lost). 0.1 s of slack: a battery
   that speaks once a second, a little early, is not halved.
 - **The waits after a failed reconnect double**, 4 s to 60 s (`failsAfter`, `retryAfterS`), and start over after a socket
-  that held a minute. A tab that comes back or a network that comes back ends the wait at once (`nudge`).
+  that held a minute. A tab that comes back or a network that comes back ends the wait at once and starts over (`nudge`).
 - **What each battery taught about the cut-off voltage goes to the viewers**, in the hello (`cut.learned`, by pack id):
   `cutTold` on the reader, `cutHeard` on the viewer, which then shows the reader's % from its first moment and does not
   read its own copy for it. In the app the page hands it to the service (`learned`), which also sends it with the page
