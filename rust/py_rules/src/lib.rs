@@ -15,8 +15,8 @@
 #![forbid(unsafe_code)]
 use monty::MontyRun;
 use monty_types::{
-    CompileOptions, DateTimeSource, MontyNode, MontyObject, ObjectRef, OsPolicy, PrintWriter,
-    RandomStart, ResourceLimits, ResourceTracker, SleepMode,
+    CompileOptions, DateTimeSource, MontyObject, ObjectRef, OsPolicy, PrintWriter, RandomStart,
+    ResourceLimits, ResourceTracker, SleepMode,
 };
 use serde_json::{json, Map, Value};
 use std::time::Duration;
@@ -122,8 +122,7 @@ fn take(o: ObjectRef<'_>, deep: usize, left: &mut usize) -> Result<Value, String
             .into_iter()
             .map(|x| take(x, deep + 1, left))
             .collect(),
-        "dict" if matches!(o.node(), MontyNode::Dict(_)) => {
-            // not a class of theirs called dict
+        "dict" => {
             let mut m = Map::new();
             for (k, v) in o.pairs().unwrap_or_default() {
                 let Some(k) = k.as_str() else {

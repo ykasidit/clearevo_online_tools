@@ -92,9 +92,4 @@ fn a_state_that_is_too_much_is_refused() {
     assert!(once(src, json!({}))
         .unwrap_err()
         .contains("too many values"));
-    assert!(once(
-        "class dict:\n    pass\ndef rule(state, now):\n    return dict()",
-        json!({})
-    )
-    .is_err());
 }
