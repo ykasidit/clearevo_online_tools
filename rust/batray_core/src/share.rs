@@ -5,6 +5,7 @@ use crate::js::{at, b, f, list, num, s};
 use serde_json::{json, Map, Value};
 
 pub const FRESH_MS: f64 = 15_000.0; // a viewer calls a reading live this long
+pub const SILENT_MS: f64 = 35_000.0; // a sharing reader says hello every 10 s
 pub const IDLE_PUBLISH_MS: f64 = 3000.0;
 pub const BUSY_PUBLISH_MS: f64 = 1000.0; // the service: a battery's readings to its viewers
 pub const SEND_FRESH_MS: f64 = 8000.0; // an older one is not sent: the room counts its age from the arrival
@@ -17,7 +18,7 @@ pub const REQ_SENDERS_MAX: usize = 64;
 pub const LOG_REQ_MIN_MS: f64 = 120_000.0;
 
 pub fn constants() -> Value {
-    json!({"FRESH_MS": num(FRESH_MS), "IDLE_PUBLISH_MS": num(IDLE_PUBLISH_MS), "SIG_PING_MS": num(SIG_PING_MS), "SIG_DEAD_MS": num(SIG_DEAD_MS), "REQ_BURST": REQ_BURST,
+    json!({"FRESH_MS": num(FRESH_MS), "SILENT_MS": num(SILENT_MS), "IDLE_PUBLISH_MS": num(IDLE_PUBLISH_MS), "SIG_PING_MS": num(SIG_PING_MS), "SIG_DEAD_MS": num(SIG_DEAD_MS), "REQ_BURST": REQ_BURST,
         "REQ_WINDOW_MS": num(REQ_WINDOW_MS), "REQ_SENDERS_MAX": REQ_SENDERS_MAX, "LOG_REQ_MIN_MS": num(LOG_REQ_MIN_MS), "SNAPSHOT_MS": num(SNAPSHOT_MS)})
 }
 
@@ -132,4 +133,82 @@ pub fn due(st: &Value, o: &Value) -> Value {
         packs.insert(id.into(), Value::Object(was));
     }
     json!({"st": {"head": head, "helloAt": hello_at, "statusAt": status_at, "status": said, "packs": packs}, "send": send})
+}
+
+// ---- the messages themselves: what the reader (page or service) sends, sealed by its shell
+
+/// {k, p: {id, name, key?}, v, t, ..extra}. pack null = about no single battery. extra: {r: the stored row} on a reading.
+pub fn message(kind: &str, pack: &Value, v: &Value, t: f64, extra: &Value) -> Value {
+    let p = if pack.is_null() {
+        json!({"id": "*", "name": "*"})
+    } else {
+        let mut p = json!({"id": at(pack, "id"), "name": at(pack, "name")});
+        if at(pack, "key").is_string() {
+            p["key"] = at(pack, "key").clone();
+        }
+        p
+    };
+    let mut m = json!({"k": kind, "p": p, "v": v, "t": num(t)});
+    for (k, x) in extra.as_object().into_iter().flatten() {
+        m[k.as_str()] = x.clone();
+    }
+    m
+}
+/// Where the relay keeps a message for whoever comes later: one place per kind, and per battery (its number here, never
+/// its id). "" = not kept: a piece of history or an answer is for one viewer.
+pub fn slot(kind: &str, pack: Option<f64>) -> String {
+    match (kind, pack) {
+        ("hello" | "packs" | "status" | "tv", _) => kind.into(),
+        ("data" | "info" | "settings", Some(n)) => format!("{kind}{n}"),
+        _ => String::new(),
+    }
+}
+/// The hello: {channel, version, cut}.
+pub fn hello(name: &str, version: &str, cut: &Value) -> Value {
+    json!({"channel": name, "version": version, "cut": cut})
+}
+/// The list of batteries as a viewer takes it.
+pub fn packs(l: &Value) -> Value {
+    list(l)
+        .iter()
+        .map(|p| {
+            let mut o = json!({"id": at(p, "id"), "name": at(p, "name"), "demo": b(p, "demo"), "connected": b(p, "connected")});
+            if at(p, "key").is_string() {
+                o["key"] = at(p, "key").clone();
+            }
+            o
+        })
+        .collect()
+}
+/// One battery in the status: hundredths, as a viewer reads them. o: {name, connected, at, d (the reading), drops, fails}
+pub fn status_pack(o: &Value) -> Value {
+    let d = at(o, "d");
+    let c = |k: &str| f(d, k).map(|x| num(crate::js::round(x * 100.0) / 100.0));
+    json!({"name": at(o, "name"), "connected": b(o, "connected"), "at": crate::js::some(o, "at").map(num), "soc": c("soc"), "v": c("packV"), "a": c("current"),
+        "drops": at(o, "drops"), "fails": at(o, "fails")})
+}
+
+fn word(t: &str, max: usize, more: &str) -> bool {
+    (1..=max).contains(&t.len())
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || more.contains(c))
+}
+/// A viewer's request as the relay hands it over: {type: hist-req | log-req | req, from, ..}; false = not one, not ours.
+pub fn request_ok(m: &Value) -> bool {
+    word(s(m, "from"), 40, "_-")
+        && match s(m, "type") {
+            "hist-req" => true,
+            "req" => at(m, "b").is_string(),
+            "log-req" => word(s(m, "nonce"), 32, ""),
+            _ => false,
+        }
+}
+/// The relay itself says that it does not know this room. Anything else, a 403 of something in front of it too, keeps the
+/// room: people hold its link.
+pub fn room_gone(status: f64, body: &str) -> bool {
+    status == 404.0 && body.contains("no such room")
+}
+/// The key rides behind the #, which no browser sends to a server.
+pub fn link(origin: &str, room: &str, key: &str) -> String {
+    format!("{origin}/batray/?view={room}#k={key}")
 }

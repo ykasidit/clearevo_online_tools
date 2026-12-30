@@ -101,6 +101,14 @@ pub fn settings(st: &Value) -> Value {
     })
 }
 
+/// What the rules judge of a battery. d = its reading or null; ageS = since it came (null: never). ownLinkDown: a viewer
+/// whose own link is down cannot judge the battery's silence.
+pub fn sample(d: &Value, age_s: Option<f64>, connected: bool, own_link_down: bool) -> Value {
+    let bits = f(d, "errors").unwrap_or(0.0);
+    json!({"soc": at(d, "soc"), "current": at(d, "current"), "cellDelta": at(d, "cellDelta"), "ageS": age_s.map(num), "connected": connected, "ownLinkDown": own_link_down,
+        "alarm": crate::link::fault_names(bits, crate::link::NEWS_BITS).join(", ")})
+}
+
 pub fn holds(kind: &str, value: f64, sample: &Value, hour: f64) -> bool {
     match kind {
         "below" => f(sample, "soc").is_some_and(|x| x < value),

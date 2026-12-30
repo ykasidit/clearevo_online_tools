@@ -17,7 +17,7 @@ pub const ASK_GAP_MS: f64 = 4000.0;
 pub const ID_BLOCK: i64 = 64;
 
 pub fn constants() -> Value {
-    json!({"MIN_ROW_MS": num(MIN_ROW_MS), "HISTORY_FLUSH_MS": FLUSH_MS, "HEADROOM_BYTES": num(HEADROOM_BYTES), "XFER_CHUNK": XFER_CHUNK, "XFER_ROWS": XFER_ROWS,
+    json!({"MIN_ROW_MS": num(MIN_ROW_MS), "HISTORY_FLUSH_MS": FLUSH_MS, "HEADROOM_BYTES": num(HEADROOM_BYTES), "HIST_REQ_MS": num(HIST_REQ_MS), "GAP_REQ_MS": num(GAP_REQ_MS), "GAP_ASKS_MAX": num(GAP_ASKS_MAX), "XFER_CHUNK": XFER_CHUNK, "XFER_ROWS": XFER_ROWS,
         "XFER_MAX_ROWS": XFER_MAX_ROWS, "XFER_BACKLOG": XFER_BACKLOG, "HIST_ASK_GAP_MS": num(ASK_GAP_MS), "ID_BLOCK": ID_BLOCK})
 }
 
@@ -230,4 +230,153 @@ mod tests {
             ["2026-12-28", "2026-12-29"]
         );
     }
+}
+
+// ---- a viewer's copy: complete up to where, what to ask for, a file that comes in pieces
+
+pub const HIST_REQ_MS: f64 = 600_000.0; // asked again this often (at once when the link comes up)
+pub const GAP_REQ_MS: f64 = 5000.0; // and this soon after a live row shows a hole in today
+pub const GAP_ASKS_MAX: f64 = 3.0; // unanswered ones, then the 10 min rhythm
+
+fn int(v: &Value) -> Option<i64> {
+    v.as_f64().filter(|x| x.fract() == 0.0).map(|x| x as i64)
+}
+/// A live row (its reader's id and time) against today's copy, complete up to contig. -> {action: append (dup = it was
+/// there) | gap (ids are missing before it) | old (another day) | mem (no id), contig}
+pub fn replica(contig: i64, id: &Value, t: f64, today: &str) -> Value {
+    let Some(n) = id.as_f64() else {
+        return json!({"action": "mem", "why": "no id"});
+    };
+    if day_key(t) != today {
+        return json!({"action": "old"});
+    }
+    let c = contig as f64;
+    if n <= c {
+        json!({"action": "append", "dup": true})
+    } else if n == c + 1.0 {
+        json!({"action": "append", "contig": num(n)})
+    } else {
+        json!({"action": "gap", "expected": contig + 1, "got": id})
+    }
+}
+/// After a received file: the reader sends all it has above `after`, so a file that begins inside the complete run makes
+/// the copy complete to its last id, whatever ids the reader lost.
+pub fn received_contig(contig: i64, db: i64, after: &Value, last: &Value) -> i64 {
+    let c = contig.max(db);
+    match (int(after), int(last)) {
+        (Some(a), Some(l)) if a <= c => c.max(l),
+        _ => c,
+    }
+}
+/// The closed runs per day, {day: id}, from storage.
+pub fn runs(raw: &str) -> Value {
+    let m: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+    let l = m.as_object().into_iter().flatten();
+    l.filter(|(d, v)| is_day(d) && int(v).is_some_and(|x| x > 0))
+        .map(|(d, v)| (d.clone(), v.clone()))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+/// Only those of days still stored whose file still reaches the mark: a deleted or renewed file never looks complete.
+pub fn runs_kept(done: &Value, days: &Value) -> Value {
+    let max = |d: &str| {
+        let d = list(days).iter().rfind(|x| s(x, "day") == d)?;
+        Some(f(d, "maxId").unwrap_or(0.0))
+    };
+    let l = done.as_object().into_iter().flatten();
+    l.filter(|(d, v)| max(d).is_some_and(|m| v.as_f64().is_some_and(|v| m >= v)))
+        .map(|(d, v)| (d.clone(), v.clone()))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+pub fn have_contig(db: i64, max: i64, done: &Value) -> i64 {
+    int(done).filter(|d| max >= *d).map_or(db, |d| db.max(d))
+}
+/// When a viewer asks its reader. st: {wasLive, reqAt, gapAsks, rx (a file is half here), rxAt (the last piece)}, o: {live,
+/// now, gap} -> {why (null = not now), st: what changed}
+pub fn hist_ask(st: &Value, o: &Value) -> Value {
+    let (now, at0) = (f(o, "now").unwrap_or(0.0), f(st, "reqAt").unwrap_or(0.0));
+    let asks = f(st, "gapAsks").unwrap_or(0.0);
+    let no = |st: Value| json!({"why": null, "st": st});
+    if !b(o, "live") {
+        return no(json!({"wasLive": false}));
+    }
+    if !b(st, "wasLive") {
+        return json!({"why": "link up", "st": {"wasLive": true, "reqAt": num(now), "gapAsks": 0}});
+    }
+    if b(o, "gap") && asks < GAP_ASKS_MAX {
+        // an answer still arriving may fill the hole; a half file counts for three times as long, then it has stopped
+        let quiet = f(st, "rxAt").map(|t| now - t);
+        let coming = if b(st, "rx") {
+            quiet.is_none_or(|q| q < 3.0 * GAP_REQ_MS)
+        } else {
+            quiet.is_some_and(|q| q < GAP_REQ_MS)
+        };
+        if now - at0 < GAP_REQ_MS || coming {
+            return no(json!({}));
+        }
+        return json!({"why": "gap", "st": {"gapAsks": num(asks + 1.0), "reqAt": num(now)}});
+    }
+    if now - at0 < HIST_REQ_MS {
+        return no(json!({}));
+    }
+    json!({"why": "periodic", "st": {"reqAt": num(now)}})
+}
+/// A piece of a file (n of `of`, its bytes stay with the caller) after what is here: {key, next, of} or null. -> {action:
+/// drop (a lost piece voids the file) | wait | file, fresh: forget the pieces before it, rx}
+pub fn piece(rx: &Value, c: &Value) -> Value {
+    let key = format!(
+        "{}:{}",
+        s(c, "day"),
+        crate::js::text(f(c, "after").unwrap_or(0.0))
+    );
+    let (n, of) = (at(c, "n"), at(c, "of"));
+    let fresh =
+        rx.is_null() || s(rx, "key") != key || at(rx, "of") != of || n.as_f64() == Some(0.0);
+    let next = if fresh {
+        0.0
+    } else {
+        f(rx, "next").unwrap_or(0.0)
+    };
+    if n.as_f64() != Some(next) {
+        return json!({"action": "drop", "fresh": true, "rx": null});
+    }
+    if next + 1.0 < of.as_f64().unwrap_or(0.0) {
+        return json!({"action": "wait", "fresh": fresh, "rx": {"key": key, "next": num(next + 1.0), "of": of}});
+    }
+    json!({"action": "file", "fresh": fresh, "rx": null})
+}
+/// What the storage box says: how much is stored, and for how many days there is room at what a day has cost so far (a
+/// guess of 7 MB before there is one).
+pub fn summary(days: &Value, rows: &Value, o: &Value) -> Value {
+    let n = |k: &str| f(o, k).unwrap_or(0.0);
+    let (usage, quota, head) = (
+        n("usage"),
+        n("quota"),
+        f(o, "headroom").unwrap_or(HEADROOM_BYTES),
+    );
+    let l = list(days);
+    let size = |d: &Value| f(d, "bytes").unwrap_or(0.0);
+    let bytes: f64 = l.iter().map(size).sum();
+    let mut keys: Vec<&str> = l.iter().map(|d| s(d, "day")).collect();
+    keys.sort_unstable();
+    let (oldest, newest) = (keys.first().copied(), keys.last().copied());
+    let past: Vec<f64> = l
+        .iter()
+        .filter(|d| at(d, "day") != at(o, "today"))
+        .map(size)
+        .collect();
+    let per = if !past.is_empty() {
+        past.iter().sum::<f64>() / past.len() as f64
+    } else if bytes > 0.0 {
+        bytes.max(1.0)
+    } else {
+        7.0 * 1_048_576.0
+    };
+    keys.dedup();
+    let known = quota > 0.0;
+    let est =
+        known.then(|| num(keys.len() as f64 + ((quota - head - usage).max(0.0) / per).floor()));
+    json!({"days": keys.len(), "bytes": num(bytes), "oldest": oldest, "newest": newest, "todayRows": rows, "usage": num(usage), "quota": num(quota),
+        "free": known.then(|| num((quota - usage).max(0.0))), "perDay": num(per), "estDays": est, "headroom": num(head)})
 }

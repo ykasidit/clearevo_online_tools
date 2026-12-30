@@ -134,7 +134,7 @@ for (const lang of ['en', 'th']) test(`(${lang}) the "not ready" note never cont
 
 test('in-memory rows and garbage: other packs, rows without SOC, null rows left out; empty input is not ready', () => {
   const d = cutDayFromRows([{ p: 'a', t: 1000, soc: 31, v: 45.9, i: -9 }, { p: 'a', t: 4000, soc: 31, v: 47, i: 0 }, { p: 'b', t: 2000, soc: 31, v: 40, i: -9 }, { p: 'a', t: 9000, soc: null, v: 40, i: -9 }, null], 'a', 46);
-  assert.deepEqual(d, { n: 3, ms: 8000, ends: [{ t: 1000, soc: 31, v: 45.9 }], first: { t: 1000, i: -9 }, last: { t: 9000, soc: null, v: 40, i: -9 }, low: { v: 45.9, soc: 31 } });
+  assert.deepEqual(d, { n: 3, ms: 8000, ends: [{ t: 1000, soc: 31, v: 45.9 }], first: { t: 1000, i: -9 }, last: { t: 9000, soc: null, v: 40, i: -9 }, low: { v: 45.9, soc: 31 }, floor: null });
   assert.deepEqual(cutDayFromRows([], 'a', 46), { n: 0, ms: 0, ends: [], first: null, last: null, low: null, floor: null });
   for (const bad of [null, 'x', [null, { day: 5 }, { day: '2026-11-01', ms: 'x', ends: 'nope', low: { v: NaN } }]]) { const l = learnCut(bad, 46); assert.equal(l.ready, false); assert.equal(l.hours, 0); assert.equal(l.low, null); }
 });

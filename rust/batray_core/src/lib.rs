@@ -11,9 +11,12 @@ pub mod eta;
 pub mod history;
 pub mod js;
 pub mod link;
+pub mod log;
 pub mod share;
 pub mod sql;
 pub mod status;
+pub mod tar;
+pub mod viewer;
 pub mod words;
 
 use js::{num, opt};
@@ -42,7 +45,7 @@ fn run(name: &str, a: &[Value]) -> Result<Value, String> {
     let or = |i: usize, d: f64| n(i).unwrap_or(d);
     Ok(match name {
         "constants" => {
-            json!({"link": link::constants(), "alerts": alerts::constants(), "history": history::constants(), "share": share::constants(), "sql": sql::all(), "cutoff": cutoff::constants(),
+            json!({"link": link::constants(), "alerts": alerts::constants(), "history": history::constants(), "share": share::constants(), "sql": sql::all(), "cutoff": cutoff::constants(), "log": log::constants(),
             "status": {"STATUS_EVERY_MS": num(status::EVERY_MS), "PHONE_LOW_PCT": num(status::PHONE_LOW_PCT), "LINK_WINDOW_MS": num(status::LINK_WINDOW_MS), "LINK_WEAK_DROPS": num(status::LINK_WEAK_DROPS), "LINK_MAX_EVENTS": status::LINK_MAX_EVENTS}})
         }
 
@@ -88,6 +91,23 @@ fn run(name: &str, a: &[Value]) -> Result<Value, String> {
             .map(num)
             .collect(),
 
+        "alert_sample" => alerts::sample(v(0), n(1), js::truthy(v(2)), js::truthy(v(3))),
+        "tar_header" => tar::header(t(0), or(1, 0.0) as u64, or(2, 0.0) as u64)
+            .map(|h| h.to_vec())
+            .into(),
+        "tar_read" => {
+            let h: Vec<u8> = js::list(v(0))
+                .iter()
+                .filter_map(|b| b.as_u64().map(|b| b as u8))
+                .collect();
+            match tar::read(&h) {
+                tar::Block::End => json!({"end": true}),
+                tar::Block::File { name, size, plain } => {
+                    json!({"name": name, "size": size, "plain": plain})
+                }
+                tar::Block::Bad => Value::Null,
+            }
+        }
         "alert_settings" => alerts::settings(v(0)),
         "alert_holds" => alerts::holds(t(0), or(1, 0.0), v(2), or(3, 0.0)).into(),
         "alert_tick" => alerts::tick(v(0), v(1), v(2), v(3), need(4)?, or(5, 0.0)),
@@ -152,6 +172,55 @@ fn run(name: &str, a: &[Value]) -> Result<Value, String> {
         "time_to_go" => eta::time_to_go(v(0)),
         "split_hours" => eta::split(n(0)),
         "ema" => eta::ema(v(0), n(1), need(2)?, or(3, eta::EMA_TAU_S)),
+        "command_in" => link::command_in(t(0), t(1), js::truthy(v(2))).into(),
+        "cancelled" => link::cancelled(t(0)).into(),
+        "retry" => link::retry(need(0)?, t(1)).into(),
+        "reset_due" => link::reset_due(need(0)?, need(1)?, need(2)?, need(3)?).into(),
+        "command" => jkbms::build_command(need(0)? as u8, or(1, 0.0) as u32)
+            .to_vec()
+            .into(),
+
+        "message" => share::message(t(0), v(1), v(2), need(3)?, v(4)),
+        "slot" => share::slot(t(0), n(1)).into(),
+        "hello" => share::hello(t(0), t(1), v(2)),
+        "packs" => share::packs(v(0)),
+        "status_pack" => share::status_pack(v(0)),
+        "request_ok" => share::request_ok(v(0)).into(),
+        "room_gone" => share::room_gone(or(0, 0.0), t(1)).into(),
+        "share_link" => share::link(t(0), t(1), t(2)).into(),
+
+        "valid" => viewer::valid(v(0), v(1), v(2)).into(),
+        "stale" => viewer::stale(n(0), need(1)?, or(2, share::FRESH_MS)).into(),
+        "flowing" => viewer::flowing(n(0), need(1)?, or(2, share::FRESH_MS)).into(),
+        "reader_present" => viewer::reader_present(v(0)),
+        "pack_live" => viewer::pack_live(v(0)).into(),
+        "pack_state" => viewer::pack_state(v(0)).into(),
+        "pack_pick" => viewer::pick(v(0), v(1), js::truthy(v(2))),
+        "end_reason" => viewer::end_reason(v(0)).into(),
+        "offline" => viewer::offline(v(0)),
+
+        "log_name" => log::file_name(need(0)?, t(1)).into(),
+        "log_parse" => log::parse_name(t(0)),
+        "log_retention" => {
+            log::retention(v(0), or(1, log::FILES_MAX as f64).max(0.0) as usize).into()
+        }
+        "log_flush" => log::flush_plan(v(0)),
+        "log_keep_from" => log::keep_from(v(0), or(1, log::REQUEUE_MAX)).into(),
+        "log_upload" => log::upload_plan(v(0)),
+        "log_auto" => log::auto_plan(v(0)),
+        "log_tail" => num(log::tail_from(need(0)?, need(1)?)),
+        "log_answer" => log::answer(t(0), t(1), t(2), t(3)),
+
+        "replica" => history::replica(or(0, 0.0) as i64, v(1), or(2, 0.0), t(3)),
+        "received_contig" => {
+            history::received_contig(or(0, 0.0) as i64, or(1, 0.0) as i64, v(2), v(3)).into()
+        }
+        "runs" => history::runs(t(0)),
+        "runs_kept" => history::runs_kept(v(0), v(1)),
+        "have_contig" => history::have_contig(or(0, 0.0) as i64, or(1, 0.0) as i64, v(2)).into(),
+        "hist_ask" => history::hist_ask(v(0), v(1)),
+        "piece" => history::piece(v(0), v(1)),
+        "hist_summary" => history::summary(v(0), v(1), v(2)),
         "opt" => opt(n(0)),
         _ => return Err(format!("no such rule: {name}")),
     })

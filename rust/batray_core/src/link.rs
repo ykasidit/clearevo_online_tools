@@ -21,7 +21,7 @@ pub const NEWS_BITS: u32 = 1 << 4 | 1 << 18 | 1 << 19 | 1 << 28;
 pub fn constants() -> Value {
     json!({"STALE_MS": num(STALE_MS), "STARTUP_MS": num(STARTUP_MS), "NUDGE_MS": num(NUDGE_MS), "HANDSHAKE_WAIT_MS": num(HANDSHAKE_WAIT_MS),
         "STARTUP_QUICK_MS": num(STARTUP_QUICK_MS), "STARTUP_QUICK_ASKS": num(STARTUP_QUICK_ASKS), "RECONNECT_MAX_S": num(RECONNECT_MAX_S),
-        "ERROR_BITS": jkbms::ERROR_BITS, "NEWS_BITS": NEWS_BITS, "CONNECT_TRIES": CONNECT_TRIES, "CONNECT_GAP_MS": CONNECT_GAP_MS})
+        "ERROR_BITS": jkbms::ERROR_BITS, "RESET_MAX_WAIT_MS": num(RESET_MAX_WAIT_MS), "NEWS_BITS": NEWS_BITS, "CONNECT_TRIES": CONNECT_TRIES, "CONNECT_GAP_MS": CONNECT_GAP_MS})
 }
 
 /// Gone: quiet past the limit once this link gave data, or up without any for startup_ms. A frame older than the
@@ -148,4 +148,47 @@ pub fn fault_names(bits: f64, skip: u32) -> Vec<String> {
             t => t.to_string(),
         })
         .collect()
+}
+
+// ---- the steps of a connection: what a command means in a phase, whether a failed try is tried again. The loop that
+// waits for them is each side's own (conn.js, bms_link.java).
+
+/// Commands: connect (Connect, Add BMS), known (the remembered BMS, the resume), now (Reconnect now), cancel, disconnect,
+/// auto-off (auto reconnect unticked), adapter (Bluetooth came back). -> choose (the chooser) | go (connect the device it
+/// has) | stop (idle; a link that is up is closed) | short (a short countdown) | sheet (stuck: say why again) | ignore.
+pub fn command_in(phase: &str, cmd: &str, has_device: bool) -> &'static str {
+    let waits = phase == "idle" || phase == "countdown";
+    match (phase, cmd) {
+        ("stuck", "connect" | "known" | "now") => "sheet",
+        ("stuck", "disconnect") => "stop",
+        ("stuck", _) | ("connecting" | "choosing", "connect") => "ignore",
+        (_, "connect") => "choose",
+        (_, "known") if waits => "go",
+        (_, "now") if waits && has_device => "go",
+        (_, "cancel" | "disconnect") if phase != "idle" => "stop",
+        ("countdown", "auto-off") => "stop",
+        ("countdown", "adapter") => "short",
+        _ => "ignore",
+    }
+}
+/// The person closed the picker, or the stack was told to stop.
+pub fn cancelled(why: &str) -> bool {
+    why.to_lowercase().contains("cancel")
+}
+/// After try n of a round failed: the same round goes on, CONNECT_TRIES at most (Android refuses the first one).
+pub fn retry(attempt: f64, why: &str) -> bool {
+    let w = why.to_lowercase();
+    attempt < CONNECT_TRIES as f64
+        && !["cancel", "not found", "no such", "permission"]
+            .iter()
+            .any(|x| w.contains(x))
+}
+
+/// A Bluetooth stack that answers nobody: off and on again (Android 12 and older only) 10 min after the last reading, then
+/// 20, 40 .. at most every 2 h. resets = how often since that reading.
+pub const RESET_AFTER_MS: f64 = 600_000.0;
+pub const RESET_MAX_WAIT_MS: f64 = 7_200_000.0;
+pub fn reset_due(now: f64, last_reading: f64, last_reset: f64, resets: f64) -> bool {
+    let wait = RESET_MAX_WAIT_MS.min(RESET_AFTER_MS * 2f64.powf(resets.clamp(0.0, 8.0)));
+    now - last_reading.max(last_reset) >= wait
 }

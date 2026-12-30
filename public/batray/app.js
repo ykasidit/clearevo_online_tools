@@ -31,6 +31,7 @@ import { tvUiState, tvTapDecision, tvCloseDecision, tvStartDecision, tvStarted, 
 import { startDemo } from './demo.js';
 import { I18N, detectLang } from './i18n.js';
 import { Publisher, Viewer } from './live.js';
+import { core } from './core.js';
 import { parseShare, envelope, suggestChannelName, parseSavedShare, reqGateState, reqDropLog, FRESH_MS } from './live-logic.js';
 import { initAlerts } from './alerts.js';
 import { Ema } from './trend.js';
@@ -46,7 +47,7 @@ import { nativeApp } from './native.js';
 import { TvStream } from './tv.js';
 import { drawTvFrame } from './tv-draw.js';
 
-export const APP_VERSION = '0.9.114';
+export const APP_VERSION = '0.9.115';
 
 // The boot trail (0.9.71): the inline script in index.html wrote stage 'html' before any module loaded; each later
 // stage is added here, so the next start can tell a page load that never finished (the owner's two blank tabs of
@@ -1925,7 +1926,7 @@ async function compatGate(role) {
 const statusS = { last: null, sent: null, sentAt: 0, logged: null, loggedAt: 0, prevRun: null };
 const qualityOf = (p) => p.counts || linkQuality(p.lq, performance.now());   // the app's service counts its own
 function readerPacks() {
-  return [...packs.values()].filter((p) => !p.remote && !p.demo).map((p) => ({ name: p.label, connected: !!p.connected, at: p.lastFrameAt, soc: p.data ? p.data.soc : null, v: p.data && typeof p.data.packV === 'number' ? Math.round(p.data.packV * 100) / 100 : null, a: p.data && typeof p.data.current === 'number' ? Math.round(p.data.current * 100) / 100 : null, ...((q) => ({ drops: q.drops, fails: q.fails }))(qualityOf(p)) }));
+  return [...packs.values()].filter((p) => !p.remote && !p.demo).map((p) => { const q = qualityOf(p), d = p.data; return core('status_pack', { name: p.label, connected: p.connected, at: p.lastFrameAt, d: d && { soc: d.soc, packV: d.packV, current: d.current }, drops: q.drops, fails: q.fails }); });
 }
 function statusNow(why) {
   const ls = logSummary(logS.files), c = navigator.connection || {};
@@ -2436,8 +2437,8 @@ async function histSend(x, pub) {
 }
 function sendSnapshots() {
   if (!publisher) return;
-  void publisher.publish(envelope('hello', { id: '*', name: '*' }, { channel: shareS.name, version: APP_VERSION, cut: ownCut }));
-  const list = [...packs.values()].map((p) => ({ id: p.id, name: p.label, demo: !!p.demo, connected: p.connected }));
+  void publisher.publish(envelope('hello', { id: '*', name: '*' }, core('hello', shareS.name, APP_VERSION, ownCut)));
+  const list = core('packs', [...packs.values()].map((p) => ({ id: p.id, name: p.label, demo: p.demo, connected: p.connected })));
   void publisher.publish(envelope('packs', { id: '*', name: '*' }, list));
 }
 function cancelShare() {
@@ -3698,7 +3699,7 @@ async function readerLogRequest(m) {
   if (d.act === 'upload') { id = await autoUploadNow(); logReqDone(logReqS, id, Date.now()); }
   const pub = publisher;
   if (!pub) return;
-  await pub.publish({ k: 'log-id', p: { id: '*', name: '*' }, t: Date.now(), v: { nonce: m.nonce, id, why: d.act === 'off' ? 'off' : id ? '' : 'upload failed', sid: logS.sid } }, m.from);
+  await pub.publish({ k: 'log-id', p: { id: '*', name: '*' }, t: Date.now(), v: core('log_answer', d.act, m.nonce, id || '', logS.sid) }, m.from);
 }
 // the viewer side: one ask at a time, its answer fills the latch
 let readerLogWait = null;

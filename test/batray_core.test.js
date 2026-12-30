@@ -24,6 +24,10 @@ import * as K from '../public/batray/cutoff-logic.js';
 import * as E from '../public/batray/trend.js';
 import * as oK from './batray_core_oracle/cutoff-logic.js';
 import * as oE from './batray_core_oracle/trend.js';
+import * as G from '../public/batray/log-logic.js';
+import * as B from '../public/batray/backup-logic.js';
+import * as oG from './batray_core_oracle/log-logic.js';
+import * as oB from './batray_core_oracle/backup-logic.js';
 import * as oL from './batray_core_oracle/live-logic.js';
 
 let seed = 20261229;
@@ -141,6 +145,75 @@ test('the cut-off: the settings, the days, what is learned; the time to go', () 
   }
   const a = new E.Ema(60), b = new oE.Ema(60); let t = T0;
   for (let i = 0; i < 2000; i++) { t += pick(3000, 3000, 0, -4000, 90000); const v = pick(null, int(-900, 900) / 10, int(-900, 900) / 10); a.push(v, t); b.push(v, t); assert.ok(a.v === b.v || Math.abs(a.v - b.v) < 1e-9, `${a.v} ${b.v}`); }
+});
+test('a connection: what a command means, what is tried again, the request frames', () => {
+  const ph = ['idle', 'choosing', 'connecting', 'connected', 'countdown', 'stuck', 'x'], cmds = ['connect', 'known', 'now', 'cancel', 'disconnect', 'auto-off', 'adapter', 'x', ''];
+  for (const p of ph) for (const c of cmds) for (const hasDevice of [true, false]) assert.equal(C.cmdIn(p, c, { hasDevice }), oC.cmdIn(p, c, { hasDevice }), `${p} ${c} ${hasDevice}`);
+  for (const m of [null, '', 'User CANCELLED it', 'GATT Server is disconnected', 'Device Not Found', 'no such thing', 'Permission denied', 'x']) for (let n = 0; n < 6; n++) { same(C.retryDecision(n, m), oC.retryDecision(n, m), m); assert.equal(C.cancelledError(m), oC.cancelledError(m)); }
+  assert.equal(Buffer.from(J.buildCommand(0x96)).toString('hex'), 'aa5590eb96000000000000000000000000000010'); assert.equal(Buffer.from(J.buildCommand(0x97, 0x01020304)).toString('hex'), 'aa5590eb9700040302010000000000000000001b');
+});
+test('sharing: the messages, their places, the requests', () => {
+  for (const [k, id, slot] of [['hello', '*', 'hello'], ['packs', '*', 'packs'], ['status', '*', 'status'], ['tv', '*', 'tv'], ['data', 'a', 'data3'], ['info', 'a', 'info3'], ['settings', 'a', 'settings3'], ['hist-file', '*', null], ['log-id', '*', null]]) {
+    const v = { a: 1, big: 'x' }, x = k === 'data' ? { r: { id: 7 } } : null, p = { id, name: id === '*' ? '*' : 'n', label: id === '*' ? undefined : 'L' };
+    const a = L.envelope(k, p, v, x), b = oL.envelope(k, p, v, x); b.t = a.t; same(a, b, k); assert.equal(a.v, v, 'the value itself never crosses'); assert.equal(L.slotOf(a, id === '*' ? null : 3), slot, k); assert.equal(L.validEnvelope(a), true);
+  }
+  assert.equal(L.slotOf({ k: 'tv', once: true }, null), null);
+  for (const m of [null, 5, {}, { k: 'data' }, { k: 'data', p: { id: 'a' } }, { k: 'data', p: { id: 'a' }, t: 5 }, { k: 'exec', p: { id: 'a' }, t: 5 }, { k: 'data', p: { id: 'x'.repeat(65) }, t: 5 }, { k: 'data', p: { id: 'x'.repeat(64) }, t: 5 }, { k: 'tv', p: { id: 4 }, t: 5 }, { k: 'tv', p: { id: 'a' }, t: '5' }]) assert.equal(!!L.validEnvelope(m), !!oL.validEnvelope(m), JSON.stringify(m));
+  assert.equal(L.shareLink('https://x', 'r', 'k'), oL.shareLink('https://x', 'r', 'k'));
+  for (const [m, ok] of [[{ type: 'hist-req', from: 'v1' }, 1], [{ type: 'hist-req', from: '' }, 0], [{ type: 'hist-req', from: 'a b' }, 0], [{ type: 'req', from: 'v' }, 0], [{ type: 'req', from: 'v', b: 'x' }, 1], [{ type: 'log-req', from: 'v', nonce: 'aZ9' }, 1], [{ type: 'log-req', from: 'v', nonce: 'a-' }, 0], [{ type: 'log-req', from: 'v', nonce: 'a'.repeat(33) }, 0], [{ type: 'x', from: 'v' }, 0], [null, 0]]) assert.equal(core('request_ok', m), !!ok, JSON.stringify(m));
+  assert.deepEqual([core('room_gone', 404, '{"error":"no such room"}'), core('room_gone', 404, '<html>'), core('room_gone', 403, 'no such room')], [true, false, false]);
+  same(core('status_pack', { name: 'b', connected: 1, at: 0, d: { soc: 55, packV: 51.8371, current: -10.1299 }, drops: 1, fails: 2 }), { name: 'b', connected: true, at: null, soc: 55, v: 51.84, a: -10.13, drops: 1, fails: 2 });
+});
+test('a viewer: is the reader there, is a battery live, how a reader went', () => {
+  const tri = () => pick(true, false, null);
+  for (let i = 0; i < N; i++) {
+    const o = { serverLive: tri(), lastRxAt: when(), openAt: when(), lastAnyAt: when(), now: T0 }; same(L.readerPresent(o), oL.readerPresent(o), 'reader');
+    const e = { t: pick(T0 - int(0, 40000), null, 'x') }; same(L.staleEnvelope(e, T0), oL.staleEnvelope(e, T0)); same(L.dataFlowing(o.lastRxAt, T0), oL.dataFlowing(o.lastRxAt, T0));
+    const l = { live: tri(), readerConnected: tri(), lastFrameAt: when(), now: T0, freshMs: 15000 }; same(!!P.remoteLiveDecision(l), !!oP.remoteLiveDecision(l), 'live');
+    const st = { streamLive: tri(), readerGone: tri(), packLive: tri(), readerConnected: tri() }; assert.equal(P.remotePackState(st), oP.remotePackState(st));
+    const packs = Array.from({ length: int(0, 3) }, (_, k) => ({ id: `p${k}`, live: rnd() < 0.5 })), at = pick('p0', 'p1', null), mine = rnd() < 0.3; same(P.viewPackPick(packs, at, mine), oP.viewPackPick(packs, at, mine), 'pick');
+    const r = { code: pick(null, 1001, 1006, 4001, 4004, 1000), lastWhy: pick(null, 'pagehide', 'freeze', 'hidden', 'tick'), lastVis: tri() }; assert.equal(S.endReason(r), oS.endReason(r));
+    const w = { status: pick(null, { why: r.lastWhy, vis: r.lastVis, packs: packs.map((p) => ({ name: p.id, at: when() })), bat: pick(null, { pct: 5 }), br: 'chrome 1', hist: null, ver: '1' }), statusAt: when(), gone: pick(null, { at: when(), code: r.code }), now: T0 }; same(S.offlineModel(w), oS.offlineModel(w), 'offline');
+  }
+});
+test('the debug log: files, rolls, what an upload carries', () => {
+  for (let i = 0; i < 800; i++) {
+    const t = T0 + int(-4e10, 4e10), sid = pick('abc123', 'zz0000'), n = oG.logFileName(t, sid); assert.equal(G.logFileName(t, sid), n);
+    const bad = pick(n, n.replace('log-', 'lag-'), n.replace('Z-', '-'), `${n}x`, n.replace(sid, 'ABC123'), 'x', ''); same(G.parseLogName(bad), oG.parseLogName(bad), bad);
+    const a = G.logState(true, sid), b = oG.logState(true, sid); for (const x of [a, b]) { x.fileMax = 200; x.file = i % 3 ? n : null; x.fileBytes = i % 190; }
+    for (let k = int(0, 6); k > 0; k--) { const line = 'é'.repeat(int(0, 40)); G.logQueue(a, line); oG.logQueue(b, line); }
+    same(G.flushPlan(a, t), oG.flushPlan(b, t), 'flush'); const max = int(0, 200), back = ['x'.repeat(int(0, 90)), 'ü']; same(G.logUntake(a, back, max), oG.logUntake(b, back, max)); same(a, b, 'requeue');
+    const files = Array.from({ length: int(0, 14) }, (_, k) => ({ name: oG.logFileName(t + ((k * 7) % 17) * 1000, sid), bytes: k })).concat(pick([], [{ name: 'other.txt' }])); same(G.logRetention(files, 10), oG.logRetention(files, 10), 'keep');
+    const header = ['BatRay v1', 'ua'], limit = int(60, 700), ring = Array.from({ length: int(0, 12) }, (_, k) => 'l'.repeat(int(0, 60)) + k), stored = pick('', null, 'x'.repeat(int(0, 900)), `BatRay v0 ${'y'.repeat(int(0, 900))}`);
+    same(G.uploadBody({ header, ring: 'r', stored, limit }), oG.uploadBody({ header, ring: 'r', stored, limit }), 'upload');
+    const seq = ring.length + int(0, 5), sent = int(0, seq); same(G.autoUploadPlan({ sent, n: 3 }, { seq, ring, header, sid, limit }), oG.autoUploadPlan({ sent, n: 3 }, { seq, ring, header, sid, limit }), 'auto');
+  }
+  assert.deepEqual([core('log_tail', 1000, -1), core('log_tail', 1e6, -1), core('log_tail', 1e6, 5), core('log_tail', 3e6, 5), core('log_tail', 10, 50)], [0, 1e6 - 262144, 5, 3e6 - 1048576, 0]);
+  same(core('log_answer', 'off', 'n', 'zz', 's'), { nonce: 'n', id: null, why: 'off', sid: 's' }); same(core('log_answer', 'upload', 'n', '', 's'), { nonce: 'n', id: null, why: 'upload failed', sid: 's' }); same(core('log_answer', 'reuse', 'n', 'i7', 's'), { nonce: 'n', id: 'i7', why: '', sid: 's' });
+});
+test("a viewer's copy: rows, runs, asks, pieces, the storage box", () => {
+  const today = oH.dayKey(T0);
+  for (let r = 0; r < 60; r++) {
+    const a = H.historyState(), b = oH.historyState(); let t = T0, id = 1;
+    for (let i = 0; i < 80; i++) {
+      id += pick(1, 1, 1, 1, 2, -1, 5); const row = { id: pick(id, id, id, id, null, 'x', undefined), t: pick(T0, T0, T0, T0 - 864e5) };
+      same(H.replicaDecision(a, row, today), oH.replicaDecision(b, row, today), 'row'); assert.equal(a.contig, b.contig);
+      const c = { day: '2026-12-29', after: pick(0, 0, 0, undefined, 40), n: int(0, 2), of: int(1, 3), b64: `b${i}` }, now = pick(null, t); same(H.rxChunk(a, c, now), oH.rxChunk(b, c, now), 'piece');
+      t += pick(200, 1000, 6000, 20000, 700000); const q = { live: rnd() < 0.9, now: t, gap: rnd() < 0.5 }; same(H.histReqDecision(a, q), oH.histReqDecision(b, q), 'ask'); same(a, b, `state ${r} ${i}`);
+    }
+  }
+  for (let i = 0; i < N; i++) {
+    const x = [int(0, 50), int(0, 50), pick(null, undefined, int(0, 60), 1.5), pick(null, int(0, 90), 'x')]; assert.equal(H.receivedContig(...x), oH.receivedContig(...x)); const y = [int(0, 9), int(0, 9), pick(null, undefined, int(0, 9), 2.5)]; assert.equal(H.haveContig(...y), oH.haveContig(...y));
+    const raw = pick(null, '', '{', '[1]', '5', `{"2026-12-0${int(1, 9)}":${pick(5, 0, -1, 2.5, '"7"')},"x":4,"2026-12-10":9}`); same(H.parseRuns(raw), oH.parseRuns(raw), raw);
+    const days = Array.from({ length: int(0, 5) }, (_, k) => ({ day: `2026-12-${10 + ((k * 3) % 5)}`, bytes: pick(0, int(0, 9e6), undefined), maxId: pick(undefined, int(0, 9)) })), done = pick(null, oH.parseRuns('{"2026-12-10":5,"2026-12-13":2}')); same(H.pruneRuns(done, days), oH.pruneRuns(done, days), 'runs');
+    const u = { usage: int(0, 9e8), quota: pick(0, 4e9, 1e8), today: pick(null, '2026-12-10') }; same(H.historySummary(days, i, u), oH.historySummary(days, i, u), 'box');
+  }
+});
+test('a backup: each side reads the other', () => {
+  const e = [{ name: `${B.BACKUP_DIR}2026-12-29.sqlite`, bytes: new Uint8Array(1300).fill(7) }, { name: 'a', bytes: new Uint8Array(0) }, { name: 'b', bytes: new Uint8Array(512).fill(1) }];
+  const plain = (l) => l.map((x) => ({ name: x.name, bytes: [...x.bytes] }));
+  assert.deepEqual(plain(B.tarParse(oB.tarPack(e, 1.8e9))), plain(e)); assert.deepEqual(plain(oB.tarParse(B.tarPack(e, 1.8e9))), plain(e));
+  const cut = B.tarPack(e, 1.8e9); cut[3] ^= 1; assert.throws(() => B.tarParse(cut), /not a tar/);
 });
 test('the statements keep their shape', () => {
   assert.deepEqual(Q.COLS, ['t', 'p', 'soc', 'v', 'i', 'w', 'ah', 'tm', 't1', 't2', 'ch', 'ds', 'bal', 'err']);
