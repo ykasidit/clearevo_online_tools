@@ -911,6 +911,15 @@ from Dart sources are frozen in `panels/test/support/frozen_dart.json`. See "Rel
   `gcc-arm-linux-gnueabihf` as linker and `qemu-arm -L /usr/arm-linux-gnueabihf` as runner (engine and glue).
   Known there: the view vectors compare every digit, and glibc's 32-bit sin / cos round the last one differently
   (`fuzz_5` line 429, a trip distance off by 4e-15 m); any other difference is a finding.
+- **The real app on emulated phones (2027-01-02, `tool/emu/`, `.github/workflows/emulator.yml`):** every push that
+  touches the app runs it on GitHub's free machines (KVM) on Android 12, 14, 15 and 16 against a simulated Bluetooth
+  Classic receiver (`receiver.py`, Google's Bumble on the emulator's virtual radio): pair, connect, Android's own GPS
+  position against the receiver's, background, receiver off / on, no fix, the process killed, Disconnect, then the
+  release (R8) build through its screen. Green before a release. The ARM code runs translated, no x86 build (the
+  Android 13 image cannot). Only a throwaway key there, never a secret. It does not replace a phone for real radio,
+  real receivers, car audio and makers' battery rules. Not in it yet: recording, Share live, reports, screen off for
+  long. First find: Android's `Files.write` on an interrupted thread leaves the file empty, the desktop JVM's does not
+  (`session_record`): a file written while a link ends goes through a plain stream.
 - Google Play (2026-12-25): `node tool/store/check_privacy.mjs` before each submission (a 404 policy page got a release
   rejected); the privacy policy is `privacy.md` + `_pages/th-privacy.md` in the site repo, and anything new that leaves
   the phone or is stored goes into it first. `tool/store/shots.mjs` + `compose.mjs` make the listing's pictures. Play
